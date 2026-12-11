@@ -167,6 +167,16 @@ There is no seat. Vehicles had an optional seat part until riders started clingi
 ### What the extras do
 
 - **More wheels** share the load: each has its own spring, so a heavy build sags and bottoms out less. Each also adds its own weight.
+
+### Tyres feel their load
+
+Each wheel is a spring (what it is bolted on with) in a row with its tyre, and the tyre's behaviour depends on the load it carries (`src/vehicle/tyre.ts`), so the same wheel acts differently under different vehicles. Nothing is written per pair of parts; it comes from a few numbers per wheel in the catalogue:
+
+- `pressure` (kPa) for air tyres and tubes. An inflated ring pressed onto the road pushes back with pressure times patch area, which makes it a spring of rate `2 pi p sqrt(R r)` (wheel radius R, tube radius r = half the width), firming up a little near the bottom. `firmness` (N/m) is solid rubber, or an air tyre's carcass. `squish` is how far it can flatten before it sits on its rim.
+- How flat a tyre is right now (squash over `squish`) scales its grip (a bigger patch, until it folds), bounce (a flat tyre is dead), rolling resistance (the rubber is kneaded every turn) and sideways stiffness (it squirms). Air tyres change most, solid rubber a little, rigid wheels not at all.
+- `popsAt` (joules): slammed onto its rim with more than that of its share of the vehicle still moving, an air tyre bursts (a pinch flat) and runs on its rim for the rest of the run (more drag, less grip, no bounce). It sounds as a rubber `vehicle:impact` of strength 0.9.
+- So: an Inflatable Donut is bouncy and barely dented under a cardboard box, sags most of the way under a fridge (and bursts in big landings), and eight of them share a fridge much better. Bike tyres hardly notice a fridge. Weight to one side squashes that side's tyres harder, so soft tyres lean a lopsided build over further.
+- The looks follow: each wheel is drawn squashed from the bottom by its tyre's squash, with the sides bulging. `ratedLoad(stats)` (kg at half squash) is handy when tuning a new wheel; `tests/tyres.test.ts` checks the behaviour above. In simulated full runs, heavy frames on pool rings or inner tubes burst some tyres in about half the runs; light builds and stiff tyres never do.
 - **Wings** do not fly. A plank is weight far out to the side (slow to roll), a solid outrigger (the tip touches down before the vehicle goes over) and an air damper (a twist against rolling and pitching that grows with speed, never a lift). They cost weight, drag and width.
 - **Rubbish** (`silly` in the catalogue: smelly sock, banana peel and so on) weighs next to nothing. Every dump has 7 useful junk types and 5 useless ones, mixed.
 
