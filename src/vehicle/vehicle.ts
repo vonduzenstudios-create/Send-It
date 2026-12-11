@@ -1,7 +1,7 @@
 /**
  * The physics vehicle.
  *
- * One heavy rigid body carries the frame, both axles, the wheels
+ * One heavy rigid body carries the frame, the wheels
  * and every piece of glued-on junk, each as its own collider with its own
  * real-world mass. Rapier works out the total mass, the centre of mass and
  * the rotational inertia from those, so where junk is stuck changes how the
@@ -11,7 +11,7 @@
  * heavy fridge make a solver jitter and bounce like a toy). Instead each
  * wheel is simulated directly, every physics step:
  *
- *   1. Suspension. A wheel-shaped probe is swept down from the axle to find
+ *   1. Suspension. A wheel-shaped probe is swept down from the wheel stub to find
  *      the ground. How far the wheel is pushed up gives a spring force (the
  *      axle bending, in series with the tyre squashing) and a damper force,
  *      with a dead, non-bouncy bump stop once the axle can bend no further.
@@ -23,7 +23,7 @@
  *      a lightly loaded or slippery wheel lets go first. Rolling resistance
  *      and bearing drag hold it back, and bring it to a true standstill.
  *      Each wheel has its own spin, so heavy wheels take effort to spin up.
- *      A vehicle may have any number of wheels: four on the two axles, and
+ *      A vehicle may have any number of wheels: four at the corners, and
  *      extra ones on stubs along the sides, each with its own spring.
  *   3. Air. Drag grows with the square of speed and with frontal area, so
  *      heavy, slim vehicles keep their speed and light, boxy ones do not.
@@ -32,7 +32,7 @@
  * solid outrigger, and a damper: a broad board resists being swung through
  * the air, so they slow rolling and pitching, more so at speed.
  *
- * When the vehicle is on its side or roof the wheels, axles and junk
+ * When the vehicle is on its side or roof the wheels and junk
  * are still solid: it tumbles on their colliders.
  *
  * Everything is a pure function of the build and the physics state: no
@@ -44,7 +44,7 @@
  * reaches it at `JOLT_SHARE`. A piece that lets go is taken off the body, so the vehicle's
  * mass, balance and drag change at once, and carries on as loose debris with the speed and
  * spin it had. Debris never touches the vehicle again, so it cannot trip it or hold up the end
- * of a run. The frame, the axles and the four corner wheels are not pieces and never
+ * of a run. The frame and the four corner wheels are not pieces and never
  * break. For the later durability minigame, make those pieces too and scale the strengths.
  */
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -61,6 +61,8 @@ import { addRunningGear, bodyVisual, poseRunningGear } from './visuals';
 
 const GRAVITY = 9.81;
 const AIR_DENSITY = 1.2;
+/** Farther than the chassis can move in one physics step (200 m/s): a bigger jump is a teleport, not motion. */
+const MAX_STEP_JUMP = 200 / 60;
 /** Drag area of the bare running gear (axles, wheels) in square metres. */
 const BASE_DRAG_AREA = 0.12;
 /** Rapier cylinders and capsules stand along Y; wheels and axles lie along X. */
@@ -73,16 +75,26 @@ const REFERENCE_SURFACE_FRICTION = 0.9;
 const IMPACT_FULL = 6;
 const IMPACT_GAP = 0.12;
 /**
- * Keeping it on its wheels. A home-made cart is bottom-heavy and its builder is leaning into
- * every bump; here that is a gentle pull towards wheels-down. In the air the vehicle levels
- * itself with the ground below and points the way it is flying, so it lands on its wheels.
- * On its side or roof it works its way back over. With two or more wheels down it is left
- * entirely to the suspension.
+ * Keeping it on its wheels. A home-made cart's builder is leaning into every bump; here that
+ * is a gentle pull towards wheels-down. In the air the vehicle levels itself with the ground
+ * below and points the way it is flying, so it lands on its wheels. With two or more wheels
+ * down it is left entirely to the suspension, so a lopsided build leans and tips over for
+ * real, and once it lies on its side or roof nothing rights it (see TIPPED_UP).
  */
 const AIR_RIGHTING = 22;
 const AIR_STEADYING = 7;
 const GROUND_RIGHTING = 14;
 const GROUND_STEADYING = 3;
+/**
+ * Tipped over: with its up direction this far from straight up (the cosine: 0.35 is about
+ * 70 degrees over) for TIPPED_AFTER seconds on the ground, the vehicle is left lying there.
+ * It counts as upright again past UPRIGHT_UP with two wheels down.
+ */
+const TIPPED_UP = 0.35;
+const TIPPED_AFTER = 0.6;
+const UPRIGHT_UP = 0.7;
+/** Seconds off the ground before it starts levelling itself for the landing. */
+const AIR_LEVEL_AFTER = 0.2;
 /** Extra pull towards the ground while airborne, as a fraction of gravity: it comes down like something heavy. */
 const AIR_WEIGHT = 0.5;
 /** Passes over the wheels when solving their forces together. */
@@ -146,11 +158,17 @@ interface Piece {
   visual: THREE.Object3D | null;
   /** The hardest hit taken on the piece itself since the last step, in g. */
   knock: number;
+  /** Junk only: its index in `build.attachments`, and the index of the attachment it is glued onto, if any. */
+  attachment?: number;
+  on?: number;
 }
 
 interface Debris {
   body: RAPIER.RigidBody;
   visual: THREE.Object3D | null;
+  /** Pose before the latest physics step, for drawing between steps. */
+  prevAt: THREE.Vector3;
+  prevTurn: THREE.Quaternion;
 }
 
 /** One direction a wheel can push the vehicle in: along the ground normal, forwards, or sideways. */
@@ -293,8 +311,8 @@ function roadFeel(wheel: { radius: number; squish: number }): { footprint: numbe
 export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoint): Vehicle {
   const layout = layoutFor(build);
   // A vehicle may be missing wheels (a corner left empty), but not all of them.
-  if (!layout || !layout.axle || layout.wheels.length === 0) {
-    throw new Error(`Unknown parts in build: ${build.frame}, ${build.axle}, ${build.wheels}`);
+  if (!layout || layout.wheels.length === 0) {
+    throw new Error(`Unknown parts in build: ${build.frame}, ${build.axle ?? '-'}, ${build.wheels}`);
   }
   const { world } = ctx.physics;
   const { frame, axle } = layout;
@@ -384,7 +402,8 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       .setRestitution(frame.restitution),
     frame.material,
   );
-  for (const z of layout.axleZ) {
+  // An old build's two solid axles. New vehicles have none: each wheel is on its own stub.
+  for (const z of layout.axleId ? layout.axleZ : []) {
     add(
       RAPIER.ColliderDesc.capsule(Math.max(0.01, layout.axleLength / 2 - axle.radius), axle.radius)
         .setTranslation(0, layout.axleY + axle.travel / 2, z)
@@ -396,7 +415,8 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     );
   }
   // Glued junk: extra colliders on the same body, so their weight shifts the balance.
-  for (const attachment of build.attachments) {
+  // Junk stacked on junk is the same: one body, every piece's weight where it sits.
+  for (const [index, attachment] of build.attachments.entries()) {
     const junk = junkStats(attachment.part);
     if (!junk) continue;
     const [px, py, pz] = attachment.position;
@@ -407,7 +427,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
         .setFriction(junk.friction)
         .setRestitution(junk.restitution);
     const collider = add(shape().setTranslation(px, py, pz).setRotation(rotation), junk.material);
-    pieces.push({ kind: 'junk', partId: attachment.part, material: junk.material, mass: junk.mass, dragArea: junkDragArea(junk), breakAt: holds('junk', junk), collider, shape, visual: null, knock: 0 });
+    pieces.push({ kind: 'junk', partId: attachment.part, material: junk.material, mass: junk.mass, dragArea: junkDragArea(junk), breakAt: holds('junk', junk), collider, shape, visual: null, knock: 0, attachment: index, on: attachment.on });
   }
 
   // Wings: solid boards out to the side. Their weight out there is what makes them a balance pole.
@@ -503,6 +523,9 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
   /** Seconds with nothing touching, before we call it airborne (lumpy wheels skip for a frame or two). */
   let looseFor = 0;
   let sinceImpact = 1;
+  /** Seconds spent lying on its side or roof, and whether it has given up being righted. */
+  let tippedFor = 0;
+  let tipped = false;
   let pendingImpact = 0;
   let pendingMaterial: Material = frame.material;
 
@@ -909,7 +932,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       piece.visual.position.set(position.x, position.y, position.z);
       piece.visual.quaternion.copy(bodyRotation);
     }
-    debris.push({ body: loose, visual: piece.visual });
+    debris.push({ body: loose, visual: piece.visual, prevAt: new THREE.Vector3().copy(position), prevTurn: bodyRotation.clone() });
     ctx.bus.emit('vehicle:break', { kind: piece.kind, partId: piece.partId, position, mass: piece.mass, material: piece.material });
   }
 
@@ -928,7 +951,8 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     sinceRelease += dt;
     if (sinceRelease > BREAK_GRACE) {
       for (const piece of [...pieces]) {
-        if (Math.max(piece.knock, jolt * JOLT_SHARE) >= piece.breakAt) breakOff(piece);
+        if (!pieces.includes(piece)) continue; // already gone with the piece it was stuck to
+        if (Math.max(piece.knock, jolt * JOLT_SHARE) >= piece.breakAt) breakWithStack(piece);
       }
     }
     for (const piece of pieces) piece.knock = 0;
@@ -940,6 +964,15 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       if (there.z < here.z - DEBRIS_BEHIND || there.y < here.y - DEBRIS_BELOW) removeDebris(i);
     }
     while (debris.length > MAX_DEBRIS) removeDebris(0);
+  }
+
+  /** Breaks a piece off, and with it everything glued on top of it (and on those). */
+  function breakWithStack(piece: Piece): void {
+    breakOff(piece);
+    if (piece.attachment === undefined) return;
+    for (const other of pieces.filter((p) => p.on === piece.attachment)) {
+      if (pieces.includes(other)) breakWithStack(other);
+    }
   }
 
   /** Turns the vehicle back towards wheels-down. `airborne` picks the stronger, in-flight version. */
@@ -982,7 +1015,39 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     const steadying = inAir ? AIR_STEADYING : GROUND_STEADYING;
     _w.addScaledVector(turn, righting * dt).multiplyScalar(Math.max(0, 1 - steadying * dt));
     chassis.setAngvel(_w, true);
-    if (inAir) chassis.applyImpulse({ x: 0, y: -AIR_WEIGHT * GRAVITY * chassis.mass() * dt, z: 0 }, true);
+  }
+
+  // The chassis pose before the latest physics step, so frames drawn between
+  // steps can place the vehicle smoothly (see Physics.alpha).
+  const prevAt = new THREE.Vector3();
+  const prevTurn = new THREE.Quaternion();
+  const drawnAt = new THREE.Vector3();
+  const drawnTurn = new THREE.Quaternion();
+  let stepped = false;
+  function rememberPose(): void {
+    const t = chassis.translation();
+    const r = chassis.rotation();
+    prevAt.set(t.x, t.y, t.z);
+    prevTurn.set(r.x, r.y, r.z, r.w);
+    stepped = true;
+    for (const loose of debris) {
+      const lt = loose.body.translation();
+      const lr = loose.body.rotation();
+      loose.prevAt.set(lt.x, lt.y, lt.z);
+      loose.prevTurn.set(lr.x, lr.y, lr.z, lr.w);
+    }
+  }
+  /** Fills drawnAt/drawnTurn with the pose to draw this frame. */
+  function drawnPose(): void {
+    const t = chassis.translation();
+    const r = chassis.rotation();
+    drawnAt.set(t.x, t.y, t.z);
+    drawnTurn.set(r.x, r.y, r.z, r.w);
+    // Nothing to blend from yet, or the chassis jumped (more than any step could move it): draw it where it is.
+    if (!stepped || prevAt.distanceToSquared(drawnAt) > MAX_STEP_JUMP * MAX_STEP_JUMP) return;
+    const alpha = ctx.physics.alpha;
+    drawnAt.lerpVectors(prevAt, drawnAt, alpha);
+    drawnTurn.slerpQuaternions(prevTurn, drawnTurn, alpha);
   }
 
   const vehicle: Vehicle = {
@@ -993,6 +1058,14 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     position: () => {
       const t = chassis.translation();
       return { x: t.x, y: t.y, z: t.z };
+    },
+    renderPosition: () => {
+      drawnPose();
+      return { x: drawnAt.x, y: drawnAt.y, z: drawnAt.z };
+    },
+    renderRotation: () => {
+      drawnPose();
+      return { x: drawnTurn.x, y: drawnTurn.y, z: drawnTurn.z, w: drawnTurn.w };
     },
     velocity: () => {
       const v = chassis.linvel();
@@ -1016,6 +1089,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       if (!held) chassis.applyTorqueImpulse(impulse, true);
     },
     fixedUpdate(dt) {
+      rememberPose(); // core steps the world right after this
       if (held) return;
       stepBreaks(dt);
       const grounded = stepWheels(dt);
@@ -1029,8 +1103,22 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
 
       const touching = bodyTouchingSomething();
       const loose = grounded === 0 && !touching;
-      if (loose) steady(dt, true);
-      else if (grounded < 2) steady(dt, false);
+      // Lying on its side or roof for a moment: it has tipped over, and nothing helps it back up.
+      // An off-balance build that falls over has lost. It only counts as upright again once it
+      // is back on its wheels by itself (bounced over, or flicked).
+      const rotation = chassis.rotation();
+      const upY = _up.set(0, 1, 0).applyQuaternion(_q.set(rotation.x, rotation.y, rotation.z, rotation.w)).y;
+      tippedFor = !loose && upY < TIPPED_UP ? tippedFor + dt : 0;
+      if (tippedFor > TIPPED_AFTER) tipped = true;
+      else if (tipped && grounded >= 2 && upY > UPRIGHT_UP) tipped = false;
+      // It comes down like something heavy, whichever way up it is.
+      if (loose) chassis.applyImpulse({ x: 0, y: -AIR_WEIGHT * GRAVITY * chassis.mass() * dt, z: 0 }, true);
+      if (!tipped) {
+        if (loose) {
+          // Only a real jump: a vehicle tripping over leaves the ground for a moment too, and that is its own doing.
+          if (looseFor >= AIR_LEVEL_AFTER) steady(dt, true);
+        } else if (grounded < 2 && upY > TIPPED_UP) steady(dt, false);
+      }
       looseFor = loose ? looseFor + dt : 0;
       if (loose) airTime += dt;
       const nowAirborne = looseFor > 0.06;
@@ -1042,10 +1130,9 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       if (!loose) airTime = 0;
     },
     update() {
-      const t = chassis.translation();
-      const r = chassis.rotation();
-      body.position.set(t.x, t.y, t.z);
-      body.quaternion.set(r.x, r.y, r.z, r.w);
+      drawnPose();
+      body.position.copy(drawnAt);
+      body.quaternion.copy(drawnTurn);
       wheels.forEach((wheel, i) => {
         const visual = gear.wheels[i];
         if (!visual) return;
@@ -1064,8 +1151,10 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
         if (!loose.visual) continue;
         const dt = loose.body.translation();
         const dr = loose.body.rotation();
-        loose.visual.position.set(dt.x, dt.y, dt.z);
+        const alpha = ctx.physics.alpha;
+        loose.visual.position.set(dt.x, dt.y, dt.z).lerp(loose.prevAt, 1 - alpha);
         loose.visual.quaternion.set(dr.x, dr.y, dr.z, dr.w);
+        loose.visual.quaternion.slerpQuaternions(loose.prevTurn, loose.visual.quaternion, alpha);
       }
     },
     dispose() {
