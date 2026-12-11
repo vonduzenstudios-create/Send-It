@@ -1,0 +1,133 @@
+# Send-It: how the code is split up
+
+Send-It is built by several people (and several Claude threads) at once. This page says who owns what, and how the areas talk to each other without stepping on each other.
+
+## The rules
+
+1. **Stay in your folder.** Each area owns one or more folders under `src/`. Change anything you like inside yours.
+2. **Never import another area.** `src/track` must not import from `src/vehicle`, and so on. Areas may import from `src/core` only.
+3. **Talk through the contracts.** Other areas reach you through the interfaces in `src/core/contracts.ts`, the event bus (`src/core/events.ts`) and the `GameContext` you are handed.
+4. **`src/core` is shared.** Additive changes (a new event, a new optional field, a new `GadgetKind`) are fine in any pull request. Changing an existing signature affects everyone, so say so clearly in the pull request.
+5. **Keep the entry point's name.** `src/main.ts` calls one `create…` function per area. Keep that function and its return type; replace everything behind it.
+6. **Use the seeded random source** (`src/core/rng.ts`) for anything that should replay: tracks, junk dumps, vehicle variation. No `Math.random()` and no wall-clock time in gameplay code.
+
+Every area currently contains a small **placeholder** that proves the loop works. They are meant to be thrown away.
+
+## Who owns what
+
+| Area | Folders | Entry point | Contract | What the placeholder does |
+| --- | --- | --- | --- | --- |
+| Foundation | `src/core`, `src/main.ts`, `index.html`, `src/style.css`, build config | | | Loop, physics world, renderer, state flow, events, rng, settings, build format, model loading |
+| Vehicle and parts | `src/vehicle` | `createVehicleModule` | `VehicleModule`, `Vehicle`, `PartCatalogue` | 3 frames, 5 axles, 3 wheels, 2 seats, 4 junk items. A box on four hinged wheels, no suspension |
+| Track and gadgets | `src/track` | `createTrackModule` | `TrackModule`, `Track` | Flat slabs, steep then flat, streamed around the vehicle. One sample gadget: a booster pad |
+| Build screen, HUD, menus | `src/ui` | `createUi` | `UiModule` | Plain buttons for the whole flow. Junk is glued at a random spot instead of dragged |
+| Cameras | `src/camera` | `createCameraRig` | `CameraRig` | Simple follow and side views; free mode only looks around |
+| Nudge ("god finger flick") | `src/nudge` | `createNudgeController` | `NudgeController` | A fixed forward-and-up shove from a button |
+| Audio | `src/audio` | `createAudio` | `AudioModule` | One square-wave blip per event, no music |
+| Leaderboard | `src/leaderboard` | `createLeaderboard` | `LeaderboardService` | Works, in this browser's local storage only |
+
+`src/ui`, `src/camera` and `src/nudge` are one work area and may be built together.
+
+## How a frame runs
+
+`src/main.ts` creates the core services, then every area, then starts the loop (`src/core/loop.ts`):
+
+- **Fixed step, 60 times a second:** `fixedUpdate` on nudge, vehicle module, track module, then the live vehicle and track, then the Rapier world steps and collision callbacks are delivered.
+- **Every rendered frame:** build timer, vehicle and track `update`, run bookkeeping (distance, stop detection), then `update` on camera, audio and UI, then render.
+
+Only core steps the physics world.
+
+### Starting up
+
+Your `create…(ctx)` function runs before the other areas exist. Inside it you may use `ctx.bus`, `ctx.physics`, `ctx.assets`, `ctx.scene`, `ctx.game.settings` and `ctx.game.state`. The other areas (`ctx.game.catalogue`, `.camera`, `.nudges`, `.leaderboard`, `.vehicles`) are available from your optional `start()` hook onwards, which core calls once everything is created.
+
+## The game flow
+
+`menu → build → run → results`, owned by `src/core/game.ts`. Areas ask for moves through `ctx.game` (`GameApi`):
+
+- `startBuild()` dumps a fresh pile of junk and starts the build timer (`settings.buildSeconds`).
+- `pickPart(id)` fills the frame, axle, wheels or seat slot. `attachJunk(id, position, rotation)` glues junk onto the frame once a frame, an axle and wheels are chosen; `removeAttachment()` pulls one off. Changing the frame clears the glued junk.
+- `finishBuild()` locks it in. If the timer runs out first, empty slots are filled at random.
+- `startRun(build, { trackSeed, testRun })` puts any build on the start line, held by the gate. This is how a leaderboard vehicle is test-driven.
+- `launch()` drops the gate. The run ends when the vehicle has been nearly still for 1.5 seconds, or falls off the world.
+- `retry()` repeats the same build on the same track. `toMenu()` goes home.
+
+Core owns the build session and the run (`ctx.game.build`, `ctx.game.run`); the UI only displays them.
+
+## Events
+
+Areas react to each other through `ctx.bus`. The full typed list, with who emits what, is `GameEvents` in `src/core/events.ts`. In short:
+
+- Core: `state:change`, `build:start`, `build:tick`, `build:pick`, `build:attach`, `build:detach`, `build:complete`, `run:ready`, `run:launch`, `run:progress`, `run:end`, `settings:change`
+- Vehicle: `vehicle:impact`, `vehicle:airborne`, `vehicle:landed`
+- Track: `gadget:trigger`
+- Nudge: `nudge:used`, `nudge:denied`
+- Camera: `camera:mode`
+- UI: `ui:click`
+- Leaderboard: `leaderboard:submit`
+
+Audio and the HUD should need nothing but these.
+
+## World conventions
+
+- Units: metres, kilograms, seconds.
+- `+Z` runs down the track and the start line is `z = 0`, so distance is the vehicle's `z`. `+Y` is up. `+X` is across; the track is centred on `x = 0`.
+- The track never goes uphill: `Track.heightAt(z)` must never increase.
+- A track is a pure function of its seed, however far ahead has been generated.
+- Tag your rigid bodies with a `BodyTag` on `body.userData` so collision handlers can tell a vehicle from the track from a gadget.
+- For collisions use `ctx.physics.onCollision(collider, handler)` and `onContactForce`; they switch on the Rapier events for you and call back after the step, when it is safe to add or remove bodies.
+
+## The vehicle build format
+
+A vehicle is stored as a `VehicleBuild` (`src/core/contracts.ts`): frame id, axle id, wheel id, optional seat id, a list of glued-on junk (part id, position, rotation in the frame's local space) and a seed. It is plain JSON, and `encodeBuild` / `decodeBuild` in `src/core/build.ts` turn it into a short URL-safe string and back, exactly.
+
+- Part ids are permanent. Leaderboards store them, so never rename one.
+- The same build must always assemble into the same vehicle. Draw any variation from `build.seed`.
+- Part stats are private to `src/vehicle`. `PartInfo` (id, kind, name) is all the rest of the game may see, because players are meant to discover stats by testing.
+- A build carries at most 64 pieces of junk (`MAX_ATTACHMENTS`). That is only a safety limit for physics and the leaderboard.
+
+## Looks: models and code-drawn shapes
+
+The style is chunky low-poly with flat colours and few materials, like the Kenney and Quaternius models in `public/models`. Sound and music are always generated in code.
+
+Every visual can be either a GLB model or code-drawn geometry, and physics never depends on which. Ask for a visual like this:
+
+```ts
+const visual = ctx.assets.visual(
+  'frames/fridge',                        // model in public/models, or null for code-drawn only
+  () => new THREE.Mesh(boxGeometry, mat), // drawn at once, and kept if there is no model
+  { size: [0.9, 0.8, 2.0], rotation: [Math.PI / 2, 0, 0] },
+);
+```
+
+You get a group immediately with the code-drawn shape in it. When the model arrives it replaces the shape, centred, turned and scaled to `size`. Colliders are always built from your own numbers, never from the model. Use `disposeObject` from `src/core/assets.ts` to clean up; it knows not to free geometry that copies of a model share.
+
+### Adding a model
+
+1. Export a binary glTF (`.glb`) with textures embedded. Keep it small: a few hundred triangles and well under 100 KB is typical here.
+2. Put it in `public/models/<group>/<name>.glb`, lowercase with dashes, for example `public/models/frames/shopping-cart.glb`. Its model name is then `frames/shopping-cart`.
+3. Scale and origin do not matter. The game centres the model and fits it to the box the part occupies. What does matter is that the model fills its own bounding box sensibly, with no stray far-away pieces.
+4. Orientation: the game's axes are `+Y` up and `+Z` forward (down the track). Wheels spin around `X`. If a model stands the wrong way, give a `rotation` where it is used instead of re-exporting.
+5. Point a part at it: in the vehicle catalogue (`src/vehicle/catalogue.ts`) add `model: { name: 'frames/shopping-cart' }`. Remove that line and the part is code-drawn again.
+6. Add a line to `public/models/CREDITS.md` if someone else made it. Only CC0 or your own work.
+
+The whole Kenney Toy Car Kit is not in the repository, only the pieces listed in `public/models/CREDITS.md`.
+
+## Not built yet, on purpose
+
+- **Breakable vehicles** are for a later durability minigame. Nothing breaks today, but a vehicle is already a set of bodies held by joints and `Vehicle.bodies` exposes them all, so breaking joints later does not change the contract.
+- **Several vehicles at once.** `Track.fixedUpdate` already takes a list of vehicles; core runs one for now.
+- **Hosted leaderboard.** `LeaderboardService` is async so a hosted backend can replace `src/leaderboard/local.ts` without touching anything else.
+- **Which track a score counts on.** Each run currently gets a random track seed, stored with the score so a test run replays the same hill. Whether everyone should share one track is undecided.
+
+## Commands
+
+```
+npm install
+npm run dev        # local dev server
+npm test           # unit tests and a headless full run (real physics, no renderer)
+npm run typecheck
+npm run build      # type check, then production build into dist/
+```
+
+Pushing to `main` runs the checks and deploys `dist/` to GitHub Pages (`.github/workflows`).

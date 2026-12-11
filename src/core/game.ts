@@ -1,0 +1,332 @@
+import { MAX_ATTACHMENTS, makeAttachment, makeBuild } from './build';
+import type {
+  Attachment,
+  AudioModule,
+  BuildSession,
+  CameraRig,
+  GameApi,
+  GameState,
+  JunkDump,
+  LeaderboardService,
+  NudgeController,
+  PartId,
+  RunInfo,
+  RunResult,
+  Settings,
+  Track,
+  TrackModule,
+  UiModule,
+  Vehicle,
+  VehicleBuild,
+  VehicleModule,
+} from './contracts';
+import type { EventBus } from './events';
+import { createRng, randomSeed } from './rng';
+import { sanitizeSettings, saveSettings } from './settings';
+
+/** The feature areas, as core sees them. */
+export interface Modules {
+  vehicles: VehicleModule;
+  tracks: TrackModule;
+  camera: CameraRig;
+  nudges: NudgeController;
+  audio: AudioModule;
+  leaderboard: LeaderboardService;
+  ui: UiModule;
+}
+
+/** A run ends once the vehicle has been slower than this (m/s) ... */
+const STOP_SPEED = 0.3;
+/** ... for this long (s). */
+const STOP_TIME = 1.5;
+/** Below the track surface by this much (m) also ends the run: it fell off the world. */
+const FALL_DEPTH = 20;
+
+interface MutableBuild extends BuildSession {
+  dump: JunkDump;
+  seed: number;
+  selection: { frame: PartId | null; axle: PartId | null; wheels: PartId | null; seat: PartId | null; attachments: Attachment[] };
+  remaining: number;
+}
+
+interface MutableRun extends RunInfo {
+  vehicle: Vehicle;
+  track: Track;
+  launched: boolean;
+  distance: number;
+  speed: number;
+  result: RunResult | null;
+  time: number;
+  topSpeed: number;
+  stillFor: number;
+}
+
+export interface GameHost extends GameApi {
+  /** Give the game its modules. Call once, before the loop starts. */
+  attach(modules: Modules): void;
+  fixedUpdate(dt: number): void;
+  update(dt: number): void;
+}
+
+/** The state flow and run bookkeeping. No rendering, no DOM: it runs headless in tests. */
+export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
+  let modules: Modules | null = null;
+  let state: GameState = 'menu';
+  let settings = initialSettings;
+  let build: MutableBuild | null = null;
+  let run: MutableRun | null = null;
+
+  const mods = (): Modules => {
+    if (!modules) throw new Error('Game modules are not attached yet (use System.start() instead of your create function)');
+    return modules;
+  };
+
+  function setState(to: GameState): void {
+    if (to === state) return;
+    const from = state;
+    state = to;
+    bus.emit('state:change', { from, to });
+  }
+
+  function disposeRun(): void {
+    if (!run) return;
+    run.vehicle.dispose();
+    run.track.dispose();
+    run = null;
+  }
+
+  function completeBuild(timedOut: boolean): void {
+    if (!build) return;
+    const { dump, selection, seed } = build;
+    if (timedOut) {
+      // Out of time: the pile decides for you.
+      const rng = createRng(seed).fork('autofill');
+      selection.frame ??= dump.frames.length ? rng.pick(dump.frames) : null;
+      selection.axle ??= dump.axles.length ? rng.pick(dump.axles) : null;
+      selection.wheels ??= dump.wheels.length ? rng.pick(dump.wheels) : null;
+      selection.seat ??= dump.seats.length ? rng.pick(dump.seats) : null;
+    }
+    if (!selection.frame || !selection.axle || !selection.wheels) return;
+    const finished = makeBuild(selection.frame, selection.axle, selection.wheels, selection.seat, seed, selection.attachments);
+    build = null;
+    bus.emit('build:complete', { build: finished, timedOut });
+    game.startRun(finished);
+  }
+
+  function endRun(): void {
+    if (!run || run.result) return;
+    run.result = {
+      build: run.build,
+      trackSeed: run.trackSeed,
+      distance: run.distance,
+      duration: run.time,
+      topSpeed: run.topSpeed,
+      testRun: run.testRun,
+    };
+    bus.emit('run:end', run.result);
+    setState('results');
+  }
+
+  const game: GameHost = {
+    attach(m) {
+      modules = m;
+      for (const system of [m.vehicles, m.tracks, m.camera, m.nudges, m.audio, m.ui]) system.start?.();
+    },
+
+    get state() {
+      return state;
+    },
+    get settings() {
+      return settings;
+    },
+    updateSettings(patch) {
+      settings = sanitizeSettings({ ...settings, ...patch });
+      saveSettings(settings);
+      bus.emit('settings:change', { settings });
+    },
+
+    get build() {
+      return build;
+    },
+    get run() {
+      return run;
+    },
+
+    startBuild() {
+      disposeRun();
+      const seed = randomSeed();
+      const dump = mods().vehicles.catalogue.dump(createRng(seed).fork('dump'));
+      build = {
+        dump,
+        seed,
+        selection: { frame: null, axle: null, wheels: null, seat: null, attachments: [] },
+        remaining: settings.buildSeconds,
+        get ready() {
+          return this.selection.frame !== null && this.selection.axle !== null && this.selection.wheels !== null;
+        },
+      };
+      setState('build');
+      bus.emit('build:start', { seconds: settings.buildSeconds });
+    },
+
+    pickPart(id) {
+      if (!build) return;
+      const { dump, selection } = build;
+      if (dump.frames.includes(id)) {
+        // Junk was placed relative to the old frame, so it does not carry over.
+        if (selection.frame !== id && selection.attachments.length) {
+          selection.attachments.length = 0;
+          bus.emit('build:detach', { count: 0 });
+        }
+        selection.frame = id;
+        bus.emit('build:pick', { kind: 'frame', partId: id });
+      } else if (dump.axles.includes(id)) {
+        selection.axle = id;
+        bus.emit('build:pick', { kind: 'axle', partId: id });
+      } else if (dump.wheels.includes(id)) {
+        selection.wheels = id;
+        bus.emit('build:pick', { kind: 'wheel', partId: id });
+      } else if (dump.seats.includes(id)) {
+        selection.seat = id;
+        bus.emit('build:pick', { kind: 'seat', partId: id });
+      }
+    },
+
+    attachJunk(id, position, rotation) {
+      if (!build?.ready || !build.dump.junk.includes(id)) return false;
+      const { attachments } = build.selection;
+      if (attachments.length >= MAX_ATTACHMENTS) return false;
+      attachments.push(makeAttachment(id, position, rotation));
+      bus.emit('build:attach', { partId: id, count: attachments.length });
+      return true;
+    },
+
+    removeAttachment(index) {
+      if (!build) return;
+      const { attachments } = build.selection;
+      const at = index ?? attachments.length - 1;
+      if (at < 0 || at >= attachments.length) return;
+      attachments.splice(at, 1);
+      bus.emit('build:detach', { count: attachments.length });
+    },
+
+    finishBuild() {
+      if (build?.ready) completeBuild(false);
+    },
+
+    startRun(vehicleBuild: VehicleBuild, options = {}) {
+      const { vehicles, tracks } = mods();
+      if (!vehicles.catalogue.isValid(vehicleBuild)) {
+        console.warn('[game] startRun: build uses unknown parts', vehicleBuild);
+        return;
+      }
+      disposeRun();
+      build = null;
+      const trackSeed = (options.trackSeed ?? randomSeed()) >>> 0;
+      const track = tracks.create(trackSeed);
+      const vehicle = vehicles.spawn(vehicleBuild, track.start);
+      vehicle.setHeld(true);
+      const testRun = options.testRun ?? false;
+      run = {
+        build: vehicleBuild,
+        trackSeed,
+        testRun,
+        vehicle,
+        track,
+        launched: false,
+        distance: 0,
+        speed: 0,
+        result: null,
+        time: 0,
+        topSpeed: 0,
+        stillFor: 0,
+      };
+      setState('run');
+      bus.emit('run:ready', { build: vehicleBuild, trackSeed, testRun });
+    },
+
+    launch() {
+      if (!run || run.launched || state !== 'run') return;
+      run.launched = true;
+      run.vehicle.setHeld(false);
+      bus.emit('run:launch', {});
+    },
+
+    retry() {
+      if (run) game.startRun(run.build, { trackSeed: run.trackSeed, testRun: run.testRun });
+    },
+
+    toMenu() {
+      disposeRun();
+      build = null;
+      setState('menu');
+    },
+
+    get catalogue() {
+      return mods().vehicles.catalogue;
+    },
+    get camera() {
+      return mods().camera;
+    },
+    get nudges() {
+      return mods().nudges;
+    },
+    get leaderboard() {
+      return mods().leaderboard;
+    },
+    get vehicles() {
+      return mods().vehicles;
+    },
+
+    fixedUpdate(dt) {
+      const m = mods();
+      m.nudges.fixedUpdate?.(dt);
+      m.vehicles.fixedUpdate?.(dt);
+      m.tracks.fixedUpdate?.(dt);
+      if (run) {
+        run.vehicle.fixedUpdate(dt);
+        run.track.fixedUpdate(dt, [run.vehicle]);
+      }
+    },
+
+    update(dt) {
+      const m = mods();
+
+      if (state === 'build' && build) {
+        const before = Math.ceil(build.remaining);
+        build.remaining = Math.max(0, build.remaining - dt);
+        const after = Math.ceil(build.remaining);
+        if (after !== before) bus.emit('build:tick', { remaining: after });
+        if (build.remaining <= 0) completeBuild(true);
+      }
+
+      if (run) {
+        const { vehicle, track } = run;
+        vehicle.update(dt);
+        const position = vehicle.position();
+        track.update(dt, position.z);
+
+        if (run.launched && !run.result) {
+          run.time += dt;
+          run.speed = vehicle.speed();
+          run.distance = Math.max(0, position.z - track.start.position.z);
+          run.topSpeed = Math.max(run.topSpeed, run.speed);
+          bus.emit('run:progress', { distance: run.distance, speed: run.speed, airborne: vehicle.isAirborne() });
+
+          run.stillFor = run.speed < STOP_SPEED ? run.stillFor + dt : 0;
+          const fellOff = position.y < track.heightAt(position.z) - FALL_DEPTH;
+          if (run.stillFor >= STOP_TIME || fellOff) endRun();
+        }
+      }
+
+      m.vehicles.update?.(dt);
+      m.tracks.update?.(dt);
+      m.nudges.update?.(dt);
+      m.camera.update?.(dt);
+      m.audio.update?.(dt);
+      m.ui.update?.(dt);
+    },
+  };
+
+  return game;
+}

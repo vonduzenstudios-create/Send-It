@@ -1,0 +1,105 @@
+import type { CameraMode, GadgetKind, GameState, PartId, PartKind, RunResult, Settings, Vec3, VehicleBuild } from './contracts';
+
+/**
+ * Every event that crosses a module boundary. Modules react to each other
+ * only through these, never by importing each other.
+ *
+ * Adding an event is an additive, low-risk change: append it here with a
+ * comment saying who emits it. Changing or removing one affects every
+ * listener, so flag it in the pull request.
+ */
+export interface GameEvents {
+  /** core: the flow moved between menu, build, run and results. */
+  'state:change': { from: GameState; to: GameState };
+
+  /** core: a build phase began; `seconds` is the full timer. */
+  'build:start': { seconds: number };
+  /** core: once per whole second of the build timer. */
+  'build:tick': { remaining: number };
+  /** core: the player put a part into a slot. */
+  'build:pick': { kind: PartKind; partId: PartId };
+  /** core: a piece of junk was glued on (`count` is the new total) or pulled off. */
+  'build:attach': { partId: PartId; count: number };
+  'build:detach': { count: number };
+  /** core: the build is locked in (by the player or by the timer). */
+  'build:complete': { build: VehicleBuild; timedOut: boolean };
+
+  /** core: vehicle is on the start line, held by the gate. */
+  'run:ready': { build: VehicleBuild; trackSeed: number; testRun: boolean };
+  /** core: the gate dropped. */
+  'run:launch': Record<string, never>;
+  /** core: every rendered frame of a run. Distance in metres, speed in m/s. */
+  'run:progress': { distance: number; speed: number; airborne: boolean };
+  /** core: the vehicle came to rest. */
+  'run:end': RunResult;
+
+  /** vehicle: a hard contact. `strength` is 0..1, already normalised. */
+  'vehicle:impact': { strength: number; position: Vec3 };
+  /** vehicle: all wheels left the ground / touched down again. */
+  'vehicle:airborne': { position: Vec3 };
+  'vehicle:landed': { position: Vec3; airTime: number };
+
+  /** track: a gadget acted on the vehicle. */
+  'gadget:trigger': { kind: GadgetKind; position: Vec3 };
+
+  /** nudge: a god-finger flick was spent. */
+  'nudge:used': { remaining: number; position: Vec3 };
+  /** nudge: the player tried to flick with none left. */
+  'nudge:denied': Record<string, never>;
+
+  /** camera: mode switched. */
+  'camera:mode': { mode: CameraMode };
+
+  /** ui: any button press, for click sounds. */
+  'ui:click': Record<string, never>;
+
+  /** core: settings were changed and saved. */
+  'settings:change': { settings: Settings };
+
+  /** leaderboard: a score was stored. */
+  'leaderboard:submit': { entryId: string; distance: number; rank: number };
+}
+
+export type EventName = keyof GameEvents;
+export type Listener<K extends EventName> = (payload: GameEvents[K]) => void;
+/** Call it to stop listening. */
+export type Unsubscribe = () => void;
+
+export interface EventBus {
+  on<K extends EventName>(name: K, listener: Listener<K>): Unsubscribe;
+  once<K extends EventName>(name: K, listener: Listener<K>): Unsubscribe;
+  emit<K extends EventName>(name: K, payload: GameEvents[K]): void;
+}
+
+export function createEventBus(): EventBus {
+  const listeners = new Map<EventName, Set<Listener<EventName>>>();
+  const bus: EventBus = {
+    on(name, listener) {
+      let set = listeners.get(name);
+      if (!set) listeners.set(name, (set = new Set()));
+      set.add(listener as Listener<EventName>);
+      return () => set.delete(listener as Listener<EventName>);
+    },
+    once(name, listener) {
+      const off = bus.on(name, (payload) => {
+        off();
+        listener(payload);
+      });
+      return off;
+    },
+    emit(name, payload) {
+      const set = listeners.get(name);
+      if (!set) return;
+      // Copy, so a listener may unsubscribe (or subscribe) while we iterate.
+      for (const listener of [...set]) {
+        try {
+          listener(payload);
+        } catch (error) {
+          // One broken listener must not take the frame down with it.
+          console.error(`[events] listener for "${name}" threw`, error);
+        }
+      }
+    },
+  };
+  return bus;
+}

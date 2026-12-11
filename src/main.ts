@@ -1,0 +1,76 @@
+/**
+ * Composition root. This is the only file that knows every area; it creates
+ * the core services, then each module, then starts the loop.
+ */
+import { createAudio } from './audio';
+import { createAssets } from './core/assets';
+import { createCameraRig } from './camera';
+import type { GameContext } from './core/contracts';
+import { createEventBus } from './core/events';
+import { createGame } from './core/game';
+import { startLoop } from './core/loop';
+import { createPhysics } from './core/physics';
+import { createView } from './core/renderer';
+import { loadSettings } from './core/settings';
+import { createLeaderboard } from './leaderboard';
+import { createNudgeController } from './nudge';
+import { createTrackModule } from './track';
+import { createUi } from './ui';
+import { createVehicleModule } from './vehicle';
+
+async function boot(): Promise<void> {
+  const stage = document.getElementById('stage') as HTMLElement;
+  const canvas = document.getElementById('view') as HTMLCanvasElement;
+  const uiRoot = document.getElementById('ui') as HTMLElement;
+
+  const bus = createEventBus();
+  const physics = await createPhysics();
+  const view = createView(canvas, stage);
+  const game = createGame(bus, loadSettings());
+
+  const ctx: GameContext = {
+    bus,
+    game,
+    physics,
+    assets: createAssets(import.meta.env.BASE_URL),
+    scene: view.scene,
+    camera: view.camera,
+    renderer: view.renderer,
+    canvas,
+    uiRoot,
+  };
+
+  const audio = createAudio(ctx);
+  game.attach({
+    vehicles: createVehicleModule(ctx),
+    tracks: createTrackModule(ctx),
+    camera: createCameraRig(ctx),
+    nudges: createNudgeController(ctx),
+    audio,
+    leaderboard: createLeaderboard(ctx),
+    ui: createUi(ctx),
+  });
+
+  // Browsers keep audio locked until the first gesture.
+  window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
+
+  startLoop(physics.fixedDt, {
+    fixed(dt) {
+      game.fixedUpdate(dt);
+      physics.step();
+    },
+    frame(dt) {
+      game.update(dt);
+      view.render();
+    },
+  });
+
+  // Handy in the browser console while developing.
+  if (import.meta.env.DEV) Object.assign(window, { sendIt: ctx });
+}
+
+boot().catch((error: unknown) => {
+  console.error(error);
+  const ui = document.getElementById('ui');
+  if (ui) ui.textContent = `Send-It could not start: ${error instanceof Error ? error.message : String(error)}`;
+});

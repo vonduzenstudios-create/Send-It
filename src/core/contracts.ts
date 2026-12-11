@@ -1,0 +1,414 @@
+/**
+ * Shared contracts. This file is the agreement between the feature areas.
+ * Each area implements its own interface in its own folder and talks to the
+ * others only through these types, the event bus and GameContext.
+ *
+ * World axes (metres, kilograms, seconds):
+ *   +Z  down the track (distance grows with z; the start line is z = 0)
+ *   +Y  up
+ *   +X  across the track (the track is centred on x = 0)
+ *
+ * Additive changes here (a new optional field, a new GadgetKind) are fine.
+ * Changing an existing signature affects several areas: call it out in the
+ * pull request description.
+ */
+import type { Collider, RigidBody, World } from '@dimforge/rapier3d-compat';
+import type * as THREE from 'three';
+import type { Assets } from './assets';
+import type { EventBus, Unsubscribe } from './events';
+import type { Rng } from './rng';
+
+// ---------------------------------------------------------------- basics
+
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** The game flow: menu -> build -> run -> results -> (build | menu). */
+export type GameState = 'menu' | 'build' | 'run' | 'results';
+
+/** Anything with per-step or per-frame work. All hooks are optional. */
+export interface System {
+  /**
+   * Called once, after every module has been created. This is the first
+   * moment `ctx.game.catalogue`, `.camera`, `.nudges`, `.leaderboard` and
+   * `.vehicles` may be used; inside your create function they throw.
+   */
+  start?(): void;
+  /** Called once per fixed physics step, before the world steps. */
+  fixedUpdate?(dt: number): void;
+  /** Called once per rendered frame, after physics. `dt` is real frame time. */
+  update?(dt: number): void;
+  dispose?(): void;
+}
+
+// ---------------------------------------------------------------- settings
+
+export interface Settings {
+  playerName: string;
+  /** God-finger flicks per run. Default 3. */
+  nudgeCount: number;
+  /** Length of the build phase in seconds. */
+  buildSeconds: number;
+  /** 0..1 */
+  musicVolume: number;
+  /** 0..1 */
+  sfxVolume: number;
+  cameraMode: CameraMode;
+}
+
+// ---------------------------------------------------------------- parts and builds
+
+/**
+ * `axle` is what the wheels are mounted on (a rolling pin, a hockey stick):
+ * it sets things like track width, flex and weight. `junk` is loose stuff
+ * glued onto the frame for weight distribution.
+ */
+export type PartKind = 'frame' | 'axle' | 'wheel' | 'seat' | 'junk';
+
+/** Stable, lowercase, `[a-z0-9-]+`. Stored in leaderboards: never rename one. */
+export type PartId = string;
+
+/**
+ * What the player is allowed to see about a part. Stats (mass, grip, bounce,
+ * drag, spring rate and so on) are deliberately absent: they stay private to
+ * src/vehicle so the player has to learn them by testing.
+ */
+export interface PartInfo {
+  id: PartId;
+  kind: PartKind;
+  /** Display name, e.g. "Twin Bed Frame". */
+  name: string;
+}
+
+/**
+ * A vehicle, as stored and shared. Small, JSON-safe and versioned, because
+ * the leaderboard keeps these and replays them. A build plus the parts
+ * catalogue must always produce the same vehicle.
+ */
+export interface VehicleBuild {
+  /** Format version. Bump only with a migration in core/build.ts. */
+  v: 1;
+  frame: PartId;
+  /** One axle type, used front and back. */
+  axle: PartId;
+  /** One wheel type, used at every wheel position. */
+  wheels: PartId;
+  seat: PartId | null;
+  /** Junk glued onto the frame, in the order it was stuck on. May be empty. */
+  attachments: Attachment[];
+  /** Seeds per-vehicle variation (cosmetics, small tolerances). */
+  seed: number;
+}
+
+/**
+ * One piece of junk glued to the frame. The pose is in the frame's local
+ * space (origin at the frame's centre, axes as the world axes when the
+ * vehicle sits level and points down the track).
+ *
+ * Values are quantised by `makeAttachment` in core/build.ts (millimetres,
+ * and thousandths for the quaternion) so a build survives a round trip
+ * through text exactly. Normalise the quaternion before using it.
+ */
+export interface Attachment {
+  part: PartId;
+  /** [x, y, z] in metres. */
+  position: [number, number, number];
+  /** Quaternion [x, y, z, w]. */
+  rotation: [number, number, number, number];
+}
+
+/** The random pile of parts offered in one build phase. */
+export interface JunkDump {
+  frames: PartId[];
+  axles: PartId[];
+  wheels: PartId[];
+  seats: PartId[];
+  /** Loose objects that can be glued on. Each can be used any number of times. */
+  junk: PartId[];
+}
+
+/** The live state of a build phase. Owned by core; the UI reads it and calls GameApi. */
+export interface BuildSession {
+  readonly dump: JunkDump;
+  /** Seed the dump was made from, and the seed the finished build will carry. */
+  readonly seed: number;
+  readonly selection: {
+    frame: PartId | null;
+    axle: PartId | null;
+    wheels: PartId | null;
+    seat: PartId | null;
+    readonly attachments: readonly Attachment[];
+  };
+  /** Seconds left on the build timer. */
+  readonly remaining: number;
+  /** True once a frame, an axle and wheels are chosen (a seat is optional). */
+  readonly ready: boolean;
+}
+
+export interface PartCatalogue {
+  /** Every part of a kind, in a stable order. */
+  parts(kind: PartKind): readonly PartInfo[];
+  get(id: PartId): PartInfo | undefined;
+  /** A reproducible junk dump for one build phase. */
+  dump(rng: Rng): JunkDump;
+  /** True if every part id in the build exists and is of the right kind. */
+  isValid(build: VehicleBuild): boolean;
+}
+
+// ---------------------------------------------------------------- vehicle  (src/vehicle)
+
+/** Where and how to place a vehicle: centre of the lane, on the surface. */
+export interface SpawnPoint {
+  /** A point on the track surface. */
+  position: Vec3;
+  /** Downhill slope of the surface there, in radians (0 = flat, positive = descending). */
+  pitch: number;
+}
+
+export interface Vehicle {
+  readonly build: VehicleBuild;
+  /** Root of the visuals. The vehicle adds it to the scene and removes it on dispose. */
+  readonly object: THREE.Object3D;
+  /** The main body: what cameras follow, what distance is measured from. */
+  readonly chassis: RigidBody;
+  /** Every rigid body of the vehicle, chassis included. Blasts and (later) breakage use this. */
+  readonly bodies: readonly RigidBody[];
+  position(): Vec3;
+  velocity(): Vec3;
+  /** Linear speed of the chassis in m/s. */
+  speed(): number;
+  /** True while no part of the vehicle touches anything. */
+  isAirborne(): boolean;
+  /** Held = frozen on the start line by the gate. Release to start rolling. */
+  setHeld(held: boolean): void;
+  /** A push at the centre of mass, in newton-seconds. Gadgets and nudges use this. */
+  applyImpulse(impulse: Vec3): void;
+  /** A twist, in newton-metre-seconds. */
+  applyTorqueImpulse(impulse: Vec3): void;
+  /** Suspension, drag and other forces, once per physics step. */
+  fixedUpdate(dt: number): void;
+  /** Copy physics poses onto the visuals, once per frame. */
+  update(dt: number): void;
+  dispose(): void;
+}
+
+export interface VehicleModule extends System {
+  readonly catalogue: PartCatalogue;
+  /** Assembles a physics vehicle from a build and puts it on the track. */
+  spawn(build: VehicleBuild, at: SpawnPoint): Vehicle;
+  /** A detached, physics-free model of one part, for the build screen. Caller disposes. */
+  createPartPreview(id: PartId): THREE.Object3D;
+  /**
+   * A detached, physics-free model of a whole (possibly unfinished) vehicle,
+   * centred on the frame's origin, so the build screen can show it and
+   * raycast against it to find where a dragged piece of junk lands. Caller
+   * disposes.
+   */
+  createBuildPreview(parts: { frame: PartId; axle: PartId | null; wheels: PartId | null; seat: PartId | null; attachments: readonly Attachment[] }): THREE.Object3D;
+}
+
+/**
+ * Put one of these on `rigidBody.userData` so collision handlers can tell
+ * what they hit: `(collider.parent()?.userData as BodyTag | undefined)`.
+ */
+export type BodyTag =
+  | { kind: 'vehicle'; vehicle: Vehicle }
+  | { kind: 'track' }
+  | { kind: 'gadget'; gadget: GadgetKind };
+
+// ---------------------------------------------------------------- track  (src/track)
+
+/** Known gadget kinds. The track area may add more. */
+export type GadgetKind = 'ramp' | 'booster' | 'dynamite' | 'conveyor' | (string & {});
+
+/**
+ * One run's track. Infinite, straight, never uphill. It must be a pure
+ * function of its seed: the same seed gives the same surface and gadgets, no
+ * matter how fast the vehicle travels or how far ahead has been generated.
+ */
+export interface Track {
+  readonly seed: number;
+  readonly start: SpawnPoint;
+  /** Half the drivable width in metres. */
+  readonly halfWidth: number;
+  /** Surface height at distance z. Must never increase as z grows. */
+  heightAt(z: number): number;
+  /** Downhill slope at z in radians, always >= 0. */
+  slopeAt(z: number): number;
+  /** Gadget behaviour, once per physics step. */
+  fixedUpdate(dt: number, vehicles: readonly Vehicle[]): void;
+  /** Build what is ahead of `focusZ`, drop what is far behind. Once per frame. */
+  update(dt: number, focusZ: number): void;
+  dispose(): void;
+}
+
+export interface TrackModule extends System {
+  create(seed: number): Track;
+}
+
+// ---------------------------------------------------------------- camera, nudge, ui  (src/camera, src/nudge, src/ui)
+
+export type CameraMode = 'follow' | 'directed' | 'free';
+
+/** Drives `ctx.camera`. Finds its target through `ctx.game.run`. */
+export interface CameraRig extends System {
+  readonly mode: CameraMode;
+  setMode(mode: CameraMode): void;
+  /** follow -> directed -> free -> follow. Returns the new mode. */
+  cycleMode(): CameraMode;
+}
+
+/** The "god finger flick". Refills to `settings.nudgeCount` on every `run:ready`. */
+export interface NudgeController extends System {
+  readonly remaining: number;
+  /**
+   * Spend one nudge on the current vehicle. `direction` is a rough world
+   * direction from the gesture; omit it for a plain forward-and-up flick.
+   * Returns false (and emits `nudge:denied`) if none are left or no run is live.
+   */
+  flick(direction?: Vec3): boolean;
+}
+
+/** Menu, build screen, HUD, results, settings. Renders into `ctx.uiRoot`. */
+export type UiModule = System;
+
+// ---------------------------------------------------------------- audio  (src/audio)
+
+/** Chiptune music and synthesised sfx. Listens to the event bus on its own. */
+export interface AudioModule extends System {
+  /** Browsers only allow sound after a gesture; core calls this on the first tap. */
+  unlock(): void;
+}
+
+// ---------------------------------------------------------------- leaderboard  (src/leaderboard)
+
+export interface LeaderboardEntry {
+  id: string;
+  name: string;
+  build: VehicleBuild;
+  /** Metres. */
+  distance: number;
+  /** Track the run was made on, so it can be replayed exactly. */
+  trackSeed: number;
+  /** Unix time in milliseconds. */
+  createdAt: number;
+}
+
+export type NewLeaderboardEntry = Pick<LeaderboardEntry, 'name' | 'build' | 'distance' | 'trackSeed'>;
+
+/** Async on purpose: the local-storage version will be swapped for a hosted one. */
+export interface LeaderboardService {
+  submit(entry: NewLeaderboardEntry): Promise<{ entry: LeaderboardEntry; rank: number }>;
+  /** Best first. */
+  top(limit?: number): Promise<LeaderboardEntry[]>;
+  get(id: string): Promise<LeaderboardEntry | null>;
+}
+
+// ---------------------------------------------------------------- run
+
+export interface RunResult {
+  build: VehicleBuild;
+  trackSeed: number;
+  /** Metres from the start line to where the vehicle stopped. */
+  distance: number;
+  /** Seconds from launch to stop. */
+  duration: number;
+  /** m/s */
+  topSpeed: number;
+  /** True when this was someone's leaderboard vehicle taken for a spin. */
+  testRun: boolean;
+}
+
+/** The run in progress (or just finished, while results are showing). */
+export interface RunInfo {
+  readonly build: VehicleBuild;
+  readonly trackSeed: number;
+  readonly testRun: boolean;
+  readonly vehicle: Vehicle;
+  readonly track: Track;
+  /** False while the vehicle waits at the gate. */
+  readonly launched: boolean;
+  readonly distance: number;
+  readonly speed: number;
+  /** Set once the vehicle has stopped. */
+  readonly result: RunResult | null;
+}
+
+// ---------------------------------------------------------------- core services
+
+export interface Physics {
+  /**
+   * The Rapier world. It is stepped by core at `fixedDt`; do not step it
+   * yourself. For Rapier's constructors, `import RAPIER from
+   * '@dimforge/rapier3d-compat'` directly: core has initialised it before
+   * any module is created.
+   */
+  readonly world: World;
+  readonly fixedDt: number;
+  /** Start/stop of contact or sensor overlap for this collider. Enables the needed events for you. */
+  onCollision(collider: Collider, handler: (other: Collider, started: boolean) => void): Unsubscribe;
+  /** Contact force above the collider's threshold, in newtons. Enables the needed events for you. */
+  onContactForce(collider: Collider, handler: (other: Collider, force: number) => void): Unsubscribe;
+}
+
+/** What modules may ask the game to do, and what they may read from it. */
+export interface GameApi {
+  readonly state: GameState;
+  readonly settings: Readonly<Settings>;
+  updateSettings(patch: Partial<Settings>): void;
+
+  readonly build: BuildSession | null;
+  readonly run: RunInfo | null;
+
+  /** menu/results -> build: dumps fresh junk and starts the timer. */
+  startBuild(): void;
+  /** Put a part from the dump into its slot (replaces what was there). */
+  pickPart(id: PartId): void;
+  /**
+   * Glue a piece of junk from the dump onto the frame, at a pose in the
+   * frame's local space. Needs a frame, an axle and wheels first. Returns false if
+   * refused (wrong phase, not in the dump, or the build is full).
+   */
+  attachJunk(id: PartId, position: Vec3, rotation?: { x: number; y: number; z: number; w: number }): boolean;
+  /** Unstick the attachment at `index` (omit for the most recent one). */
+  removeAttachment(index?: number): void;
+  /** Lock the build in now and go to the start line. Needs `build.ready`. */
+  finishBuild(): void;
+  /**
+   * Go straight to the start line with a given build. This is how a
+   * leaderboard vehicle is taken for a test run.
+   */
+  startRun(build: VehicleBuild, options?: { trackSeed?: number; testRun?: boolean }): void;
+  /** Drop the gate. */
+  launch(): void;
+  /** Same build, same track, again. */
+  retry(): void;
+  toMenu(): void;
+
+  // The other areas. Available from `System.start()` onwards, not inside
+  // your own create function.
+  readonly catalogue: PartCatalogue;
+  readonly camera: CameraRig;
+  readonly nudges: NudgeController;
+  readonly leaderboard: LeaderboardService;
+  readonly vehicles: VehicleModule;
+}
+
+/** Handed to every module's create function. */
+export interface GameContext {
+  readonly bus: EventBus;
+  readonly game: GameApi;
+  readonly physics: Physics;
+  /** GLB models from public/models, and visuals that can swap between a model and generated geometry. */
+  readonly assets: Assets;
+  readonly scene: THREE.Scene;
+  /** The one camera. Only src/camera moves it. */
+  readonly camera: THREE.PerspectiveCamera;
+  readonly renderer: THREE.WebGLRenderer;
+  readonly canvas: HTMLCanvasElement;
+  /** Overlay for DOM UI. It ignores pointer events; set `pointer-events: auto` on your controls. */
+  readonly uiRoot: HTMLElement;
+}
