@@ -42,7 +42,6 @@
 .btn,
 .icon-btn,
 .pill-btn,
-.slot,
 .flick,
 .stepper button,
 .segmented button {
@@ -296,32 +295,27 @@
 }
 
 /* ---------------------------------------------------------------- build */
+/* One tight row at the top; everything else is the yard. */
 .build {
-  justify-content: space-between;
+  padding-bottom: 0;
 }
 .build-top {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  align-items: stretch;
+  gap: 5px;
+  height: 46px;
 }
-/* The audio area keeps a speaker button in the top right corner; leave it room. */
-.build-bar,
+/* The run HUD keeps the audio area's speaker button in the top right; leave it room. */
 .hud-top {
   padding-right: 46px;
 }
-.build-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
 .timer {
-  flex: 1;
-  height: 44px;
+  flex: 0 0 62px;
   position: relative;
   border: 3px solid var(--ink);
   border-radius: 14px;
   background: var(--ink);
-  box-shadow: 0 4px 0 var(--ink);
+  box-shadow: 0 3px 0 var(--ink);
   overflow: hidden;
   display: grid;
   place-items: center;
@@ -339,7 +333,7 @@
 .timer b {
   position: relative;
   z-index: 1;
-  font-size: 24px;
+  font-size: 22px;
   color: #fff;
   -webkit-text-stroke: 4px var(--ink);
   paint-order: stroke fill;
@@ -353,61 +347,95 @@
 }
 @keyframes tick {
   30% {
-    transform: scale(1.06);
+    transform: scale(1.08);
   }
 }
-.slots {
+.chips {
+  flex: 1;
+  min-width: 0;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 5px;
 }
-.slot {
+.chip {
   --c: var(--blue);
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
   min-width: 0;
-  padding: 4px 3px 5px;
+  padding: 3px 2px 4px;
+  border: 3px solid var(--ink);
   border-radius: 12px;
   box-shadow: 0 3px 0 var(--ink);
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 1px;
-  background: color-mix(in srgb, var(--c) 30%, var(--paper));
-  opacity: 0.8;
+  background: color-mix(in srgb, var(--c) 28%, var(--paper));
+  transition: transform 0.06s, box-shadow 0.06s, background 0.15s;
 }
-.slot-wheel {
+.chip:active:not([disabled]) {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 var(--ink);
+}
+.chip-wheel {
   --c: var(--orange);
 }
-.slot-junk {
+.chip-wing {
+  --c: var(--yellow);
+}
+.chip-junk {
   --c: var(--green);
 }
-.slot small {
+.chip small {
   font-size: 10px;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
-  opacity: 0.75;
+  letter-spacing: 0.04em;
+  opacity: 0.8;
 }
-.slot b {
-  font-size: 11px;
+.chip b {
+  font-size: 13px;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.slot.done {
+.chip.done {
+  background: color-mix(in srgb, var(--c) 60%, var(--paper));
+}
+.chip.current {
+  animation: chip-pulse 0.9s ease-in-out infinite;
+}
+/* Lit: its items glow in the pile. */
+.chip.lit {
   background: var(--c);
-  opacity: 1;
+  box-shadow:
+    0 3px 0 var(--ink),
+    0 0 14px 3px var(--c);
+  animation: none;
 }
-.slot.current {
-  opacity: 1;
-  animation: slot-pulse 0.9s ease-in-out infinite;
+.chip-truck {
+  flex: 0 0 46px;
+  --c: var(--purple);
+  font-size: 22px;
+  gap: 0;
 }
-.slot.bump {
+.chip-truck b {
+  font-size: 11px;
+}
+.chip-truck.used {
+  opacity: 0.35;
+  cursor: default;
+}
+.chip.bump {
   animation: bump 0.3s;
 }
-@keyframes slot-pulse {
+@keyframes chip-pulse {
   50% {
-    transform: translateY(-3px);
-    box-shadow: 0 6px 0 var(--ink);
+    transform: translateY(-2px);
+    box-shadow: 0 5px 0 var(--ink);
   }
 }
 @keyframes bump {
@@ -416,14 +444,22 @@
   }
 }
 .hint {
-  align-self: center;
-  max-width: 100%;
-  padding: 7px 14px;
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 64px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  padding: 5px 12px;
   border-radius: 999px;
-  background: var(--ink);
+  background: rgba(27, 32, 48, 0.82);
   color: var(--paper);
-  font-size: 14px;
+  font-size: 13px;
   text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transition: opacity 0.4s;
 }
 .hint[data-tone='warn'] {
   background: var(--red);
@@ -434,7 +470,21 @@
   color: var(--ink);
 }
 .hint.pop {
-  animation: bump 0.28s;
+  animation: hint-pop 0.28s;
+}
+.hint.fade {
+  opacity: 0;
+}
+@keyframes ready {
+  50% {
+    filter: brightness(1.12);
+    transform: scale(1.03);
+  }
+}
+@keyframes hint-pop {
+  40% {
+    transform: translateX(-50%) scale(1.1);
+  }
 }
 .hint:empty {
   display: none;
@@ -454,28 +504,6 @@
 }
 .tag.is-on {
   opacity: 1;
-}
-.build-bottom {
-  display: flex;
-  gap: 10px;
-  align-items: flex-end;
-}
-.build-bottom .btn-small {
-  flex: 0 0 auto;
-}
-.btn-send {
-  min-height: 62px;
-  font-size: 24px;
-  border-radius: 20px;
-}
-.btn-send:not([disabled]) {
-  animation: ready 0.8s ease-in-out infinite;
-}
-@keyframes ready {
-  50% {
-    filter: brightness(1.12);
-    transform: scale(1.03);
-  }
 }
 
 /* ---------------------------------------------------------------- HUD */

@@ -156,6 +156,10 @@ export function createAudio(ctx: GameContext): AudioModule {
       music?.setIntensity(used >= 0.75 || remaining <= 10 ? 1 : 0.6);
       if (remaining > 0 && remaining <= 10) fx((s) => s.tick(remaining));
     }),
+    // The second truckload pours a beat after it is called in, once the truck has backed up.
+    bus.on('build:refill', () => {
+      setTimeout(() => fx((s) => s.dump()), 900);
+    }),
     bus.on('build:pick', ({ kind }) => fx((s) => s.pick(kind))),
     bus.on('build:attach', ({ count }) => fx((s) => s.attach(count))),
     bus.on('build:detach', () => fx((s) => s.detach())),

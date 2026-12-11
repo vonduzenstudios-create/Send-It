@@ -9,14 +9,21 @@
  * Any item is picked up with a plain drag:
  *   - while it is held over the bay it is down in the heap, shoving the rest
  *     about (rummaging); let go and it stays there,
+ *   - flick it and let go mid-swipe to fling it out of the bay for good,
  *   - a swipe on bare floor in the bay pushes stuff around too,
+ *   - let go anywhere else and it falls where it is, to be picked up again,
  *   - a frame goes on the turntable, then wheels one at a time, bolted
  *     straight onto it (any mix of types; drop on a wheel to swap it),
  *   - once the four corners are on, more wheels can go anywhere along either
  *     side, plank wings stick out of the sides,
  *   - loose junk (sticks too: the rolling pin, the broom...) glues exactly
- *     where it touches the vehicle, including on top of other junk.
+ *     where it touches the vehicle, including on top of other junk,
+ *   - anything stuck on after the corners (junk, planks, extra wheels) comes
+ *     off again by dragging it off the vehicle.
  * Dragging anywhere else turns the vehicle; pinch or the mouse wheel zooms.
+ * The camera follows the work: both halves at first, the pile while digging,
+ * leaning towards the vehicle while something is carried up to it.
+ * Once per build the player can call in a second, smaller truckload.
  *
  * Core owns the build itself; this only shows it and calls GameApi. Nothing
  * here knows a part's stats: sizes are measured from the preview models.
@@ -30,7 +37,9 @@ import type { CameraShot, GameContext, PartId, PartKind, WheelCorner, WheelSet }
 import { createRng, randomSeed } from '../../core/rng';
 import type { Rng } from '../../core/rng';
 import { fitOverview } from './framing';
-import { createDumpTruck, createGround, createTurntable, TRUCK_BED_HEIGHT, TURNTABLE_HEIGHT } from './props';
+import { addOutline } from './outline';
+import type { Outline } from './outline';
+import { createDumpTruck, createGround, createTurntable, TRUCK_BED_HEIGHT, TURNTABLE_HEIGHT, TURNTABLE_RADIUS } from './props';
 import { Tweens, easeInQuad, easeOutBack, easeOutQuad, easeInOutQuad } from '../tween';
 
 /** Where the yard sits in the world: far from any track, hidden in the fog. */
@@ -52,6 +61,12 @@ const CARRY_HEIGHT = 2.1;
 const RUMMAGE = { height: 0.6, pull: 13, speed: 10 };
 /** The invisible fingertip that pushes the pile on a swipe over bare floor. */
 const SWEEP = { radius: 0.3, halfHeight: 0.45, pull: 18, speed: 14 };
+/** A release this fast (screen pixels a second) flings the held item out of the bay. */
+const FLING = { speed: 1100, window: 0.12, time: 0.55 };
+/** The yard ground a dropped item may lie on; anything past it comes back on top of the pile. */
+const GROUND = { halfWidth: 8, back: -9, front: BAY.front + 3 };
+/** Seconds without a touch before the camera goes back to showing the vehicle and the pile equally. */
+const SETTLE_AFTER = 2.2;
 const STAGE_FOV = 50;
 const WHEEL_COUNT = 4;
 
@@ -63,12 +78,10 @@ export interface BuildProgress {
   step: BuildStep;
   /** Wheels on, the four corners and any extras together. */
   wheelsOn: number;
-  /** True once all four corner wheels are on: the vehicle may be sent. */
-  canSend: boolean;
-  /** Glued junk and plank wings together. */
+  /** Glued junk. */
   junkCount: number;
-  /** Something stuck on after the corners (junk, a wing, an extra wheel) can come off again. */
-  canUndo: boolean;
+  /** Plank wings. */
+  wingCount: number;
 }
 export type HintTone = 'info' | 'warn' | 'good';
 
@@ -83,23 +96,29 @@ export interface YardCallbacks {
 
 export interface Yard {
   setScene(scene: 'hidden' | 'menu' | 'build'): void;
-  /** Make the pile items of one kind jump (from the slot chips). */
-  highlight(kind: PartKind): void;
-  /** Take off the last thing stuck on: junk, a wing or an extra wheel. */
-  undo(): void;
-  resetView(): void;
+  /** Outline the pile items of one kind with a glow (from the category chips), or none. */
+  highlight(kind: PartKind | null): void;
+  /** Fling every loose item of one kind out of the yard. */
+  blast(kind: PartKind): void;
+  /** The second truckload is on its way (after `GameApi.extraTruckload`). */
+  readonly dumping: boolean;
   update(dt: number): void;
 }
 
 type Side = -1 | 1;
+/** Something stuck onto the vehicle after the corners, by its index in the build. */
+type Piece = { kind: 'junk' | 'wing' | 'wheel'; index: number; id: PartId };
+/** What the camera is looking at. */
+type Focus = 'both' | 'pile' | 'vehicle';
 
 interface Item {
   id: PartId;
   kind: PartKind;
   name: string;
   holder: THREE.Group;
-  /** A hoop drawn over everything, so a wanted part shows even when buried. */
-  ring: THREE.Mesh;
+  /** The glowing outline a category chip switches on; it shows through the heap. */
+  outline: Outline;
+  glow: number;
   pileScale: number;
   /** Real size in metres, measured from the preview. */
   size: THREE.Vector3;
@@ -107,8 +126,9 @@ interface Item {
   /**
    * truck: not poured yet. loose: lying in the pile under physics. held: in
    * the player's hand. flying: on its way back to the pile. stowed: on the vehicle.
+   * tossed: flung out of the yard, out of play.
    */
-  state: 'truck' | 'loose' | 'held' | 'flying' | 'stowed';
+  state: 'truck' | 'loose' | 'held' | 'flying' | 'stowed' | 'tossed';
   /** Where it was last picked up from (yard-local). */
   grab: THREE.Vector3;
 }
@@ -128,6 +148,10 @@ interface Carry {
   rummage: boolean;
   /** Where the finger wants it (yard-local). */
   target: THREE.Vector3;
+  /** The finger's recent positions (client px, seconds), to tell a fling from a drop. */
+  trail: { x: number; y: number; t: number }[];
+  /** Where the finger last was, so the hold can be re-aimed while the camera moves. */
+  client: { x: number; y: number; touch: boolean };
   /** What is left of the jump between the heap and the carrying height, eased away. */
   lag: THREE.Vector3;
 }
@@ -135,6 +159,8 @@ interface Carry {
 type Gesture =
   | { type: 'none' }
   | { type: 'press'; pointerId: number; item: Item; x: number; y: number; touch: boolean }
+  /** On something stuck to the vehicle: a drag pulls it off. */
+  | { type: 'pluck'; pointerId: number; piece: Piece; x: number; y: number; at: THREE.Vector3 }
   | { type: 'turn'; pointerId: number }
   | { type: 'sweep'; pointerId: number; target: THREE.Vector3 }
   | { type: 'pinch'; spread: number }
@@ -210,8 +236,11 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   root.add(pileGroup);
 
   // ------------------------------------------------------------ physics: the bay
-  // The pile lives in the shared world, far from any track. A floor and four
-  // invisible walls; nothing here ever meets a vehicle.
+  // The pile lives in the shared world, far from any track. The yard floor, the
+  // turntable (dropped things land on it) and four invisible walls round the
+  // bay; nothing here ever meets a vehicle.
+  /** The walls' footprints (yard-local x/z boxes), so nothing is ever let go on top of one. */
+  const walls: { x0: number; x1: number; z0: number; z1: number }[] = [];
   {
     const fixed = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(ORIGIN.x, ORIGIN.y, ORIGIN.z));
     const depth = BAY.front - BAY.back;
@@ -219,10 +248,20 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     const add = (hx: number, hy: number, hz: number, x: number, y: number, z: number): void => {
       world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(1).setRestitution(0), fixed);
     };
-    add(BAY.halfWidth + 2, 0.5, depth / 2 + 2, 0, -0.5, mid);
-    for (const side of [-1, 1]) add(0.5, 6, depth / 2 + 1, side * (BAY.halfWidth + 0.5), 6, mid);
-    add(BAY.halfWidth + 1, 6, 0.5, 0, 6, BAY.back - 0.5);
-    add(BAY.halfWidth + 1, 6, 0.5, 0, 6, BAY.front + 0.5);
+    const wall = (hx: number, hz: number, x: number, z: number): void => {
+      add(hx, 6, hz, x, 6, z);
+      walls.push({ x0: x - hx, x1: x + hx, z0: z - hz, z1: z + hz });
+    };
+    add(GROUND.halfWidth, 0.5, (GROUND.front - GROUND.back) / 2, 0, -0.5, (GROUND.front + GROUND.back) / 2);
+    for (const side of [-1, 1]) wall(0.5, depth / 2 + 1, side * (BAY.halfWidth + 0.5), mid);
+    wall(BAY.halfWidth + 1, 0.5, 0, BAY.back - 0.5);
+    wall(BAY.halfWidth + 1, 0.5, 0, BAY.front + 0.5);
+    world.createCollider(
+      RAPIER.ColliderDesc.cylinder(TURNTABLE_HEIGHT / 2, TURNTABLE_RADIUS + 0.3)
+        .setTranslation(STAND.x, TURNTABLE_HEIGHT / 2, STAND.z)
+        .setFriction(1),
+      fixed,
+    );
   }
 
   // The fingertip for swiping at the pile: only there while a swipe is on.
@@ -249,15 +288,16 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   /** The dump in progress: seconds since it began, and what is still in the truck. */
   let show: { time: number; queue: Item[]; poured: number; glided: boolean; braked: boolean } | null = null;
   let lastHint = '';
-  /** What was stuck on after the corners, oldest first, so Unstick takes things off in order. */
-  let stuck: ('junk' | 'wheel' | 'wing')[] = [];
+  /** The kind the category chips have lit up, if any. */
+  let highlighted: PartKind | null = null;
+  let focus: Focus = 'both';
+  /** Seconds since the last touch, to bring the camera back to the wide view. */
+  let idle = 0;
 
   const selection = () => game.build?.selection ?? null;
   const cornersOn = (): number => selection()?.wheelSet.filter((id) => id !== null).length ?? 0;
   const extraWheelCount = (): number => selection()?.extraWheels.length ?? 0;
   const wingCount = (): number => selection()?.wings.length ?? 0;
-  const countOf = (what: 'junk' | 'wheel' | 'wing'): number =>
-    what === 'junk' ? (selection()?.attachments.length ?? 0) : what === 'wheel' ? extraWheelCount() : wingCount();
 
   // ------------------------------------------------------------ helpers
   function makeVisual(id: PartId): { holder: THREE.Group; size: THREE.Vector3 } {
@@ -343,14 +383,12 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     const s = selection();
     if (!s) return;
     const now = step();
-    stuck = stuck.filter((what, index) => stuck.slice(0, index + 1).filter((w) => w === what).length <= countOf(what));
     const stuckOn = s.attachments.length + wingCount();
     callbacks.progress({
       step: now,
       wheelsOn: cornersOn() + extraWheelCount(),
-      canSend: now === 'junk',
-      junkCount: stuckOn,
-      canUndo: s.attachments.length + wingCount() + extraWheelCount() > 0,
+      junkCount: s.attachments.length,
+      wingCount: wingCount(),
     });
     const left = WHEEL_COUNT - cornersOn();
     hint(
@@ -361,35 +399,41 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
             ? 'Drag on WHEELS, one at a time'
             : `${left} more wheel${left === 1 ? '' : 's'} to go`
           : stuckOn + extraWheelCount()
-            ? 'Keep sticking stuff on, or SEND IT!'
+            ? 'Keep going! It sends when the time runs out'
             : 'Glue on junk, planks, sticks, even more wheels',
     );
   }
 
   // ------------------------------------------------------------ camera
-  let framed: { key: string; position: THREE.Vector3; target: THREE.Vector3 } | null = null;
-  function overview(): { position: THREE.Vector3; target: THREE.Vector3 } {
+  /**
+   * What each focus must keep in view. both: from the back of the turntable to
+   * the front of the pile. pile: the whole bay, with the front of the turntable
+   * at the top to drag things up to. vehicle: the turntable, with the top of the
+   * pile still showing below it.
+   */
+  const FOCUS_SPAN: Record<Focus, { halfWidth: number; frontZ: number; backZ: number; backY: number; down: number }> = {
+    both: { halfWidth: BAY.halfWidth + 0.45, frontZ: BAY.front + 0.35, backZ: STAND.z - 1.4, backY: 2.7, down: 1.05 },
+    pile: { halfWidth: BAY.halfWidth + 0.3, frontZ: BAY.front + 0.3, backZ: STAND.z + 1.2, backY: 0.4, down: 1.12 },
+    vehicle: { halfWidth: BAY.halfWidth, frontZ: BAY.back + 2.2, backZ: STAND.z - 1.6, backY: 2.9, down: 0.92 },
+  };
+  const framed = new Map<string, { position: THREE.Vector3; target: THREE.Vector3 }>();
+  function overview(which: Focus = focus): { position: THREE.Vector3; target: THREE.Vector3 } {
     const rect = canvas.getBoundingClientRect();
     const insets = callbacks.insets();
-    const key = `${Math.round(rect.width)}x${Math.round(rect.height)}:${Math.round(insets.top)}:${Math.round(insets.bottom)}`;
-    if (framed?.key !== key) {
+    const key = `${which}:${Math.round(rect.width)}x${Math.round(rect.height)}:${Math.round(insets.top)}:${Math.round(insets.bottom)}`;
+    let found = framed.get(key);
+    if (!found) {
       const height = Math.max(rect.height, 1);
-      framed = {
-        key,
-        ...fitOverview({
-          aspect: camera.aspect || 9 / 16,
-          fov: STAGE_FOV,
-          top: insets.top / height,
-          bottom: insets.bottom / height,
-          down: 1.05,
-          halfWidth: BAY.halfWidth + 0.45,
-          frontZ: BAY.front + 0.35,
-          backZ: STAND.z - 1.4,
-          backY: 2.7,
-        }),
-      };
+      found = fitOverview({ aspect: camera.aspect || 9 / 16, fov: STAGE_FOV, top: insets.top / height, bottom: insets.bottom / height, ...FOCUS_SPAN[which] });
+      framed.set(key, found);
     }
-    return framed;
+    return found;
+  }
+
+  function setFocus(next: Focus): void {
+    if (next === focus) return;
+    focus = next;
+    applyShot();
   }
 
   function shot(): CameraShot {
@@ -430,10 +474,9 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   // ------------------------------------------------------------ the pile
   function clearPile(): void {
     for (const item of items) {
-      pileGroup.remove(item.holder, item.ring);
+      pileGroup.remove(item.holder);
+      item.outline.dispose();
       disposeObject(item.holder);
-      item.ring.geometry.dispose();
-      (item.ring.material as THREE.Material).dispose();
       if (item.body) world.removeRigidBody(item.body);
       item.body = null;
     }
@@ -488,7 +531,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   }
 
   /** Take an item out of the physics pile (in the hand, or on the vehicle). */
-  function lift(item: Item, state: 'held' | 'flying' | 'stowed'): void {
+  function lift(item: Item, state: 'held' | 'flying' | 'stowed' | 'tossed'): void {
     item.body?.setEnabled(false);
     item.state = state;
     wakePile();
@@ -519,45 +562,61 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     );
   }
 
-  function spill(): void {
-    const build = game.build;
-    if (!build) return;
-    clearPile();
-    rng = createRng(build.seed).fork('yard');
-    const { dump } = build;
+  /** Make pile items (still in the truck) for a load of parts. */
+  function load(dump: { frames: readonly PartId[]; wheels: readonly PartId[]; wings: readonly PartId[]; junk: readonly PartId[] }): Item[] {
+    const made: Item[] = [];
     const add = (kind: PartKind, ids: readonly PartId[]): void => {
       for (const id of ids) {
         const { holder, size } = makeVisual(id);
         const pileScale = pileSize(kind) / maxSide(size);
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(0.53, 0.6, 22),
-          new THREE.MeshBasicMaterial({ color: kindColor(kind), transparent: true, opacity: 0, depthTest: false, depthWrite: false }),
-        );
-        ring.renderOrder = 10;
-        ring.scale.setScalar(pileSize(kind) * 0.95);
-        ring.visible = false;
         holder.visible = false;
         holder.scale.setScalar(pileScale);
-        pileGroup.add(holder, ring);
-        items.push({ id, kind, name: game.catalogue.get(id)?.name ?? id, holder, ring, pileScale, size, body: null, state: 'truck', grab: new THREE.Vector3() });
+        pileGroup.add(holder);
+        const outline = addOutline(holder, kindColor(kind));
+        outline.setStrength(0);
+        made.push({ id, kind, name: game.catalogue.get(id)?.name ?? id, holder, outline, glow: 0, pileScale, size, body: null, state: 'truck', grab: new THREE.Vector3() });
       }
     };
     add('frame', dump.frames);
     add('wheel', dump.wheels);
     add('wing', dump.wings);
     add('junk', dump.junk);
+    items.push(...made);
+    return made;
+  }
 
-    // Mix the load, but let a couple of frames come out last so the first thing wanted is near the top.
-    const frames = rng.shuffle(items.filter((item) => item.kind === 'frame'));
-    const late = frames.slice(0, 2);
-    const queue = [...rng.shuffle(items.filter((item) => !late.includes(item))), ...late];
-    show = { time: 0, queue, poured: 0, glided: false, braked: false };
+  /** The truck backs up and tips `queue` out, first to last. `watch`: the camera films it from the side. */
+  function startShow(queue: Item[], watch: boolean): void {
+    show = { time: 0, queue, poured: 0, glided: !watch, braked: false };
     truck.object.visible = true;
     truck.object.rotation.y = 0;
     truck.setTip(0);
     truck.setLoad(1);
     moveTruck(0);
-    applyShot(true);
+    if (watch) applyShot(true);
+  }
+
+  function spill(): void {
+    const build = game.build;
+    if (!build) return;
+    clearPile();
+    rng = createRng(build.seed).fork('yard');
+    const made = load(build.dump);
+    // Mix the load, but let a couple of frames come out last so the first thing wanted is near the top.
+    const frames = rng.shuffle(made.filter((item) => item.kind === 'frame'));
+    const late = frames.slice(0, 2);
+    startShow([...rng.shuffle(made.filter((item) => !late.includes(item))), ...late], true);
+  }
+
+  /** The second truckload: it tips onto the pile as it is, the camera stays put. */
+  function refill(added: { frames: readonly PartId[]; wheels: readonly PartId[]; wings: readonly PartId[]; junk: readonly PartId[] }): void {
+    const made = load(added);
+    if (show) {
+      // The first load is still pouring: this goes in after it.
+      show.queue.push(...rng.shuffle(made));
+      return;
+    }
+    startShow(rng.shuffle(made), false);
   }
 
   /** Where the truck's tail is at a moment of the show, and how its bed stands. */
@@ -611,7 +670,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       show.glided = true;
       applyShot();
     }
-    if (show.time > SHOW.pour + SHOW.pourTime + 2.1) {
+    if (show.time > SHOW.pour + SHOW.pourTime + 2.1 && !show.queue.length) {
       show = null;
       truck.object.visible = false;
     }
@@ -740,11 +799,13 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   }
 
   // ------------------------------------------------------------ carrying
-  function startCarry(item: Item, pointerId: number, clientX: number, clientY: number, touch: boolean): void {
+  /** Pick an item up. `fromVehicle`: it was just pulled off the vehicle, so it starts in the hand, not in the heap. */
+  function startCarry(item: Item, pointerId: number, clientX: number, clientY: number, touch: boolean, fromVehicle = false): void {
     item.grab.copy(item.holder.position);
-    // It stays a solid thing in the heap, weightless and pulled along by the finger.
+    // From the pile it stays a solid thing in the heap, weightless and pulled along by the finger.
     item.state = 'held';
-    item.body?.setGravityScale(0, true);
+    const inHeap = !fromVehicle && !!item.body?.isEnabled();
+    if (inHeap) item.body?.setGravityScale(0, true);
     wakePile();
     const carry: Carry = {
       item,
@@ -754,9 +815,11 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       over: false,
       snap: null,
       side: null,
-      rummage: true,
+      rummage: inHeap,
       target: item.holder.position.clone(),
       lag: new THREE.Vector3(),
+      trail: [{ x: clientX, y: clientY, t: performance.now() / 1000 }],
+      client: { x: clientX, y: clientY, touch },
     };
     gesture = { type: 'carry', carry };
     if (item.kind === 'wheel') {
@@ -800,7 +863,48 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     return index >= 0 ? index : undefined;
   }
 
+  /** What is stuck on the vehicle under the finger (junk, a plank, an extra wheel), and where it was touched. */
+  function pieceAt(clientX: number, clientY: number): { piece: Piece; at: THREE.Vector3 } | null {
+    const s = selection();
+    if (!preview || !s) return null;
+    setRay(clientX, clientY);
+    frameSpace.updateWorldMatrix(true, true);
+    for (const hit of raycaster.intersectObject(preview, true)) {
+      let node: THREE.Object3D | null = hit.object;
+      while (node && node.parent !== preview) node = node.parent;
+      if (!node) continue;
+      if (node.name !== 'junk' && node.name !== 'wing' && node.name !== 'wheel') return null;
+      // The preview holds one child per piece, in build order; corner wheels come before the extras.
+      const index = preview.children.filter((child) => child.name === node.name).indexOf(node) - (node.name === 'wheel' ? WHEEL_COUNT : 0);
+      const id =
+        node.name === 'junk' ? s.attachments[index]?.part : node.name === 'wing' ? s.wings[index]?.part : s.extraWheels[index]?.part;
+      if (index < 0 || !id) return null;
+      return { piece: { kind: node.name, index, id }, at: hit.point.clone() };
+    }
+    return null;
+  }
+
+  /** Pull a piece off the vehicle into the hand. Whatever was glued on top of it goes back on the pile. */
+  function pluck(piece: Piece, at: THREE.Vector3, pointerId: number, clientX: number, clientY: number, touch: boolean): void {
+    const item = items.find((candidate) => candidate.id === piece.id && candidate.state === 'stowed');
+    if (!item) return;
+    item.holder.visible = true;
+    item.holder.position.copy(pileGroup.worldToLocal(at.clone()));
+    item.holder.scale.setScalar(DISPLAY);
+    // In the hand before core hears of it, so the pile sync leaves this one alone.
+    item.state = 'held';
+    startCarry(item, pointerId, clientX, clientY, touch, true);
+    if (piece.kind === 'junk') game.removeAttachment(piece.index);
+    else if (piece.kind === 'wing') game.removeWing(piece.index);
+    else game.removeExtraWheel(piece.index);
+    hint(`Pulled off: ${item.name}`, 'good');
+    if (gesture.type === 'carry') moveCarry(gesture.carry, clientX, clientY, touch);
+  }
+
   function moveCarry(carry: Carry, clientX: number, clientY: number, touch: boolean): void {
+    carry.client.x = clientX;
+    carry.client.y = clientY;
+    carry.client.touch = touch;
     // Hold the piece a little above a fingertip so the finger does not hide it.
     const y = clientY - (touch ? 46 : 0);
     const ray = setRay(clientX, y);
@@ -855,7 +959,11 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       }
       carry.target.copy(intoBay(floor, RUMMAGE.height));
       carry.scale = item.pileScale;
+      setFocus('pile');
     } else {
+      // Carried up past the back of the bay, towards the vehicle: the camera leans that way.
+      plane.set(UP, -ORIGIN.y);
+      if (carry.over || (ray.intersectPlane(plane, planePoint) && planePoint.z - ORIGIN.z < BAY.back)) setFocus('vehicle');
       if (carry.rummage) {
         carry.rummage = false;
         body?.setEnabled(false);
@@ -899,10 +1007,83 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     }
   }
 
+  /** A spot on the yard ground, moved off any of the bay's invisible walls. */
+  function clearOfWalls(at: THREE.Vector3, radius: number): THREE.Vector3 {
+    const out = at.clone();
+    out.x = THREE.MathUtils.clamp(out.x, -GROUND.halfWidth + 0.5, GROUND.halfWidth - 0.5);
+    out.z = THREE.MathUtils.clamp(out.z, GROUND.back + 0.5, GROUND.front - 0.5);
+    out.y = Math.max(out.y, 0.3);
+    for (const wall of walls) {
+      const x0 = wall.x0 - radius;
+      const x1 = wall.x1 + radius;
+      const z0 = wall.z0 - radius;
+      const z1 = wall.z1 + radius;
+      if (out.x <= x0 || out.x >= x1 || out.z <= z0 || out.z >= z1) continue;
+      // Out by the shortest way.
+      const moves = [x0 - out.x, x1 - out.x, z0 - out.z, z1 - out.z];
+      const best = moves.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+      if (best === moves[0] || best === moves[1]) out.x += best;
+      else out.z += best;
+    }
+    return out;
+  }
+
+  /** The finger's speed over the last moments, in screen pixels a second. */
+  function flingVelocity(carry: Carry): { x: number; y: number } | null {
+    const now = performance.now() / 1000;
+    const last = carry.trail[carry.trail.length - 1];
+    // Still moving as it was let go...
+    if (!last || now - last.t > FLING.window) return null;
+    // ...measured over the last few hundredths of a second of the swipe.
+    const first = [...carry.trail].reverse().find((point) => last.t - point.t >= 0.03 && last.t - point.t <= 0.25) ?? carry.trail[0];
+    if (!first || last.t - first.t < 1 / 120 || last.t - first.t > 0.25) return null;
+    const v = { x: (last.x - first.x) / (last.t - first.t), y: (last.y - first.y) / (last.t - first.t) };
+    return Math.hypot(v.x, v.y) >= FLING.speed ? v : null;
+  }
+
+  /** Throw an item right out of the yard: it is out of play for this build. */
+  function toss(item: Item, carry: Carry, velocity: { x: number; y: number }): void {
+    // Which way that is on the ground: where the finger was heading, a tenth of a second on.
+    const from = item.holder.position.clone();
+    plane.set(UP, -(ORIGIN.y + from.y));
+    const here = setRay(carry.client.x, carry.client.y).intersectPlane(plane, new THREE.Vector3());
+    const there = setRay(carry.client.x + velocity.x * 0.1, carry.client.y + velocity.y * 0.1).intersectPlane(plane, new THREE.Vector3());
+    const way = here && there ? there.sub(here).setY(0) : new THREE.Vector3(Math.sign(from.x) || 1, 0, 0);
+    // Never up onto the vehicle: a throw that way goes out over the nearer side instead.
+    if (way.lengthSq() < 1e-6 || way.z < 0) way.set(Math.sign(way.x || from.x) || 1, 0, Math.max(0, way.z));
+    tossAway(item, way);
+    navigator.vibrate?.(10);
+    hint(`Chucked the ${item.name}!`, 'good');
+  }
+
+  /** Send an item flying out of the yard along `way` (on the ground); it is out of play. */
+  function tossAway(item: Item, way: THREE.Vector3): void {
+    const from = item.holder.position.clone();
+    way.setY(0).normalize();
+    const to = from.clone().addScaledVector(way, 9 + scatter.range(0, 2)).setY(-0.5);
+    lift(item, 'tossed');
+    item.holder.visible = true;
+    const startScale = item.holder.scale.x;
+    const spin = new THREE.Vector3(scatter.range(-14, 14), scatter.range(-6, 6), scatter.range(-14, 14));
+    const turn = new THREE.Euler();
+    tweens.add(
+      FLING.time,
+      (k) => {
+        if (item.state !== 'tossed') return;
+        item.holder.position.lerpVectors(from, to, k);
+        item.holder.position.y += 3.2 * 4 * k * (1 - k);
+        turn.set(spin.x * k, spin.y * k, spin.z * k);
+        item.holder.rotation.copy(turn);
+        item.holder.scale.setScalar(THREE.MathUtils.lerp(startScale, item.pileScale, Math.min(1, k * 3)) * (1 - 0.6 * k * k));
+      },
+      { done: () => item.state === 'tossed' && (item.holder.visible = false) },
+    );
+  }
+
   /**
    * Finish a carry. `stow`: the item is now on the vehicle. `back`: the drop
-   * was refused and it goes back where it was picked up. `drop`: it stays in
-   * the pile where it was let go.
+   * was refused and it goes back where it was picked up. `drop`: it falls
+   * where it was let go (into the heap, onto the yard, the turntable).
    */
   function endCarry(carry: Carry, outcome: 'stow' | 'back' | 'drop'): void {
     const { item } = carry;
@@ -916,9 +1097,9 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       item.body.setGravityScale(1, true);
       item.state = 'loose';
     } else {
-      const at = intoBay(item.holder.position, CARRY_HEIGHT);
-      if (at.distanceTo(item.holder.position) > 0.3) flyTo(item, at);
-      else setLoose(item, at);
+      // It falls from where it was let go, so it can be picked up again after turning the vehicle.
+      item.holder.rotation.set(0, item.holder.rotation.y, 0);
+      setLoose(item, clearOfWalls(item.holder.position, pileSize(item.kind) * 0.35));
     }
   }
 
@@ -952,6 +1133,16 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     const { item } = carry;
     const s = selection();
     if (!carry.rummage && !carry.snap) item.holder.position.copy(carry.target);
+    if (!carry.over) {
+      // A flick as it is let go throws it out of the yard altogether.
+      const fling = flingVelocity(carry);
+      if (fling) {
+        showMountMarkers(false);
+        callbacks.label(null, 0, 0);
+        gesture = { type: 'none' };
+        return toss(item, carry, fling);
+      }
+    }
     if (!s || !carry.over) return endCarry(carry, 'drop');
 
     switch (item.kind) {
@@ -968,12 +1159,11 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         if (carry.side && f && Math.abs(Math.abs(carry.side.z) - f.z * 0.375) > f.z * 0.12) {
           const ok = game.mountExtraWheel(item.id, carry.side.side, carry.side.z);
           if (!ok) return refuse(carry, 'No room for another wheel!');
-          stuck.push('wheel');
           endCarry(carry, 'stow');
           announce();
           break;
         }
-        if (corner < 0) return endCarry(carry, 'back');
+        if (corner < 0) return endCarry(carry, 'drop');
         // The wheel that was on that corner, if any, is thrown back on the pile (see syncPile).
         game.mountWheel(item.id, corner as WheelCorner);
         // Still in the hand: that corner already had one of these on.
@@ -984,11 +1174,10 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         if (!s.frame) return refuse(carry, 'Frame first!');
         if (!carry.side) {
           hint('Drop the plank on a side of the frame', 'warn');
-          return endCarry(carry, 'back');
+          return endCarry(carry, 'drop');
         }
         const ok = game.mountWing(item.id, carry.side.side, carry.side.z);
         if (!ok) return refuse(carry, 'No room for another plank!');
-        stuck.push('wing');
         endCarry(carry, 'stow');
         announce();
         break;
@@ -997,12 +1186,11 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         if (step() !== 'junk') return refuse(carry, step() === 'wheels' ? 'Put all four wheels on first!' : 'Build the car first!');
         if (!carry.snap) {
           hint('Drop it right on the vehicle to glue it', 'warn');
-          return endCarry(carry, 'back');
+          return endCarry(carry, 'drop');
         }
         const { position, rotation, on } = carry.snap;
         const ok = game.attachJunk(item.id, position, rotation, on);
         if (!ok) return refuse(carry, 'Out of glue! That is the limit.');
-        stuck.push('junk');
         endCarry(carry, 'stow');
         announce();
         navigator.vibrate?.(18);
@@ -1038,7 +1226,11 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   canvas.addEventListener('pointerdown', (event) => {
     if (!active()) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    canvas.setPointerCapture?.(event.pointerId);
+    try {
+      canvas.setPointerCapture?.(event.pointerId);
+    } catch {
+      // A pointer the browser no longer tracks: nothing to capture.
+    }
     if (pointers.size === 2) {
       // Second finger: whatever was going on becomes a pinch.
       if (gesture.type === 'carry') endCarry(gesture.carry, 'drop');
@@ -1048,17 +1240,24 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       return;
     }
     if (pointers.size > 2) return;
+    idle = 0;
     const touch = event.pointerType !== 'mouse';
     const item = itemAt(event.clientX, event.clientY);
+    const piece = item ? null : pieceAt(event.clientX, event.clientY);
     if (item) {
       gesture = { type: 'press', pointerId: event.pointerId, item, x: event.clientX, y: event.clientY, touch };
       const screen = toScreen(item.holder.getWorldPosition(worldPos));
       callbacks.label(item.name, screen.x, screen.y - 30, item.kind);
+      // Digging in the heap: the camera turns to the pile.
+      if (item.holder.position.z > BAY.back) setFocus('pile');
+    } else if (piece) {
+      gesture = { type: 'pluck', pointerId: event.pointerId, piece: piece.piece, at: piece.at, x: event.clientX, y: event.clientY };
     } else {
       // Bare floor in the bay: the finger pushes the pile around. Anywhere else turns the vehicle.
       const ray = setRay(event.clientX, event.clientY);
       const floor = overStand(ray) || show ? null : bayPoint(ray, SWEEP.radius);
       if (floor) {
+        setFocus('pile');
         const target = intoBay(floor, SWEEP.halfHeight + SWEEP.radius);
         gesture = { type: 'sweep', pointerId: event.pointerId, target };
         finger.setEnabled(true);
@@ -1077,6 +1276,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     previous.x = event.clientX;
     previous.y = event.clientY;
     const touch = event.pointerType !== 'mouse';
+    idle = 0;
 
     if (gesture.type === 'pinch') {
       const spread = pinchSpread();
@@ -1099,8 +1299,20 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         if (gesture.item.state === 'loose') startCarry(gesture.item, event.pointerId, event.clientX, event.clientY, touch);
         else gesture = { type: 'turn', pointerId: event.pointerId };
       }
+    } else if (gesture.type === 'pluck' && gesture.pointerId === event.pointerId) {
+      // A drag on a stuck-on piece pulls it off the vehicle and into the hand.
+      if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 8) {
+        const { piece, at } = gesture;
+        gesture = { type: 'none' };
+        pluck(piece, at, event.pointerId, event.clientX, event.clientY, touch);
+        if (gesture.type === 'none') gesture = { type: 'turn', pointerId: event.pointerId };
+      }
     } else if (gesture.type === 'carry' && gesture.carry.pointerId === event.pointerId) {
-      moveCarry(gesture.carry, event.clientX, event.clientY, touch);
+      const { carry } = gesture;
+      const now = performance.now() / 1000;
+      carry.trail.push({ x: event.clientX, y: event.clientY, t: now });
+      while (carry.trail.length > 2 && now - (carry.trail[0]?.t ?? now) > 0.3) carry.trail.shift();
+      moveCarry(carry, event.clientX, event.clientY, touch);
     }
   });
 
@@ -1115,7 +1327,12 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       const { item } = gesture;
       gesture = { type: 'none' };
       window.setTimeout(() => gesture.type === 'none' && callbacks.label(null, 0, 0), 900);
-      hint(item.kind === 'frame' ? `${item.name}: drag it onto the turntable` : `${item.name}: drag it onto your ride`, 'info');
+      hint(item.kind === 'frame' ? `${item.name}: drag it onto the turntable` : `${item.name}: drag it onto your ride, or flick it away`, 'info');
+      lastHint = '';
+    } else if (gesture.type === 'pluck' && gesture.pointerId === event.pointerId) {
+      const name = game.catalogue.get(gesture.piece.id)?.name ?? gesture.piece.id;
+      gesture = { type: 'none' };
+      hint(`${name}: drag it off to take it off`, 'info');
       lastHint = '';
     } else if (gesture.type === 'carry' && gesture.carry.pointerId === event.pointerId) {
       if (cancelled || !active()) endCarry(gesture.carry, 'drop');
@@ -1144,8 +1361,9 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     elevation = 0.62;
     zoom = 0;
     lastHint = '';
-    stuck = [];
-    framed = null;
+    focus = 'both';
+    idle = 0;
+    highlighted = null;
     turntable.spin.rotation.y = yaw;
     gesture = { type: 'none' };
     stopSweep();
@@ -1164,6 +1382,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     tweens.add(0.25, (k) => (turntable.spin.position.y = -0.08 * Math.sin(k * Math.PI)));
   });
   bus.on('build:attach', () => afterChange(false));
+  bus.on('build:refill', ({ added }) => refill(added));
   bus.on('build:detach', () => afterChange(false));
 
   // For poking at the pile from the browser console and from automated checks.
@@ -1174,7 +1393,15 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         mounts: () => mounts.map((mount) => toScreen(mount.clone().applyMatrix4(frameSpace.matrixWorld))),
         frame: () => toScreen(frameSpace.getWorldPosition(new THREE.Vector3())),
         pick: (x: number, y: number) => itemAt(x, y)?.id ?? null,
+        piece: (x: number, y: number) => pieceAt(x, y)?.piece ?? null,
         stand: () => toScreen(STAND.clone().add(ORIGIN)),
+        focus: () => focus,
+        corners: () => [...(selection()?.wheelSet ?? [])],
+        fillCorners: () =>
+          selection()?.wheelSet.forEach((id, corner) => {
+            const spare = items.find((item) => item.kind === 'wheel' && item.state === 'loose');
+            if (!id && spare) game.mountWheel(spare.id, corner as WheelCorner);
+          }),
       },
     });
   }
@@ -1201,25 +1428,27 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       else applyShot(true);
     },
     highlight(kind) {
+      highlighted = kind;
+      // A little hop too, so the lit ones shake loose of whatever is on them.
       for (const item of items) {
-        if (item.kind !== kind && !(kind === 'junk' && item.kind === 'wing')) continue;
-        if (item.state !== 'loose' || !item.body) continue;
-        item.body.applyImpulse({ x: 0, y: item.body.mass() * 3.4, z: 0 }, true);
+        if (item.kind !== kind || item.state !== 'loose' || !item.body) continue;
+        item.body.applyImpulse({ x: 0, y: item.body.mass() * 2.2, z: 0 }, true);
       }
     },
-    undo() {
-      const what = stuck.pop();
-      if (what === 'wheel') game.removeExtraWheel();
-      else if (what === 'wing') game.removeWing();
-      else if (what === 'junk' || countOf('junk')) game.removeAttachment();
-      else if (countOf('wing')) game.removeWing();
-      else if (countOf('wheel')) game.removeExtraWheel();
-      afterChange(false);
+    blast(kind) {
+      const gone = items.filter((item) => item.kind === kind && (item.state === 'loose' || item.state === 'flying'));
+      gone.forEach((item, i) => {
+        // Out over the nearer side, staggered so they go up like a fountain.
+        const side = Math.sign(item.holder.position.x) || (i % 2 ? 1 : -1);
+        window.setTimeout(() => {
+          if (!items.includes(item) || (item.state !== 'loose' && item.state !== 'flying')) return;
+          tossAway(item, new THREE.Vector3(side, 0, scatter.range(-0.2, 0.6)));
+        }, i * 45);
+      });
+      if (gone.length) game.camera.shake?.(0.3);
     },
-    resetView() {
-      zoom = 0;
-      elevation = 0.62;
-      applyShot();
+    get dumping() {
+      return !!show;
     },
     update(dt) {
       if (scene === 'hidden') return;
@@ -1227,15 +1456,17 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       tweens.update(dt);
       if (scene !== 'build') return;
       runShow(dt);
+      // Left alone for a moment, the camera goes back to showing both halves.
+      idle += dt;
+      if (idle > SETTLE_AFTER && gesture.type === 'none') setFocus('both');
 
-      const want = step();
       const pulse = 0.5 + 0.5 * Math.sin(clock * 6);
       for (const item of items) {
         if (item.state === 'loose' && item.body) {
           const t = item.body.translation();
           sync.set(t.x - ORIGIN.x, t.y - ORIGIN.y, t.z - ORIGIN.z);
           // Anything that somehow gets out comes back in on top.
-          if (sync.y < -2 || sync.y > 30 || Math.abs(sync.x) > BAY.halfWidth + 1 || sync.z < BAY.back - 1 || sync.z > BAY.front + 1) {
+          if (sync.y < -2 || sync.y > 30 || Math.abs(sync.x) > GROUND.halfWidth || sync.z < GROUND.back || sync.z > GROUND.front) {
             setLoose(item, onTop());
             continue;
           }
@@ -1243,18 +1474,17 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
           const r = item.body.rotation();
           item.holder.quaternion.set(r.x, r.y, r.z, r.w);
         }
-        // Hoops mark what the build wants next, even under other junk.
-        const material = item.ring.material as THREE.MeshBasicMaterial;
-        const wanted = item.state === 'loose' && want !== 'junk' && item.kind === (want === 'wheels' ? 'wheel' : want);
-        material.opacity += ((wanted ? 0.5 + 0.4 * pulse : 0) - material.opacity) * Math.min(1, dt * 10);
-        item.ring.visible = material.opacity > 0.02;
-        if (item.ring.visible) {
-          item.ring.position.copy(item.holder.position);
-          item.ring.quaternion.copy(camera.quaternion);
-          item.ring.scale.setScalar(pileSize(item.kind) * (0.95 + 0.08 * pulse));
-        }
+        // The kind a chip lit up glows, even under other junk.
+        const lit = highlighted === item.kind && (item.state === 'loose' || item.state === 'held' || item.state === 'flying');
+        item.glow += ((lit ? 1 : 0) - item.glow) * Math.min(1, dt * 8);
+        item.outline.setStrength(item.glow < 0.01 ? 0 : item.glow * (0.7 + 0.3 * pulse));
       }
 
+      if (gesture.type === 'carry') {
+        const { carry } = gesture;
+        // The camera may be moving under a still finger: keep the hold aimed where the finger points.
+        if (carry.item.state === 'held') moveCarry(carry, carry.client.x, carry.client.y, carry.client.touch);
+      }
       if (gesture.type === 'carry') {
         const { item, scale, snap, rummage, target, lag } = gesture.carry;
         const object = item.holder;

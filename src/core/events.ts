@@ -1,4 +1,4 @@
-import type { CameraMode, GadgetKind, GameState, PartId, PartKind, RunResult, Settings, SmashKind, Vec3, VehicleBuild, WeatherKind } from './contracts';
+import type { CameraMode, GadgetKind, GameState, JunkDump, PartId, PartKind, RunResult, Settings, SmashKind, Vec3, VehicleBuild, WeatherKind } from './contracts';
 
 /**
  * Every event that crosses a module boundary. Modules react to each other
@@ -21,6 +21,8 @@ export interface GameEvents {
   /** core: a piece of junk was glued on (`count` is the new total) or pulled off. */
   'build:attach': { partId: PartId; count: number };
   'build:detach': { count: number };
+  /** core: the player called in another truckload; these parts joined the dump. */
+  'build:refill': { added: JunkDump };
   /** core: the build is locked in (by the player or by the timer). */
   'build:complete': { build: VehicleBuild; timedOut: boolean };
 
