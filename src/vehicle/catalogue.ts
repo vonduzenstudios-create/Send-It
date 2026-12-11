@@ -1,5 +1,5 @@
 /**
- * The parts catalogue: every frame, axle, wheel, seat and piece of junk, with
+ * The parts catalogue: every frame, axle, wheel and piece of junk, with
  * the hidden stats that decide how a vehicle behaves.
  *
  * Stats are never exported outside src/vehicle. The rest of the game sees
@@ -50,8 +50,6 @@ export interface FrameStats {
   comY?: number;
   /** Where the two axles sit, as a fraction of the half length. Default 0.75. */
   axleAt?: number;
-  /** Where the seat sits along the frame, as a fraction of the half length. Default -0.2 (a little behind the middle). */
-  seatAt?: number;
   /** The height wings are fixed at, as a fraction of the half height. Default 1: flush with the top edge. */
   wingAt?: number;
 }
@@ -102,13 +100,6 @@ export interface WheelStats {
   hoop: number;
 }
 
-export interface SeatStats {
-  material: Material;
-  half: Half;
-  mass: number;
-  restitution: number;
-}
-
 export interface JunkStats {
   material: Material;
   model?: PartModel;
@@ -152,7 +143,6 @@ type Part<K extends PartKind, S> = PartInfo & { kind: K; stats: S };
 const frame = (id: PartId, name: string, stats: FrameStats): Part<'frame', FrameStats> => ({ id, kind: 'frame', name, stats });
 const axle = (id: PartId, name: string, stats: AxleStats): Part<'axle', AxleStats> => ({ id, kind: 'axle', name, stats });
 const wheel = (id: PartId, name: string, stats: WheelStats): Part<'wheel', WheelStats> => ({ id, kind: 'wheel', name, stats });
-const seat = (id: PartId, name: string, stats: SeatStats): Part<'seat', SeatStats> => ({ id, kind: 'seat', name, stats });
 const junk = (id: PartId, name: string, stats: JunkStats): Part<'junk', JunkStats> => ({ id, kind: 'junk', name, stats });
 const wing = (id: PartId, name: string, stats: WingStats): Part<'wing', WingStats> => ({ id, kind: 'wing', name, stats });
 
@@ -189,7 +179,7 @@ export const FRAMES: ReadonlyArray<Part<'frame', FrameStats>> = [
     half: [0.42, 0.035, 1.0], mass: 32, friction: 0.5, restitution: 0.2, cd: 0.5, axleAt: 0.8,
   }),
   frame('couch', 'Couch', { material: 'soft',
-    half: [0.85, 0.35, 0.45], mass: 60, friction: 0.9, restitution: 0.45, cd: 1.1, comY: -0.85, seatAt: 0.1, wingAt: 0.5, // on the arms
+    half: [0.85, 0.35, 0.45], mass: 60, friction: 0.9, restitution: 0.45, cd: 1.1, comY: -0.85, wingAt: 0.5, // on the arms
   }),
   // Wide and open: the wind goes through it, and the benches make a broad, steady stance.
   frame('picnic-table', 'Picnic Table', { material: 'wood',
@@ -205,7 +195,7 @@ export const FRAMES: ReadonlyArray<Part<'frame', FrameStats>> = [
   }),
   // Sideways, like the couch, and nearly as heavy as the vending machine, with the weight carried high.
   frame('upright-piano', 'Upright Piano', { material: 'wood',
-    half: [0.75, 0.6, 0.3], mass: 200, friction: 0.6, restitution: 0.15, cd: 1.0, comY: -0.35, axleAt: 0.9, seatAt: 0,
+    half: [0.75, 0.6, 0.3], mass: 200, friction: 0.6, restitution: 0.15, cd: 1.0, comY: -0.35, axleAt: 0.9,
   }),
   // On its back: a big light plastic box that the wind loves.
   frame('porta-potty', 'Porta-Potty', { material: 'plastic',
@@ -296,18 +286,6 @@ export const WHEELS: ReadonlyArray<Part<'wheel', WheelStats>> = [
   }),
 ];
 
-// ---------------------------------------------------------------- seats
-// Seats ride on top of the frame, so a heavy or tall one lifts the centre of
-// mass and makes the vehicle easier to tip.
-
-export const SEATS: ReadonlyArray<Part<'seat', SeatStats>> = [
-  seat('lawn-chair', 'Lawn Chair', { material: 'plastic', half: [0.25, 0.3, 0.25], mass: 2.5, restitution: 0.3 }),
-  seat('bucket', 'Upturned Bucket', { material: 'plastic', half: [0.16, 0.18, 0.16], mass: 0.8, restitution: 0.5 }),
-  seat('toilet', 'Toilet', { material: 'ceramic', half: [0.2, 0.35, 0.3], mass: 22, restitution: 0.1 }),
-  seat('bean-bag', 'Bean Bag', { material: 'soft', half: [0.32, 0.2, 0.32], mass: 5, restitution: 0 }),
-  seat('bar-stool', 'Bar Stool', { material: 'metal', half: [0.17, 0.4, 0.17], mass: 6, restitution: 0.3 }),
-];
-
 // ---------------------------------------------------------------- junk
 // Glue-on ballast. Where it goes matters: weight low and central is steady,
 // weight high tips over, weight to one side pulls the vehicle that way.
@@ -329,6 +307,12 @@ export const JUNK: ReadonlyArray<Part<'junk', JunkStats>> = [
   junk('rubber-duck', 'Rubber Duck', { material: 'rubber', half: [0.1, 0.1, 0.12], mass: 0.3, friction: 0.9, restitution: 0.8 }),
   junk('toaster', 'Toaster', { material: 'metal', half: [0.13, 0.1, 0.08], mass: 1.5, friction: 0.4, restitution: 0.2 }),
   junk('patio-umbrella', 'Patio Umbrella', { material: 'soft', half: [0.45, 0.4, 0.45], mass: 4, friction: 0.6, restitution: 0.3, dragArea: 0.75 }),
+  // These five were seats once. Nobody sits down any more, so they are ballast like the rest.
+  junk('lawn-chair', 'Lawn Chair', { material: 'plastic', half: [0.25, 0.3, 0.25], mass: 2.5, friction: 0.6, restitution: 0.3 }),
+  junk('bucket', 'Upturned Bucket', { material: 'plastic', half: [0.16, 0.18, 0.16], mass: 0.8, friction: 0.6, restitution: 0.5 }),
+  junk('toilet', 'Toilet', { material: 'ceramic', half: [0.2, 0.35, 0.3], mass: 22, friction: 0.6, restitution: 0.1 }),
+  junk('bean-bag', 'Bean Bag', { material: 'soft', half: [0.32, 0.2, 0.32], mass: 5, friction: 0.6, restitution: 0 }),
+  junk('bar-stool', 'Bar Stool', { material: 'metal', half: [0.17, 0.4, 0.17], mass: 6, friction: 0.6, restitution: 0.3 }),
 
   // Rubbish. It weighs next to nothing and does next to nothing; it is in the pile to be dug
   // through. (Glue enough of it on and the wind will notice.)
@@ -361,7 +345,7 @@ export const WINGS: ReadonlyArray<Part<'wing', WingStats>> = [
   wing('canoe-paddle', 'Canoe Paddle', { material: 'wood', span: 1.3, chord: 0.16, thickness: 0.03, mass: 1.2, friction: 0.4, restitution: 0.3, solidity: 0.5 }),
 ];
 
-const ALL: ReadonlyArray<PartInfo> = [...FRAMES, ...AXLES, ...WHEELS, ...SEATS, ...JUNK, ...WINGS];
+const ALL: ReadonlyArray<PartInfo> = [...FRAMES, ...AXLES, ...WHEELS, ...JUNK, ...WINGS];
 const BY_ID = new Map<PartId, PartInfo>(ALL.map((part) => [part.id, part]));
 const publicInfo = ({ id, kind, name }: PartInfo): PartInfo => ({ id, kind, name });
 
@@ -372,13 +356,12 @@ const statsOf = <S>(list: ReadonlyArray<PartInfo & { stats: S }>): ((id: PartId)
 export const frameStats = statsOf(FRAMES);
 export const axleStats = statsOf(AXLES);
 export const wheelStats = statsOf(WHEELS);
-export const seatStats = statsOf(SEATS);
 export const junkStats = statsOf(JUNK);
 export const wingStats = statsOf(WINGS);
 export const kindOf = (id: PartId): PartKind | undefined => BY_ID.get(id)?.kind;
 
 /** How many of each kind land in the pile. Fewer than exist, so every dump forces different choices. */
-const DUMP_SIZE = { frames: 6, axles: 4, wheels: 6, seats: 3, junk: 7, silly: 5, wings: 3 };
+const DUMP_SIZE = { frames: 6, axles: 4, wheels: 6, junk: 8, silly: 5, wings: 3 };
 
 const kindIs = (kind: PartKind) => (id: unknown): boolean => typeof id === 'string' && BY_ID.get(id)?.kind === kind;
 const sideMountsAre = (kind: PartKind, list: readonly { part: PartId }[] | undefined): boolean =>
@@ -409,7 +392,6 @@ export const catalogue: PartCatalogue = {
       frames: take('frame', DUMP_SIZE.frames, 'frames'),
       axles: take('axle', DUMP_SIZE.axles, 'axles'),
       wheels: take('wheel', DUMP_SIZE.wheels, 'wheels'),
-      seats: take('seat', DUMP_SIZE.seats, 'seats'),
       junk: rng.fork('junk-mix').shuffle([...ballast, ...rubbish]),
       wings: take('wing', DUMP_SIZE.wings, 'wings'),
     };
@@ -423,6 +405,5 @@ export const catalogue: PartCatalogue = {
     (build.wheelSet === undefined || isWheelSet(build.wheelSet)) &&
     sideMountsAre('wheel', build.extraWheels) &&
     sideMountsAre('wing', build.wings) &&
-    (build.seat === null || BY_ID.get(build.seat)?.kind === 'seat') &&
     build.attachments.every((a) => BY_ID.get(a.part)?.kind === 'junk'),
 };

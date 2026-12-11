@@ -380,9 +380,6 @@
 .slot-wheel {
   --c: var(--orange);
 }
-.slot-seat {
-  --c: var(--pink);
-}
 .slot-junk {
   --c: var(--green);
 }

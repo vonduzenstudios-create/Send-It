@@ -13,7 +13,7 @@ import { createEventBus } from '../src/core/events';
 import type { GameEvents } from '../src/core/events';
 import { createPhysics } from '../src/core/physics';
 import { createVehicleModule } from '../src/vehicle';
-import { AXLES, catalogue, FRAMES, JUNK, SEATS, WHEELS } from '../src/vehicle/catalogue';
+import { AXLES, catalogue, FRAMES, JUNK, WHEELS } from '../src/vehicle/catalogue';
 
 /** A long, wide plane tilted downhill by `slope` radians, with the vehicle sitting on it at the origin. */
 async function onSlope(build: VehicleBuild, slope: number, drop = 0) {
@@ -45,14 +45,13 @@ async function onSlope(build: VehicleBuild, slope: number, drop = 0) {
 }
 
 const SLOPE = 0.2;
-const plain = (frame: PartId, axle: PartId, wheels: PartId): VehicleBuild => makeBuild(frame, axle, wheels, null, 7);
+const plain = (frame: PartId, axle: PartId, wheels: PartId): VehicleBuild => makeBuild(frame, axle, wheels, 7);
 
 describe('parts catalogue', () => {
   it('has the agreed range of parts', () => {
     expect(FRAMES.length).toBeGreaterThanOrEqual(6);
     expect(WHEELS.length).toBeGreaterThanOrEqual(6);
     expect(AXLES.length).toBeGreaterThanOrEqual(5);
-    expect(SEATS.length).toBeGreaterThanOrEqual(3);
     expect(JUNK.length).toBeGreaterThanOrEqual(8);
     for (const id of ['twin-bed-frame', 'fridge', 'cardboard-box', 'bathtub', 'pallet', 'bike-tire', 'pizza-pan', 'toilet-seat', 'toy-wheel-small', 'toy-wheel-medium', 'toy-wheel-large', 'rolling-pin', 'broom', 'hockey-stick', 'pool-noodle', 'baseball-bat']) {
       expect(catalogue.get(id), id).toBeDefined();
@@ -60,7 +59,7 @@ describe('parts catalogue', () => {
   });
 
   it('uses permanent, well-formed, unique ids', () => {
-    const all = (['frame', 'axle', 'wheel', 'seat', 'junk'] as PartKind[]).flatMap((kind) => catalogue.parts(kind));
+    const all = (['frame', 'axle', 'wheel', 'junk'] as PartKind[]).flatMap((kind) => catalogue.parts(kind));
     expect(new Set(all.map((p) => p.id)).size).toBe(all.length);
     for (const part of all) expect(part.id).toMatch(/^[a-z0-9-]+$/);
   });
@@ -78,10 +77,9 @@ describe('vehicle physics', () => {
       ...FRAMES.map((f) => plain(f.id, 'baseball-bat', 'toy-wheel-large')),
       ...AXLES.map((a) => plain('twin-bed-frame', a.id, 'toy-wheel-medium')),
       ...WHEELS.map((w) => plain('pallet', 'hockey-stick', w.id)),
-      ...SEATS.map((s) => makeBuild('pallet', 'broom', 'bike-tire', s.id, 3)),
     ];
     for (const build of builds) {
-      const label = `${build.frame}/${build.axle}/${build.wheels}/${build.seat}`;
+      const label = `${build.frame}/${build.axle}/${build.wheels}`;
       const sim = await onSlope(build, SLOPE);
       sim.run(6);
       expect(sim.travelled(), label).toBeGreaterThan(15);
@@ -140,7 +138,7 @@ describe('vehicle physics', () => {
     const sag = async (axle: PartId): Promise<number> => {
       const rideHeight = async (anvils: number): Promise<number> => {
         const load = Array.from({ length: anvils }, (_, i) => makeAttachment('anvil', { x: i ? 0.2 : -0.2, y: 0, z: 0 }));
-        const sim = await onSlope(makeBuild('pallet', axle, 'toy-wheel-large', null, 7, load), 0);
+        const sim = await onSlope(makeBuild('pallet', axle, 'toy-wheel-large', 7, load), 0);
         sim.run(3);
         return sim.vehicle.position().y;
       };
@@ -164,7 +162,7 @@ describe('vehicle physics', () => {
     expect(tub).toBeGreaterThan(box * 1.25);
     expect(door).toBeGreaterThan(box * 1.25);
     // Ballast helps a light frame.
-    const loaded = await distance(makeBuild('cardboard-box', 'baseball-bat', 'toy-wheel-large', null, 7, [makeAttachment('anvil', { x: 0, y: 0, z: 0 })]));
+    const loaded = await distance(makeBuild('cardboard-box', 'baseball-bat', 'toy-wheel-large', 7, [makeAttachment('anvil', { x: 0, y: 0, z: 0 })]));
     expect(loaded).toBeGreaterThan(box * 1.15);
   });
 
@@ -195,7 +193,7 @@ describe('vehicle physics', () => {
 
   it('junk off to one side makes it lean and pull that way', async () => {
     const withAnvil = async (x: number) => {
-      const sim = await onSlope(makeBuild('twin-bed-frame', 'broom', 'toy-wheel-large', null, 7, [makeAttachment('anvil', { x, y: 0.28, z: 0 })]), SLOPE);
+      const sim = await onSlope(makeBuild('twin-bed-frame', 'broom', 'toy-wheel-large', 7, [makeAttachment('anvil', { x, y: 0.28, z: 0 })]), SLOPE);
       sim.run(5);
       const r = sim.vehicle.chassis.rotation();
       const right = new THREE.Vector3(1, 0, 0).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
@@ -219,15 +217,15 @@ describe('vehicle physics', () => {
       return least;
     };
     const stack = [0.5, 0.75, 1.0].map((y) => makeAttachment('anvil', { x: 0, y, z: 0 }));
-    const low = await shove(makeBuild('pallet', 'rolling-pin', 'toy-wheel-large', null, 7, [makeAttachment('anvil', { x: 0, y: -0.1, z: 0 })]));
-    const tall = await shove(makeBuild('pallet', 'rolling-pin', 'toy-wheel-large', 'bar-stool', 7, stack));
+    const low = await shove(makeBuild('pallet', 'rolling-pin', 'toy-wheel-large', 7, [makeAttachment('anvil', { x: 0, y: -0.1, z: 0 })]));
+    const tall = await shove(makeBuild('pallet', 'rolling-pin', 'toy-wheel-large', 7, stack));
     expect(low).toBeGreaterThan(0.8);
     expect(tall).toBeLessThan(0.3);
   });
 
   it('slippery wheels slide further sideways than grippy ones', async () => {
     const slide = async (wheels: PartId): Promise<number> => {
-      const sim = await onSlope(makeBuild('pallet', 'rolling-pin', wheels, null, 7, [makeAttachment('anvil', { x: 0, y: -0.1, z: 0 })]), 0);
+      const sim = await onSlope(makeBuild('pallet', 'rolling-pin', wheels, 7, [makeAttachment('anvil', { x: 0, y: -0.1, z: 0 })]), 0);
       sim.run(0.5);
       sim.vehicle.applyImpulse({ x: 3 * sim.vehicle.chassis.mass(), y: 0, z: 0 });
       sim.run(3);
@@ -238,7 +236,7 @@ describe('vehicle physics', () => {
 
   it('survives the heaviest possible build without blowing up', async () => {
     const pile = Array.from({ length: 64 }, (_, i) => makeAttachment('anvil', { x: (i % 4) * 0.2 - 0.3, y: 0.4 + Math.floor(i / 16) * 0.22, z: (Math.floor(i / 4) % 4) * 0.3 - 0.45 }));
-    const sim = await onSlope(makeBuild('cardboard-box', 'pool-noodle', 'vinyl-record', null, 1, pile), SLOPE);
+    const sim = await onSlope(makeBuild('cardboard-box', 'pool-noodle', 'vinyl-record', 1, pile), SLOPE);
     let fastest = 0;
     sim.run(10, (v) => (fastest = Math.max(fastest, v.speed())));
     expect(sim.vehicle.chassis.mass()).toBeGreaterThan(2800);
@@ -248,7 +246,7 @@ describe('vehicle physics', () => {
   });
 
   it('runs with a different wheel on each corner', async () => {
-    const build = makeBuild('twin-bed-frame', 'baseball-bat', 'bike-tire', null, 7, [], ['bike-tire', 'toy-wheel-small', 'cheese-wheel', 'pizza-pan']);
+    const build = makeBuild('twin-bed-frame', 'baseball-bat', 'bike-tire', 7, [], ['bike-tire', 'toy-wheel-small', 'cheese-wheel', 'pizza-pan']);
     const sim = await onSlope(build, SLOPE);
     sim.run(6);
     expect(sim.travelled()).toBeGreaterThan(10);
@@ -269,7 +267,7 @@ describe('vehicle physics', () => {
 
   it('is exactly repeatable', async () => {
     const once = async (): Promise<number> => {
-      const sim = await onSlope(makeBuild('couch', 'pool-noodle', 'stop-sign', 'toilet', 99, [makeAttachment('crt-tv', { x: 0.3, y: 0.5, z: 0.1 })]), SLOPE);
+      const sim = await onSlope(makeBuild('couch', 'pool-noodle', 'stop-sign', 99, [makeAttachment('crt-tv', { x: 0.3, y: 0.5, z: 0.1 })]), SLOPE);
       sim.run(8);
       return sim.vehicle.position().z + sim.vehicle.position().x;
     };

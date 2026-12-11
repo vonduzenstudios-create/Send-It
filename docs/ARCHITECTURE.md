@@ -18,7 +18,7 @@ Every area currently contains a small **placeholder** that proves the loop works
 | Area | Folders | Entry point | Contract | What the placeholder does |
 | --- | --- | --- | --- | --- |
 | Foundation | `src/core`, `src/main.ts`, `index.html`, `src/style.css`, build config | | | Loop, physics world, renderer, state flow, events, rng, settings, build format, model loading |
-| Vehicle and parts | `src/vehicle` | `createVehicleModule` | `VehicleModule`, `Vehicle`, `PartCatalogue` | **Built.** 17 frames, 6 axles, 10 wheels, 5 seats, 25 junk items (12 of them useless rubbish) and 7 side planks ("wings") with hidden stats. One heavy rigid body; any number of wheels, each with its own spring, damper, grip and spin (see the top of `src/vehicle/vehicle.ts`) |
+| Vehicle and parts | `src/vehicle` | `createVehicleModule` | `VehicleModule`, `Vehicle`, `PartCatalogue` | **Built.** 17 frames, 6 axles, 10 wheels, 30 junk items (12 of them useless rubbish, 5 of them former seats) and 7 side planks ("wings") with hidden stats. One heavy rigid body; any number of wheels, each with its own spring, damper, grip and spin (see the top of `src/vehicle/vehicle.ts`) |
 | Track and gadgets | `src/track` | `createTrackModule` | `TrackModule`, `Track` | Built: seeded infinite hill, 13 gadgets, scenery. See "The track" below |
 | Build screen, HUD, menus | `src/ui` | `createUi` | `UiModule` | Built: menu, settings, the dump truck build yard (`build/yard.ts`), start pins and countdown, run HUD, results. Asks for the leaderboard with `leaderboard:open` |
 | Cameras | `src/camera` | `createCameraRig` | `CameraRig` | Built: follow, director (cuts between side, trackside, drone and head-on shots) and free fly; holds a stage shot for the menu and build yard |
@@ -47,7 +47,7 @@ Your `create…(ctx)` function runs before the other areas exist. Inside it you 
 `menu → build → run → results`, owned by `src/core/game.ts`. Areas ask for moves through `ctx.game` (`GameApi`):
 
 - `startBuild()` dumps a fresh pile of junk and starts the build timer (`settings.buildSeconds`).
-- `pickPart(id)` fills the frame, axle, wheels (all four corners) or seat slot. `mountWheel(id, corner)` puts one wheel on one corner, so the four may differ; the build is ready once a frame, an axle and all four wheels are on. `attachJunk(id, position, rotation)` glues junk onto the frame once a frame, an axle and wheels are chosen; `removeAttachment()` pulls one off. Changing the frame clears the glued junk.
+- `pickPart(id)` fills the frame, axle, wheels (all four corners) slot. `mountWheel(id, corner)` puts one wheel on one corner, so the four may differ; the build is ready once a frame, an axle and all four wheels are on. `attachJunk(id, position, rotation)` glues junk onto the frame once a frame, an axle and wheels are chosen; `removeAttachment()` pulls one off. Changing the frame clears the glued junk.
 - `mountExtraWheel(id, side, z)` adds a wheel beyond the four corners, on either side of the frame (`side` -1 or +1), `z` metres along it; it needs a frame and an axle. `mountWing(id, side, z)` fixes a plank from `dump.wings` to a side the same way; it needs only a frame. `removeExtraWheel()` and `removeWing()` take them off. Neither changes `build.ready`, and both survive a change of frame.
 - `finishBuild()` locks it in. If the timer runs out first, empty slots are filled at random.
 - `startRun(build, { trackSeed, testRun })` puts any build on the start line, held by the gate. This is how a leaderboard vehicle is test-driven.
@@ -58,7 +58,7 @@ Core owns the build session and the run (`ctx.game.build`, `ctx.game.run`); the 
 
 ### The build screen
 
-A dump truck backs up to the pile bay and tips the round's parts into one heap. The heap is real physics (Rapier bodies in the shared world, parked far from any track, fenced in by invisible walls), so parts bury each other and the player digs: any item comes up with a plain drag, and dropped anywhere in the bay it simply falls there. Dropped on the turntable a frame goes on, then an axle, then wheels one at a time (any mix), optionally a seat. Once the four corners are on, more wheels can be dropped anywhere along either side (`mountExtraWheel`), plank wings go on the sides (`mountWing`), and loose junk glues at the spot and angle it touches. Wheels, wings and junk hop back into the pile after use, so each can be used again. Unstick takes the last of those off. Dragging elsewhere turns the vehicle; pinch or the mouse wheel zooms.
+A dump truck backs up to the pile bay and tips the round's parts into one heap. The heap is real physics (Rapier bodies in the shared world, parked far from any track, fenced in by invisible walls), so parts bury each other and the player digs: any item comes up with a plain drag, and dropped anywhere in the bay it simply falls there. Dropped on the turntable a frame goes on, then an axle, then wheels one at a time (any mix). Once the four corners are on, more wheels can be dropped anywhere along either side (`mountExtraWheel`), plank wings go on the sides (`mountWing`), and loose junk glues at the spot and angle it touches. Wheels, wings and junk hop back into the pile after use, so each can be used again. Unstick takes the last of those off. Dragging elsewhere turns the vehicle; pinch or the mouse wheel zooms.
 
 The yard measures parts from `createPartPreview` and finds glue spots by raycasting `createBuildPreview`, so it never needs a part's stats. Until all four wheels are on it shows axles and wheels from the loose part previews at estimated positions; after that `createBuildPreview` draws the real thing. The overview camera is fitted (`build/framing.ts`) so the whole yard sits between the top and bottom HUD bars; nothing in the pile can end up under a button.
 
@@ -119,7 +119,9 @@ Audio needs no calls from other areas: emit the events and the sound follows.
 
 ## The vehicle build format
 
-A vehicle is stored as a `VehicleBuild` (`src/core/contracts.ts`): frame id, axle id, wheel id, optional seat id, a list of glued-on junk (part id, position, rotation in the frame's local space) and a seed. It is plain JSON, and `encodeBuild` / `decodeBuild` in `src/core/build.ts` turn it into a short URL-safe string and back, exactly.
+A vehicle is stored as a `VehicleBuild` (`src/core/contracts.ts`): frame id, axle id, wheel id, a list of glued-on junk (part id, position, rotation in the frame's local space) and a seed. It is plain JSON, and `encodeBuild` / `decodeBuild` in `src/core/build.ts` turn it into a short URL-safe string and back, exactly.
+
+There is no seat. Vehicles had an optional seat part until riders started clinging on by their hands; the five seat objects are now ordinary junk. Builds saved before that still load: the fifth field of the text code, which named the seat, is now always `_` and is ignored when read, and a stray `seat` key in stored JSON is ignored too.
 
 - Part ids are permanent. Leaderboards store them, so never rename one.
 - The same build must always assemble into the same vehicle. Draw any variation from `build.seed`.
@@ -163,7 +165,7 @@ The whole Kenney Toy Car Kit is not in the repository, only the pieces listed in
 
 ## Not built yet, on purpose
 
-- **Breakable vehicles** are for a later durability minigame. Nothing breaks today. A vehicle is one rigid body whose frame, seat, axles, wheels and glued junk are separate colliders with their own mass, so a piece can later be taken off the body and respawned as a loose body; `Vehicle.bodies` is already a list, so that does not change the contract.
+- **Breakable vehicles** are for a later durability minigame. Nothing breaks today. A vehicle is one rigid body whose frame, axles, wheels and glued junk are separate colliders with their own mass, so a piece can later be taken off the body and respawned as a loose body; `Vehicle.bodies` is already a list, so that does not change the contract.
 - **Several vehicles at once.** `Track.fixedUpdate` already takes a list of vehicles; core runs one for now.
 - **Hosted leaderboard.** `LeaderboardService` is async, and behind it `src/leaderboard` talks to a four-call `LeaderboardBackend`. The hosted one (Supabase) replaces `local.ts` there without touching anything else; the table is sketched in `docs/LEADERBOARD.md`.
 - **Which track a score counts on.** Each run currently gets a random track seed, stored with the score so a test run replays the same hill. Whether everyone should share one track is undecided.

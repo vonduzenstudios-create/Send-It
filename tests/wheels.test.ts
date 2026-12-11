@@ -14,18 +14,18 @@ import { createVehicleModule } from '../src/vehicle';
 
 describe('mixed wheels in the build format', () => {
   it('keeps the short form when all four match', () => {
-    const build = makeBuild('fridge', 'broom', 'pizza-pan', null, 7, [], ['pizza-pan', 'pizza-pan', 'pizza-pan', 'pizza-pan']);
+    const build = makeBuild('fridge', 'broom', 'pizza-pan', 7, [], ['pizza-pan', 'pizza-pan', 'pizza-pan', 'pizza-pan']);
     expect(build.wheelSet).toBeUndefined();
     expect(encodeBuild(build)).toBe('1.fridge.broom.pizza-pan._.7._');
     expect(wheelAt(build, 3)).toBe('pizza-pan');
   });
 
   it('round-trips four different corners exactly', () => {
-    const build = makeBuild('fridge', 'broom', 'ignored', 'bucket', 7, [], ['bike-tire', 'pizza-pan', 'toilet-seat', 'bike-tire']);
+    const build = makeBuild('fridge', 'broom', 'ignored', 7, [], ['bike-tire', 'pizza-pan', 'toilet-seat', 'bike-tire']);
     expect(build.wheels).toBe('bike-tire');
     expect(build.wheelSet).toEqual(['bike-tire', 'pizza-pan', 'toilet-seat', 'bike-tire']);
     const text = encodeBuild(build);
-    expect(text).toBe('1.fridge.broom.bike-tire~pizza-pan~toilet-seat~bike-tire.bucket.7._');
+    expect(text).toBe('1.fridge.broom.bike-tire~pizza-pan~toilet-seat~bike-tire._.7._');
     expect(decodeBuild(text)).toEqual(build);
     expect(wheelAt(build, 2)).toBe('toilet-seat');
   });
@@ -33,7 +33,7 @@ describe('mixed wheels in the build format', () => {
   it('rejects malformed wheel sets', () => {
     expect(decodeBuild('1.fridge.broom.a~b.bucket.7._')).toBeNull();
     expect(decodeBuild('1.fridge.broom.a~b~c~D.bucket.7._')).toBeNull();
-    const good = makeBuild('fridge', 'broom', 'x', null, 1, [], ['a', 'b', 'c', 'd']);
+    const good = makeBuild('fridge', 'broom', 'x', 1, [], ['a', 'b', 'c', 'd']);
     expect(isVehicleBuild({ ...good, wheelSet: ['a', 'b', 'c'] })).toBe(false);
     expect(isVehicleBuild({ ...good, wheels: 'b' })).toBe(false);
   });

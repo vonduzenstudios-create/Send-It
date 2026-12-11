@@ -102,7 +102,7 @@ const YELLOW = 0xffd23f;
 const GREEN = 0x39d98a;
 const CARDBOARD = 0xc9a06a;
 
-// ---------------------------------------------------------------- frames, seats, junk
+// ---------------------------------------------------------------- frames, junk
 // Drawn inside a box running from -1 to 1 on every axis, then stretched to
 // the part's real half extents. +Y is up and +Z is the front.
 
@@ -269,7 +269,7 @@ const BOXED: Record<PartId, () => Prim[]> = {
     box(RED, [2.04, 2.04, 0.05], [0, 0, -0.45]),
   ],
 
-  // seats
+  // junk that used to be seats
   'lawn-chair': () => [
     box(BLUE, [1.8, 0.12, 1.3], [0, -0.1, 0.3]),
     box(BLUE, [1.8, 1.1, 0.12], [0, 0.45, -0.45], [-0.2, 0, 0]),
@@ -481,7 +481,7 @@ const BOXED: Record<PartId, () => Prim[]> = {
   ],
 };
 
-/** A frame, seat, piece of junk or wing, drawn to fill its half extents. Unknown ids get a plain box. */
+/** A frame, piece of junk or wing, drawn to fill its half extents. Unknown ids get a plain box. */
 export function drawBoxed(id: PartId, half: readonly [number, number, number]): THREE.Mesh {
   const prims = BOXED[id]?.() ?? [box(0xff00ff, [2, 2, 2])];
   return build(prims, [half[0], half[1], half[2]]);

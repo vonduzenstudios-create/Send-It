@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { disposeObject, fitModel } from '../core/assets';
 import type { Assets } from '../core/assets';
 import type { Attachment, PartId } from '../core/contracts';
-import { axleStats, frameStats, junkStats, seatStats, wheelStats, wingStats } from './catalogue';
+import { axleStats, frameStats, junkStats, wheelStats, wingStats } from './catalogue';
 import type { AxleStats, PartModel, WheelStats, WingStats } from './catalogue';
 import { drawAxle, drawBoxed, drawSpring, drawWheel } from './draw';
 import type { Layout } from './layout';
@@ -65,8 +65,6 @@ export function partVisual(assets: Assets, id: PartId): THREE.Object3D {
   if (wheel) return wheelVisual(assets, id, wheel);
   const axle = axleStats(id);
   if (axle) return axleVisual(assets, id, axle, 1.2);
-  const seat = seatStats(id);
-  if (seat) return boxedVisual(assets, id, seat.half);
   const junk = junkStats(id);
   if (junk) return boxedVisual(assets, id, junk.half, junk.model);
   const wing = wingStats(id);
@@ -74,18 +72,12 @@ export function partVisual(assets: Assets, id: PartId): THREE.Object3D {
   return new THREE.Group();
 }
 
-/** Frame, seat and glued junk, in frame-local space. */
+/** Frame and glued junk, in frame-local space. */
 export function bodyVisual(assets: Assets, layout: Layout, attachments: readonly Attachment[]): THREE.Group {
   const group = new THREE.Group();
   const frame = boxedVisual(assets, layout.frameId, layout.frame.half, layout.frame.model);
   frame.name = 'frame';
   group.add(frame);
-  if (layout.seat && layout.seatId) {
-    const seat = boxedVisual(assets, layout.seatId, layout.seat.half);
-    seat.name = 'seat';
-    seat.position.fromArray(layout.seatPosition);
-    group.add(seat);
-  }
   for (const attachment of attachments) {
     const junk = junkStats(attachment.part);
     if (!junk) continue;
