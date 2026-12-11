@@ -165,7 +165,7 @@ export function createUi(ctx: GameContext): UiModule {
     root,
     'build',
     `<div class="build-top">
-       <div class="timer" role="timer"><div class="timer-track"><i data-timer-fill></i></div><b data-timer>60</b></div>
+       <button class="timer" data-action="send" aria-label="Send it now"><div class="timer-track"><i data-timer-fill></i></div><b data-timer>90</b><small>Send it</small></button>
        <div class="chips">${CHIPS.map(
          ({ kind, label }) =>
            `<button class="chip chip-${kind}" data-action="chip" data-kind="${kind}" aria-pressed="false" aria-label="Light up the ${label.toLowerCase()}"><small>${label}</small><b data-slot="${kind}">0</b></button>`,
@@ -277,6 +277,8 @@ export function createUi(ctx: GameContext): UiModule {
     renderSlots();
   });
   actions.on('undo', () => yard.undo());
+  // Tapping the countdown skips ahead: the build goes now.
+  actions.on('send', () => game.skipTimer());
   actions.on('truckload', () => {
     if (!game.extraTruckload()) return;
     renderSlots();

@@ -629,6 +629,8 @@ export interface GameApi {
   removeAttachment(index?: number): void;
   /** Lock the build in now and go to the start line. Needs `build.ready`. */
   finishBuild(): void;
+  /** Skip the rest of the build timer: send it now, filling empty slots as when the timer runs out. */
+  skipTimer(): void;
   /**
    * Go straight to the start line with a given build. This is how a
    * leaderboard vehicle is taken for a test run.
