@@ -44,10 +44,11 @@ export const GADGET_TUNING = {
   dynamite: { forward: [10, 15] as const, up: [2.5, 4] as const, spin: 4 },
   /** A belt `width` wide in one lane. Drags you up to `beltSpeed`, holds you to the belt sideways and turns you to face down the track at `turn` rad/s per radian off. */
   conveyor: { width: 3.4, beltSpeed: 30, grip: 4, maxAccel: 40, sideGrip: 5, turn: 5 },
-  trampoline: { bounce: 5.5, rebound: 0.5, forward: 4 },
+  /** Straight up at `bounce` m/s plus `rebound` of the landing speed, tumbling by up to `tumble` rad/s. */
+  trampoline: { bounce: 11, rebound: 0.8, forward: 4, tumble: 1.2 },
   fan: { push: 12, lift: 0 },
   /** A pipe `radius` across and `length` long; `mouth` is how far off its centre line still counts as lined up, `travel` the seconds spent inside, `shove` the sideways speed given to a vehicle that misses. */
-  cannon: { radius: 1.9, length: 8, mouth: 1.3, travel: 0.6, speed: [20, 26] as const, elevation: 0.14, shove: 7 },
+  cannon: { radius: 1.9, length: 8, mouth: 1.3, travel: 0.6, speed: [32, 40] as const, elevation: 0.24, shove: 7 },
   /**
    * Erupts for `duration` s. Over the vent (within `direct` m of its middle) the vehicle is thrown
    * up at `launch` m/s; on the edge of the column (out to `reach` m) at `graze` m/s. `lift` holds it up while inside.
@@ -478,7 +479,7 @@ const trampoline: Builder = (b) => {
         const v = vehicle.velocity();
         const falling = Math.max(0, -(v.x * b.up.x + v.y * b.up.y + v.z * b.up.z));
         kick(vehicle, b.dir(0, T.bounce + falling * (1 + T.rebound), b.ease(vehicle, T.forward)));
-        spin(vehicle, b.dir(b.rng.range(-2, 2), 0, b.rng.range(-1, 1)));
+        spin(vehicle, b.dir(b.rng.range(-T.tumble, T.tumble), 0, b.rng.range(-T.tumble / 2, T.tumble / 2)));
         b.emit(vehicle.position());
         wobble = 1;
       }
@@ -627,8 +628,9 @@ const cannon: Builder = (b) => {
           }
           b.emit(vehicle.position());
           const muzzle = b.point(x, axisY(exitZ), exitZ);
-          b.env.fx.burst(muzzle, { color: 0xff7b00, count: 10, speed: 12, size: 0.9 });
-          b.env.fx.burst(muzzle, { color: 0xdddddd, count: 10, speed: 6, size: 1.2, life: 1.4 });
+          b.env.fx.burst(muzzle, { color: 0xff7b00, count: 18, speed: 18, size: 1.2 });
+          b.env.fx.burst(muzzle, { color: 0xffd23f, count: 8, speed: 24, size: 0.6 });
+          b.env.fx.burst(muzzle, { color: 0xdddddd, count: 16, speed: 8, size: 1.6, life: 1.8 });
           recoil = 1;
           continue;
         }
