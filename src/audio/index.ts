@@ -41,6 +41,7 @@ export function createAudio(ctx: GameContext): AudioModule {
   let lastSmash = 0;
   let nextBreak = 0;
   let resultsTimer: ReturnType<typeof setTimeout> | null = null;
+  let slowTimer: ReturnType<typeof setTimeout> | null = null;
   const gadgetLast = new Map<GadgetSound, number>();
 
   const songFor = (s: GameState): SongName => (s === 'results' ? 'results' : s);
@@ -231,6 +232,18 @@ export function createAudio(ctx: GameContext): AudioModule {
         s.gadget(sound);
         if (BIG_BANGS.includes(sound)) music?.duck(0.5);
       });
+    }),
+    bus.on('gadget:catch', ({ seconds }) => fx((s) => s.stretch(seconds))),
+    bus.on('time:slowmo', ({ seconds }) => {
+      // The music drags to half tempo and dips while time is slow.
+      music?.setTempoScale(0.5);
+      music?.duck(seconds);
+      fx((s) => s.slowmo(seconds));
+      if (slowTimer) clearTimeout(slowTimer);
+      slowTimer = setTimeout(() => {
+        slowTimer = null;
+        music?.setTempoScale(1);
+      }, seconds * 1000 + 400);
     }),
     bus.on('nudge:used', ({ remaining }) => fx((s) => s.nudge(remaining))),
     bus.on('nudge:denied', () => fx((s) => s.nudgeDenied())),

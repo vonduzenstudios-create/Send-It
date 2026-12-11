@@ -57,6 +57,13 @@ export function createCameraRig(ctx: GameContext): CameraRig {
   // Shake.
   let trauma = 0;
 
+  /**
+   * A cinematic beat that takes over follow and directed (not free): the
+   * slingshot. A wide side shot that watches the band stretch, then pulls out
+   * to follow the vehicle flying back up the track, until it lands.
+   */
+  const beat = { active: false, side: 1, age: 0, fired: -1, landed: -1, at: new THREE.Vector3() };
+
   const free = createFreeFly(ctx.canvas, () => mode === 'free' && ctx.game.run !== null);
 
   function measure(run: RunInfo): void {
@@ -88,6 +95,7 @@ export function createCameraRig(ctx: GameContext): CameraRig {
     measure(run);
     rng = createRng(run.trackSeed).fork('camera');
     sinceLaunch = 0;
+    beat.active = false;
     orbit = 0;
     zoom = 1;
     trauma = 0;
@@ -111,10 +119,29 @@ export function createCameraRig(ctx: GameContext): CameraRig {
       startShot(run, shot.kind === 'side' ? 'drone' : 'side');
     }
   });
-  bus.on('gadget:trigger', () => {
+  bus.on('gadget:catch', ({ position }) => {
     const run = ctx.game.run;
-    if (run?.launched && !run.result && mode === 'directed' && shot.age > 1.8) startShot(run);
+    if (!run?.launched || run.result) return;
+    beat.active = true;
+    beat.age = 0;
+    beat.fired = -1;
+    beat.landed = -1;
+    beat.at.set(position.x, position.y, position.z);
+    // Film from the open side of the track, so the posts do not block the view.
+    beat.side = position.x > 0 ? -1 : 1;
+  });
+  bus.on('gadget:trigger', ({ kind }) => {
+    const run = ctx.game.run;
+    if (beat.active && kind === 'slingshot' && beat.fired < 0) {
+      beat.fired = beat.age;
+      trauma = Math.min(1, trauma + 0.35);
+      return;
+    }
+    if (run?.launched && !run.result && mode === 'directed' && shot.age > 1.8 && !beat.active) startShot(run);
     trauma = Math.min(1, trauma + 0.25);
+  });
+  bus.on('vehicle:landed', () => {
+    if (beat.active && beat.fired >= 0 && beat.landed < 0 && beat.age - beat.fired > 0.4) beat.landed = beat.age;
   });
   bus.on('vehicle:impact', ({ strength }) => {
     trauma = Math.min(1, trauma + strength * 0.6);
@@ -199,6 +226,38 @@ export function createCameraRig(ctx: GameContext): CameraRig {
     if (shot.kind !== 'trackside') clearOfTrack(run, want.position, 0.8);
   }
 
+  /** The slingshot beat. Returns false once it is over. */
+  function cinematic(run: RunInfo, p: THREE.Vector3, dt: number): boolean {
+    beat.age += dt;
+    const over = (beat.landed >= 0 && beat.age - beat.landed > 0.8) || (beat.fired >= 0 && beat.age - beat.fired > 4.5) || beat.age > 8;
+    if (over) {
+      beat.active = false;
+      if (mode === 'directed') startShot(run, 'side');
+      else sinceLaunch = Math.min(sinceLaunch, 0.6); // glide back behind the vehicle
+      return false;
+    }
+    const { side, at } = beat;
+    if (beat.fired < 0) {
+      // Wind-up: side on to the band, low, framing the posts and the stretching vehicle.
+      const mid = (at.z + p.z) / 2;
+      const spread = Math.abs(p.z - at.z);
+      want.position.set(at.x + side * (5 + 2.5 * size + spread * 0.45), Math.max(at.y, p.y) + 1.2 + size * 0.6, mid - 1.5);
+      want.look.set(at.x * 0.5 + p.x * 0.5, (at.y + p.y) / 2 + 0.4, mid);
+      want.fov = 50;
+      want.stiffness = 3;
+    } else {
+      // Release: the camera pulls up and out, keeping the flying vehicle and the hill below it in frame.
+      const since = beat.age - beat.fired;
+      const out = Math.min(1, since / 1.2);
+      want.position.set(p.x + side * (8 + 2.5 * size + 8 * out), p.y + 2 + 4 * out, p.z + 4 + 6 * out);
+      want.look.set(p.x, p.y - 0.5 * out, p.z - 2 * out);
+      want.fov = 52 + 10 * out;
+      want.stiffness = 4;
+    }
+    clearOfTrack(run, want.position, 1);
+    return true;
+  }
+
   function applyShake(dt: number): void {
     trauma = Math.max(0, trauma - dt * 1.6);
     if (trauma <= 0) return;
@@ -271,7 +330,9 @@ export function createCameraRig(ctx: GameContext): CameraRig {
         }
         if (run.result) circle(run, anchor, dt);
         else if (!run.launched) showOff(run, anchor);
-        else if (mode === 'follow') follow(run, anchor, speed);
+        else if (beat.active && cinematic(run, anchor, dt)) {
+          // The beat has the camera.
+        } else if (mode === 'follow') follow(run, anchor, speed);
         else directed(run, anchor, speed, dt);
       }
 

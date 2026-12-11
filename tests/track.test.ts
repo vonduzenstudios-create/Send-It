@@ -174,30 +174,39 @@ async function rig(kind: GadgetType, seed = 3) {
     /** Where the gadget stands across the track: the middle of everything it draws. */
     const centreX = new THREE.Box3().setFromObject(scene).getCenter(new THREE.Vector3()).x;
     const width = new THREE.Box3().setFromObject(scene).getSize(new THREE.Vector3()).x;
-    return { send, hits, centreX, width, physics };
+    return { send, hits, centreX, width, physics, bus };
 }
 
 describe('the slingshot and the cannon', () => {
 
-  it('slingshot covers part of the track and throws a vehicle that hits it back uphill, once', async () => {
-    const { send, hits, centreX, width } = await rig('slingshot');
-    expect(width).toBeLessThan(7);
+  it('slingshot is small, soaks up the speed, then flings a vehicle high back uphill, once, in slow motion', async () => {
+    const { send, hits, centreX, width, bus } = await rig('slingshot');
+    expect(width).toBeLessThan(5);
+    const caught: number[] = [];
+    const slow: number[] = [];
+    bus.on('gadget:catch', ({ seconds }) => caught.push(seconds));
+    bus.on('time:slowmo', ({ scale }) => slow.push(scale));
 
     // Past the posts on the open side: nothing happens.
-    const missX = centreX > 0 ? centreX - 3.6 : centreX + 3.6;
+    const missX = centreX > 0 ? centreX - 3.2 : centreX + 3.2;
     const miss = send(missX, 15);
     expect(hits).toEqual([]);
     expect(miss.at.z).toBeGreaterThan(40);
 
-    // Into the band: thrown back the way it came.
-    const hit = send(centreX, 15);
+    // Into the band: stretched to a stop, then thrown back the way it came, high.
+    const hit = send(centreX, 20, 2.5);
+    expect(caught).toHaveLength(1);
+    expect(slow).toHaveLength(1);
+    expect(slow[0]).toBeLessThan(0.5);
     expect(hits).toEqual(['slingshot']);
-    expect(hit.minVz).toBeLessThan(-8);
-    expect(hit.at.z).toBeLessThan(20);
+    expect(hit.minVz).toBeLessThan(-18);
+    expect(hit.maxVy).toBeGreaterThan(10);
+    expect(hit.at.z).toBeLessThan(10);
 
-    // The band is spent, so the next one rolls through.
+    // The band snapped, so the next one rolls straight through.
     const again = send(centreX, 15);
     expect(hits).toEqual(['slingshot']);
+    expect(caught).toHaveLength(1);
     expect(again.at.z).toBeGreaterThan(40);
   });
 

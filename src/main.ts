@@ -10,6 +10,7 @@ import type { GameContext } from './core/contracts';
 import { createEventBus } from './core/events';
 import { createGame } from './core/game';
 import { startLoop } from './core/loop';
+import { createTimeWarp } from './core/time';
 import { createPhysics } from './core/physics';
 import { createView } from './core/renderer';
 import { loadSettings } from './core/settings';
@@ -64,6 +65,8 @@ async function boot(): Promise<void> {
   // Browsers keep audio locked until the first gesture.
   window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
 
+  // Slow motion (the slingshot's release): game time runs slower than the wall clock.
+  const time = createTimeWarp(bus);
   startLoop(physics.fixedDt, {
     fixed(dt) {
       tilt.fixedUpdate?.(dt);
@@ -77,7 +80,7 @@ async function boot(): Promise<void> {
       atmosphere.update(dt);
       atmosphere.render();
     },
-  });
+  }, (real) => time.advance(real));
 
   // Handy in the browser console while developing.
   if (import.meta.env.DEV) Object.assign(window, { sendIt: ctx });

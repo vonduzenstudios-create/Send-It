@@ -33,14 +33,18 @@ export function createStepper(fixedDt: number, callbacks: LoopCallbacks): (elaps
   };
 }
 
-/** Runs a stepper on requestAnimationFrame. Returns a stop function. */
-export function startLoop(fixedDt: number, callbacks: LoopCallbacks): () => void {
+/**
+ * Runs a stepper on requestAnimationFrame. Returns a stop function. `warp`
+ * turns wall seconds into game seconds (slow motion); without it they match.
+ */
+export function startLoop(fixedDt: number, callbacks: LoopCallbacks, warp?: (real: number) => number): () => void {
   const advance = createStepper(fixedDt, callbacks);
   let last = performance.now();
   let handle = 0;
   const tick = (now: number): void => {
     handle = requestAnimationFrame(tick);
-    advance((now - last) / 1000);
+    const real = Math.min(Math.max((now - last) / 1000, 0), 0.25);
+    advance(warp ? warp(real) : real);
     last = now;
   };
   handle = requestAnimationFrame(tick);
