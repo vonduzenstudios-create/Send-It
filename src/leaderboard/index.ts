@@ -1,26 +1,43 @@
 /**
- * LEADERBOARD AREA: name + vehicle build + distance, and fetching an entry
- * so its vehicle can be taken for a test run (`ctx.game.startRun(entry.build,
- * { trackSeed: entry.trackSeed, testRun: true })`).
+ * LEADERBOARD AREA: name + vehicle build + distance + track seed, the
+ * leaderboard screen with vehicle pictures, the save-your-score dialog after
+ * a run, and test drives of listed vehicles.
  *
- * Currently local storage only. The hosted backend is not chosen yet; when
- * it is, add an implementation of `LeaderboardService` next to local.ts and
- * return it here. Nothing outside this folder needs to change.
+ * Other areas need only two things:
+ *   - `ctx.bus.emit('leaderboard:open', {})` shows the leaderboard screen.
+ *   - `ctx.game.leaderboard` (LeaderboardService) for the raw data.
+ *
+ * Scores are kept in this browser for now (local.ts). To go online, add a
+ * hosted `LeaderboardBackend` next to it and pick it below; see
+ * docs/LEADERBOARD.md. Nothing outside this folder changes.
  */
 import type { GameContext, LeaderboardService } from '../core/contracts';
-import { createLocalLeaderboard } from './local';
+import type { LeaderboardBackend } from './backend';
+import { createLocalBackend } from './local';
 import type { KeyValueStore } from './local';
+import { mountLeaderboardUi } from './screen';
+import { createLeaderboardService } from './service';
+import { parseShareQuery } from './share';
 
-export function createLeaderboard(ctx: GameContext): LeaderboardService {
-  let store: KeyValueStore;
+function browserStore(): KeyValueStore {
   try {
-    store = window.localStorage;
+    const store = window.localStorage;
+    store.getItem('send-it:probe');
+    return store;
   } catch {
     // Storage blocked (some private modes): keep scores for this visit only.
     const memory = new Map<string, string>();
-    store = { getItem: (key) => memory.get(key) ?? null, setItem: (key, value) => void memory.set(key, value) };
+    return { getItem: (key) => memory.get(key) ?? null, setItem: (key, value) => void memory.set(key, value) };
   }
-  return createLocalLeaderboard(store, (entry, rank) =>
+}
+
+export function createLeaderboard(ctx: GameContext): LeaderboardService {
+  // The one line that changes when the hosted board arrives.
+  const backend: LeaderboardBackend = createLocalBackend(browserStore());
+
+  const service = createLeaderboardService(backend, (entry, rank) =>
     ctx.bus.emit('leaderboard:submit', { entryId: entry.id, distance: entry.distance, rank }),
   );
+  mountLeaderboardUi(ctx, service, parseShareQuery(window.location.search));
+  return service;
 }

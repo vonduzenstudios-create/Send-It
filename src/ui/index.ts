@@ -59,6 +59,7 @@ export function createUi(ctx: GameContext): UiModule {
           <label>Name <input data-setting="playerName" maxlength="16" value="${escapeHtml(settings.playerName)}"></label>
           <button class="big" data-action="build">Play</button>
           <h3>Leaderboard</h3>${scoreList()}
+          <button data-action="board">Full leaderboard</button>
           <h3>Settings</h3>
           <label>Nudges <input type="number" data-setting="nudgeCount" min="0" max="9" value="${settings.nudgeCount}"></label>
           <label>Build timer (s) <input type="number" data-setting="buildSeconds" min="10" max="300" value="${settings.buildSeconds}"></label>
@@ -94,7 +95,6 @@ export function createUi(ctx: GameContext): UiModule {
           <h2>${result.testRun ? 'Test run' : 'Stopped!'}</h2>
           <p class="score">${result.distance.toFixed(1)} m</p>
           <p class="dim">Top speed ${(result.topSpeed * 3.6).toFixed(0)} km/h · ${result.duration.toFixed(1)} s</p>
-          ${result.testRun || saved ? '' : '<button data-action="save">Save to leaderboard</button>'}
           <button data-action="retry">Run it again</button>
           <button class="big" data-action="build">New build</button>
           <button data-action="menu">Menu</button>
@@ -122,6 +122,8 @@ export function createUi(ctx: GameContext): UiModule {
     },
     retry: () => game.retry(),
     menu: () => game.toMenu(),
+    // The leaderboard area owns its screen and the save-score dialog.
+    board: () => bus.emit('leaderboard:open', {}),
     save: () => {
       const result = game.run?.result;
       if (!result || saved) return;
@@ -152,6 +154,7 @@ export function createUi(ctx: GameContext): UiModule {
     else if (key === 'nudgeCount' || key === 'buildSeconds') game.updateSettings({ [key]: Number(input.value) });
   });
 
+  bus.on('leaderboard:submit', refreshScores);
   bus.on('state:change', ({ to }) => {
     if (to === 'run') saved = false;
     if (to === 'menu' || to === 'results') refreshScores();
