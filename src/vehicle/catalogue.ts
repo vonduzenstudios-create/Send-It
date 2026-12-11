@@ -304,7 +304,7 @@ export const catalogue: PartCatalogue = {
     BY_ID.get(build.axle)?.kind === 'axle' &&
     BY_ID.get(build.wheels)?.kind === 'wheel' &&
     // Mix-and-match wheels: an optional wheel per corner, falling back to `wheels`.
-    ((build as { wheelSet?: unknown }).wheelSet === undefined || isWheelSet((build as { wheelSet?: unknown }).wheelSet)) &&
+    (build.wheelSet === undefined || isWheelSet(build.wheelSet)) &&
     (build.seat === null || BY_ID.get(build.seat)?.kind === 'seat') &&
     build.attachments.every((a) => BY_ID.get(a.part)?.kind === 'junk'),
 };

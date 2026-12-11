@@ -67,8 +67,8 @@ describe('parts catalogue', () => {
 
   it('accepts a different wheel on each corner, and rejects a bad one', () => {
     const build = plain('pallet', 'broom', 'bike-tire');
-    expect(catalogue.isValid({ ...build, wheelSet: ['bike-tire', 'pizza-pan', 'stop-sign', 'cheese-wheel'] } as VehicleBuild)).toBe(true);
-    expect(catalogue.isValid({ ...build, wheelSet: ['bike-tire', 'pizza-pan', 'anvil', 'cheese-wheel'] } as VehicleBuild)).toBe(false);
+    expect(catalogue.isValid({ ...build, wheelSet: ['bike-tire', 'pizza-pan', 'stop-sign', 'cheese-wheel'] })).toBe(true);
+    expect(catalogue.isValid({ ...build, wheelSet: ['bike-tire', 'pizza-pan', 'anvil', 'cheese-wheel'] })).toBe(false);
   });
 });
 
@@ -248,7 +248,7 @@ describe('vehicle physics', () => {
   });
 
   it('runs with a different wheel on each corner', async () => {
-    const build = { ...plain('twin-bed-frame', 'baseball-bat', 'toy-wheel-large'), wheelSet: ['bike-tire', 'toy-wheel-small', 'cheese-wheel', 'pizza-pan'] } as VehicleBuild;
+    const build = makeBuild('twin-bed-frame', 'baseball-bat', 'bike-tire', null, 7, [], ['bike-tire', 'toy-wheel-small', 'cheese-wheel', 'pizza-pan']);
     const sim = await onSlope(build, SLOPE);
     sim.run(6);
     expect(sim.travelled()).toBeGreaterThan(10);
