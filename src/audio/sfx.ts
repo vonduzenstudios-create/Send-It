@@ -286,6 +286,21 @@ export function createSfx(e: Engine) {
     tone({ wave: 'triangle', freq: 990, dur: 0.05, vol: 0.14, at: 0.05 });
   }
 
+  /** A rubber band creaking tighter and tighter over `seconds`. */
+  function stretch(seconds: number): void {
+    const d = Math.max(0.3, seconds);
+    tone({ wave: 'sawtooth', freq: 70, to: 260, dur: d, vol: 0.09, attack: 0.05, vibrato: { rate: 18, depth: 14 } });
+    tone({ wave: 'pulse25', freq: 140, to: 520, dur: d, vol: 0.05, attack: d * 0.5, vibrato: { rate: 26, depth: 30 } });
+    for (let i = 0; i < 5; i++) noise({ dur: 0.05, vol: 0.05 + i * 0.015, at: (d * i) / 5, filter: { type: 'bandpass', freq: 900 + i * 300, q: 4 } });
+  }
+
+  /** Time slows down: a long, falling whoosh under everything. */
+  function slowmo(seconds: number): void {
+    const d = Math.max(0.5, seconds);
+    tone({ wave: 'sine', freq: 220, to: 55, dur: d, vol: 0.22, attack: 0.05 });
+    noise({ dur: d, vol: 0.1, attack: 0.1, filter: { type: 'lowpass', freq: 2400, to: 200, q: 2 } });
+  }
+
   // ---------------------------------------------------------------- gadgets
 
   function explosion(size: number, at = 0): void {
@@ -348,9 +363,11 @@ export function createSfx(e: Engine) {
       noise({ dur: 0.4, vol: 0.09, attack: 0.05, filter: { type: 'highpass', freq: 4500 } });
     },
     slingshot() {
-      tone({ wave: 'sawtooth', freq: 90, to: 330, dur: 0.16, vol: 0.1, vibrato: { rate: 45, depth: 20 } });
-      tone({ wave: 'pulse25', freq: 620, to: 110, dur: 0.35, vol: 0.2, at: 0.16, vibrato: { rate: 32, depth: 60 } });
-      noise({ dur: 0.1, vol: 0.2, at: 0.16, filter: { type: 'bandpass', freq: 1800, to: 5000, q: 1.5 } });
+      // The release twang, slow and low like it was recorded in slow motion, and the band snapping.
+      tone({ wave: 'pulse25', freq: 330, to: 60, dur: 0.9, vol: 0.22, vibrato: { rate: 14, depth: 40 } });
+      tone({ wave: 'sawtooth', freq: 110, to: 40, dur: 1.1, vol: 0.12, vibrato: { rate: 9, depth: 10 } });
+      noise({ dur: 0.06, vol: 0.32, at: 0.05, filter: { type: 'highpass', freq: 3500 } });
+      noise({ dur: 0.5, vol: 0.12, at: 0.08, filter: { type: 'bandpass', freq: 1800, to: 300, q: 1.5 } });
     },
     propane() {
       noise({ dur: 0.14, vol: 0.2, attack: 0.03, hold: 0.7, filter: { type: 'highpass', freq: 5000 } });
@@ -367,7 +384,7 @@ export function createSfx(e: Engine) {
 
   return {
     click, dump, pick, attach, detach, tick, buildComplete, ready, launch, impact, smash, breakOff, airborne, landed,
-    nudge, nudgeDenied, stop, results, leaderboard, cameraMode,
+    nudge, nudgeDenied, stop, results, leaderboard, cameraMode, stretch, slowmo,
     gadget: (sound: GadgetSound): void => gadgets[sound](),
   };
 }

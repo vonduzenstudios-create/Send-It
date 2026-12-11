@@ -42,15 +42,17 @@ export class Rider {
   readonly group = new THREE.Group();
   readonly motion = new RiderMotion();
   readonly size: RiderSize;
-  private readonly body = new THREE.Group();
-  private readonly scale: number;
+  /** The scaled character inside `group`. The intro stands it on the ground by hand. */
+  readonly body = new THREE.Group();
+  /** Metres per model unit. */
+  readonly scale: number;
   private mount: Mount | null = null;
   /** How far the shoulders may be from the point between the hands. */
   private armSpan = 1;
   /** Hips to shoulders, allowing for the hunch. */
   private trunk = 1;
 
-  constructor(private readonly rig: Rig, height: number) {
+  constructor(readonly rig: Rig, height: number) {
     this.scale = height / rig.height;
     this.size = { height, torso: rig.torso * this.scale, arm: rig.arm * this.scale, leg: rig.leg * this.scale, shoulder: rig.shoulder * this.scale };
     this.group.name = 'rider';
@@ -77,6 +79,11 @@ export class Rider {
     this.motion.reach = this.trunk + this.armSpan;
     if (first) this.motion.reset();
     this.group.visible = true;
+  }
+
+  /** Whether it has a perch yet (the vehicle has been measured). */
+  get seated(): boolean {
+    return this.mount !== null;
   }
 
   kick(strength: number, side = 0): void {

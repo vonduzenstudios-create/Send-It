@@ -263,19 +263,26 @@ export function createUi(ctx: GameContext): UiModule {
     root,
     'hud',
     `<div class="hud-top">
+       <button class="cam-btn" data-action="camera" aria-label="Switch camera">
+         <span class="cam-face" data-camera-icon></span>
+         <span class="cam-name" data-camera-name></span>
+       </button>
        <div class="readout">
          <div class="distance"><b data-distance>0</b><small>m</small></div>
          <div class="speed"><b data-speed>0</b> km/h</div>
          <div class="smash" data-smash-box><b data-smash>0</b> smash<span data-combo></span></div>
        </div>
        <div class="hud-buttons">
-         <button class="pill-btn" data-action="camera"><span data-camera-icon></span><span data-camera-name></span></button>
          <button class="icon-btn" data-action="pause" aria-label="Run menu">${ICONS.menu}</button>
        </div>
      </div>
      <div class="banner" data-banner></div>
      <div class="toasts" data-toasts></div>
      <p class="camera-help" data-camera-help>Drag to look · two fingers to slide · pinch to fly</p>
+     <button class="intro-skip" data-action="skip-intro" aria-label="Skip the intro">
+       <span class="intro-caption" data-intro-caption></span>
+       <span class="intro-hint">Tap to skip ▸▸</span>
+     </button>
      <div class="gate" data-gate>
        <p class="gate-note" data-gate-note></p>
        <div class="lights"><i></i><i></i><i></i></div>
@@ -284,7 +291,7 @@ export function createUi(ctx: GameContext): UiModule {
      <div class="hud-bottom" data-live>
        <p class="stall" data-stall></p>
        <button class="flick" data-action="nudge">${ICONS.finger}<span>FLICK</span><span class="pips" data-pips></span></button>
-       <p class="swipe-tip">or swipe the screen to aim it</p>
+       <p class="swipe-tip">or swipe the screen to aim it · hold the car and drag to look around</p>
      </div>`,
   );
   const pause = createScreen(
@@ -310,6 +317,8 @@ export function createUi(ctx: GameContext): UiModule {
   const stall = $(hud, '[data-stall]');
   const lights = [...hud.querySelectorAll<HTMLElement>('.lights i')];
   let countdown = -1;
+  /** The rider is showing the vehicle off; the gate waits. */
+  let introPlaying = false;
   let lastHundred = 0;
   let slowFor = 0;
 
@@ -322,11 +331,29 @@ export function createUi(ctx: GameContext): UiModule {
     while (toasts.children.length > 3) toasts.firstElementChild?.remove();
   }
 
+  /** Shown on the camera button: the mode, or "Reset" once the player has turned the camera. */
+  let cameraFace = '';
   function renderCamera(): void {
     const mode = game.camera.mode;
-    $(hud, '[data-camera-icon]').innerHTML = ICONS[mode];
-    $(hud, '[data-camera-name]').textContent = CAMERA_NAMES[mode];
+    const turned = !!game.camera.orbited;
+    const face = turned ? 'reset' : mode;
     hud.classList.toggle('free-camera', mode === 'free');
+    if (face === cameraFace) return;
+    cameraFace = face;
+    const button = $(hud, '[data-action="camera"]');
+    button.classList.toggle('is-reset', turned);
+    button.setAttribute('aria-label', turned ? 'Reset the camera' : `Camera: ${CAMERA_NAMES[mode]}. Tap to switch`);
+    $(hud, '[data-camera-icon]').innerHTML = turned ? ICONS.recenter : ICONS[mode];
+    $(hud, '[data-camera-name]').textContent = turned ? 'Reset' : CAMERA_NAMES[mode];
+  }
+  /** Tap: put a turned camera back; otherwise switch to the next mode. */
+  function cameraButton(): void {
+    if (game.camera.orbited) {
+      game.camera.resetView?.();
+      renderCamera();
+      return;
+    }
+    game.updateSettings({ cameraMode: game.camera.cycleMode() });
   }
   function renderPips(): void {
     const total = game.settings.nudgeCount;
@@ -338,18 +365,20 @@ export function createUi(ctx: GameContext): UiModule {
   function renderRunPhase(): void {
     const run = game.run;
     const launched = !!run?.launched;
-    show(gate, !!run && !launched);
+    show(gate, !!run && !launched && !introPlaying);
+    hud.classList.toggle('intro', !!run && !launched && introPlaying);
     show(live, launched);
     hud.classList.toggle('waiting', !launched);
   }
 
-  actions.on('camera', () => game.updateSettings({ cameraMode: game.camera.cycleMode() }));
+  actions.on('camera', cameraButton);
   actions.on('launch', (button) => {
     if (countdown >= 0 || !game.run || game.run.launched) return;
     countdown = 0;
     button.setAttribute('disabled', '');
     button.textContent = 'READY…';
   });
+  actions.on('skip-intro', () => bus.emit('intro:skip', {}));
   actions.on('nudge', () => void game.nudges.flick());
   actions.on('pause', () => show(pause, true));
   actions.on('resume', () => show(pause, false));
@@ -363,8 +392,26 @@ export function createUi(ctx: GameContext): UiModule {
   });
 
   bus.on('camera:mode', renderCamera);
+  const introCaption = $(hud, '[data-intro-caption]');
+  bus.on('intro:start', () => {
+    introPlaying = true;
+    introCaption.textContent = '';
+    renderRunPhase();
+  });
+  bus.on('intro:shot', ({ caption }) => {
+    // Restart the pop-in for every new line.
+    introCaption.textContent = caption;
+    introCaption.classList.remove('pop');
+    void introCaption.offsetWidth;
+    introCaption.classList.add('pop');
+  });
+  bus.on('intro:end', () => {
+    introPlaying = false;
+    renderRunPhase();
+  });
   bus.on('run:ready', ({ testRun }) => {
     countdown = -1;
+    introPlaying = false;
     lastHundred = 0;
     slowFor = 0;
     toasts.innerHTML = '';
@@ -492,9 +539,13 @@ export function createUi(ctx: GameContext): UiModule {
     if (event.code === 'Space') {
       event.preventDefault();
       if (game.run.launched) void game.nudges.flick();
+      else if (introPlaying) bus.emit('intro:skip', {});
       else $(hud, '[data-action="launch"]').click();
     } else if (event.key.toLowerCase() === 'c') {
       game.updateSettings({ cameraMode: game.camera.cycleMode() });
+    } else if (event.key.toLowerCase() === 'r') {
+      game.camera.resetView?.();
+      renderCamera();
     }
   });
 
@@ -506,6 +557,7 @@ export function createUi(ctx: GameContext): UiModule {
     update(dt) {
       yard.update(dt);
       pins.update(dt);
+      if (game.state === 'run') renderCamera();
 
       const session = game.build;
       if (game.state === 'build' && session) {

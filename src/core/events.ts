@@ -53,6 +53,20 @@ export interface GameEvents {
 
   /** track: a gadget acted on the vehicle. */
   'gadget:trigger': { kind: GadgetKind; position: Vec3 };
+  /**
+   * track: a gadget grabbed the vehicle and is winding up (the slingshot band
+   * caught it and is stretching). `gadget:trigger` follows when it lets go,
+   * about `seconds` of game time later. Camera and audio build up on it.
+   */
+  'gadget:catch': { kind: GadgetKind; position: Vec3; seconds: number };
+
+  /**
+   * anyone (track, for the slingshot): slow the game down to `scale` (0..1) of real
+   * speed for `seconds` of real time, then ease back. Physics and every
+   * `update(dt)` see the slowed time; core resets it when a run ends or the
+   * screen changes. A newer request replaces an older one.
+   */
+  'time:slowmo': { scale: number; seconds: number };
 
   /**
    * track: something loose was smashed (a pin went down, a gnome shattered).
@@ -67,6 +81,18 @@ export interface GameEvents {
   /** nudge: the player tried to flick with none left. */
   'nudge:denied': Record<string, never>;
 
+  /**
+   * riders: the walk-around intro started. The rider admires the vehicle on
+   * the start line for about `seconds` before climbing on; the gate should
+   * wait until `intro:end`. Not sent when no rider could be loaded.
+   */
+  'intro:start': { seconds: number };
+  /** riders: the intro cut to a new shot. `caption` is a short line to show over it ('' for none). */
+  'intro:shot': { caption: string };
+  /** riders: the rider is on and holding on (`skipped` if the player tapped through). */
+  'intro:end': { skipped: boolean };
+  /** ui (or anyone): cut the intro short. */
+  'intro:skip': Record<string, never>;
   /**
    * tilt: the player's lean changed (tilting the phone, or arrow keys / A-D).
    * -1 full left .. +1 full right, as the player sees the screen. Smoothed; 0 outside a run.

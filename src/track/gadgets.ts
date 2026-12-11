@@ -55,8 +55,14 @@ export const GADGET_TUNING = {
   /** How hard a straightening gadget turns a vehicle to face down the track: rad/s per radian off, and at most. */
   straighten: { maxTurn: 7 },
   slick: { push: 3, spin: 1.5, glide: 2.9 },
-  /** Thrown back up the track at `back` + `keep` of the arrival speed, at most `max`. `width` is the gap between the posts. */
-  slingshot: { width: 4.6, stretch: 0.4, brake: 6, back: 7, keep: 0.4, max: 16, up: 1.5 },
+  /**
+   * The band stops any vehicle in `stop` seconds (it stretches further the faster you come in),
+   * then throws it back up the track at `back` + `keep` of the arrival speed (at most `max`) and
+   * `up` m/s into the air, tumbling by up to `flip` rad/s. Time runs at `slowmo` for `slowFor`
+   * real seconds from when the vehicle is down to `slowAt` of its speed. `width` is the gap between
+   * the posts; `centre` steers a caught vehicle into the pouch; `maxHold` lets go of one that sticks.
+   */
+  slingshot: { width: 3.4, stop: 0.8, back: 13, keep: 0.45, max: 24, up: 16, flip: 2.5, slowmo: 0.25, slowFor: 1.8, slowAt: 0.3, centre: 3, maxHold: 2.5 },
   barrel: { forward: 6, up: 1.5, radius: 8, fuse: 0.2, spin: 2 },
   /** Turns a wanted spin (rad/s) into a torque impulse: a rough radius of gyration squared, m². */
   spinInertia: 0.35,
@@ -838,43 +844,80 @@ const slick: Builder = (b) => {
 };
 
 /**
- * A slingshot band strung between two posts over part of the track. A vehicle that
- * runs into it is caught, the band stretches, and it is thrown back up the track
- * the way it came. One shot: the band hangs slack afterwards, so the vehicle can
- * roll back down through the posts and a run cannot loop here for ever.
+ * A small slingshot: a band strung between two posts across one lane. A vehicle
+ * that runs into it is caught and the band stretches like a real elastic,
+ * soaking up all the speed it came in with until it stands still. At full
+ * stretch the game drops into slow motion (`time:slowmo`) and the band lets
+ * go, flinging the vehicle high into the air back up the track, the way it
+ * came, often onto whatever it already passed. The band snaps as it fires, so
+ * the vehicle rolls back down through the bare posts and a run cannot loop.
+ * `gadget:catch` is sent when the band grabs (the camera and audio wind up on
+ * it); `gadget:trigger` when it fires.
  */
 const slingshot: Builder = (b) => {
   const T = GADGET_TUNING.slingshot;
   const hw = b.env.halfWidth;
   const half = T.width / 2;
   const x = b.rng.range(-(hw - half - 0.6), hw - half - 0.6);
-  const bandY = 1;
+  const bandY = 0.8;
   const bandZ = 1;
+  const postTop = 2.3;
   for (const side of [-1, 1]) {
-    const post = b.mesh(new THREE.CylinderGeometry(0.3, 0.45, 3.2, 7), b.env.mat(0x8d5524), x + side * half, 1.6, bandZ);
+    const post = b.mesh(new THREE.CylinderGeometry(0.2, 0.32, postTop, 7), b.env.mat(0x8d5524), x + side * half, postTop / 2, bandZ);
     post.rotation.z = -side * 0.12;
-    b.mesh(new THREE.IcosahedronGeometry(0.5, 0), b.env.mat(0xffd23f), x + side * (half + 0.2), 3.3, bandZ);
+    b.mesh(new THREE.IcosahedronGeometry(0.34, 0), b.env.mat(0xffd23f), x + side * (half + 0.14), postTop + 0.1, bandZ);
   }
   const rubber = b.env.mat(0xe84545);
-  const bands = [-1, 1].map((side) => ({ side, mesh: b.mesh(new THREE.BoxGeometry(0.22, 0.4, 1), rubber) }));
-  const pouch = new THREE.Vector3(x, bandY, bandZ);
-  const rest = pouch.clone();
+  // Each half of the band runs from its post to its own end; they meet in the pouch until the band snaps.
+  const bands = [-1, 1].map((side) => ({
+    side,
+    mesh: b.mesh(new THREE.BoxGeometry(0.16, 0.3, 1), rubber),
+    end: new THREE.Vector3(x, bandY, bandZ),
+  }));
+  const pouch = b.mesh(new THREE.BoxGeometry(0.7, 0.5, 0.25), b.env.mat(0x5a3a22));
+  const rest = new THREE.Vector3(x, bandY, bandZ);
   const from = new THREE.Vector3();
   const span = new THREE.Vector3();
+  const target = new THREE.Vector3();
   const layBands = (): void => {
-    for (const { side, mesh } of bands) {
+    for (const { side, mesh, end } of bands) {
       from.set(x + side * half, bandY, bandZ);
-      span.copy(pouch).sub(from);
+      span.copy(end).sub(from);
       mesh.position.copy(from).addScaledVector(span, 0.5);
       mesh.scale.z = Math.max(0.01, span.length());
+      // Thins as it stretches, like rubber.
+      const thin = 1 / Math.sqrt(Math.max(1, span.length() / half));
+      mesh.scale.x = mesh.scale.y = thin;
       mesh.quaternion.setFromUnitVectors(Z_AXIS, span.normalize());
     }
   };
   layBands();
-  let held: { vehicle: Vehicle; time: number; speed: number } | null = null;
+  pouch.position.copy(rest);
+
+  /** Spring rate (1/s²) that brings any vehicle to a stop in `T.stop` seconds. */
+  const omega = Math.PI / (2 * T.stop);
+  const k = omega * omega;
+  let held: { vehicle: Vehicle; time: number; speed: number; slowed: boolean } | null = null;
   let spent = false;
-  /** Seconds since the shot, for the band's whip back. */
+  /** Seconds since the band snapped, for the halves whipping back. */
   let since = 0;
+  const catchPoint = new THREE.Vector3();
+
+  const fire = (vehicle: Vehicle, arrival: number): void => {
+    const speed = b.along(vehicle);
+    const back = Math.min(T.max, T.back + arrival * T.keep);
+    // Back up the track and high into the air, whatever is left of the old speed replaced.
+    const v = vehicle.velocity();
+    const upNow = v.x * b.up.x + v.y * b.up.y + v.z * b.up.z;
+    kick(vehicle, b.dir(0, Math.max(0, T.up - upNow), -speed - back));
+    // A lazy backward somersault for the camera.
+    spin(vehicle, b.dir(b.rng.range(-1, 1) * T.flip, b.rng.range(-0.5, 0.5), 0));
+    b.emit(vehicle.position());
+    b.env.fx.burst(b.point(x, bandY, bandZ), { color: 0xe84545, count: 10, speed: 9, size: 0.35 });
+    held = null;
+    spent = true;
+  };
+
   return {
     fixedUpdate(dt, vehicles) {
       if (spent) return;
@@ -882,36 +925,48 @@ const slingshot: Builder = (b) => {
         const p = b.local(vehicle.position(), scratch);
         if (!held) {
           const speed = b.along(vehicle);
-          if (speed > 0.5 && Math.abs(p.x - x) < half - 0.2 && p.z > bandZ && p.z < bandZ + 2.5 && p.y > -1 && p.y < 3) held = { vehicle, time: 0, speed };
+          if (speed > 0.5 && Math.abs(p.x - x) < half && p.z > bandZ - 0.5 && p.z < bandZ + 2.5 && p.y > -1 && p.y < 2.5) {
+            held = { vehicle, time: 0, speed, slowed: false };
+            b.env.ctx.bus.emit('gadget:catch', { kind: 'slingshot', position: b.point(x, bandY, bandZ, catchPoint), seconds: T.stop });
+          }
           continue;
         }
         if (held.vehicle !== vehicle) continue;
         held.time += dt;
-        pouch.set(p.x, Math.max(0.4, p.y), p.z + 1);
+        const stretch = Math.max(0, p.z - bandZ);
         const speed = b.along(vehicle);
-        if (held.time < T.stretch && speed > 0.5) {
-          // The band takes the speed away ...
-          kick(vehicle, b.dir(0, 0, -speed * Math.min(1, T.brake * dt)));
+        // Nearly at full stretch: time slows right down for the release.
+        if (!held.slowed && (speed < held.speed * T.slowAt || held.time > T.stop * 0.8)) {
+          held.slowed = true;
+          b.env.ctx.bus.emit('time:slowmo', { scale: T.slowmo, seconds: T.slowFor });
+        }
+        if (speed > 0 && held.time < T.maxHold) {
+          // The elastic pulls back harder the further it is stretched, and steers the vehicle into the pouch.
+          kick(vehicle, b.dir((x - p.x) * T.centre * dt, 0, -k * stretch * dt));
           continue;
         }
-        // ... and sends the vehicle back where it came from.
-        const back = Math.min(T.max, T.back + held.speed * T.keep);
-        kick(vehicle, b.dir(0, T.up, -speed - back));
-        b.emit(vehicle.position());
-        held = null;
-        spent = true;
-        // Snapped: from now on it lies limp on the ground between the posts.
-        rest.set(x, 0.22, bandZ + 0.5);
+        fire(vehicle, held.speed);
         return;
       }
     },
     update(dt) {
-      if (spent) {
+      if (!spent) {
+        if (held) {
+          const p = b.local(held.vehicle.renderPosition?.() ?? held.vehicle.position(), target);
+          target.set(p.x, Math.max(0.35, Math.min(bandY + 1, p.y)), Math.max(bandZ, p.z + 0.4));
+        } else target.copy(rest);
+        const blend = 1 - Math.exp(-dt * (held ? 30 : 14));
+        for (const band of bands) band.end.lerp(target, blend);
+        pouch.position.copy(bands[0]!.end);
+      } else {
         since += dt;
-        // Whips back past the posts, then settles.
-        if (since < 0.25) pouch.lerp(scratch.set(x, bandY, bandZ - 2.5), Math.min(1, dt * 20));
-        else pouch.lerp(rest, Math.min(1, dt * 6));
-      } else if (!held) pouch.lerp(rest, Math.min(1, dt * 14));
+        // The two halves whip back past their posts, then hang limp from them.
+        for (const { side, end } of bands) {
+          if (since < 0.3) end.lerp(target.set(x + side * half * 0.3, bandY + 1.2, bandZ - 3), 1 - Math.exp(-dt * 18));
+          else end.lerp(target.set(x + side * (half - 0.15), 0.15, bandZ + 0.1), 1 - Math.exp(-dt * 5));
+        }
+        pouch.position.lerp(target.set(x, 0.12, bandZ + 0.6), 1 - Math.exp(-dt * 6));
+      }
       layBands();
     },
   };

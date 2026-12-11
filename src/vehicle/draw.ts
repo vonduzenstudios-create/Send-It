@@ -505,6 +505,14 @@ const WHEEL: Record<PartId, (r: number, w: number) => Prim[]> = {
     box(WHITE, [w * 1.8, r * 0.22, r * 1.1]),
   ],
   'inner-tube': (r, w) => [ringX(BLACK, r * 0.66, r * 0.34, 12, [0, 0, 0], [1, 1, w / (r * 0.68)]), box(STEEL, [w * 0.5, r * 1.3, 0.03]), box(STEEL, [w * 0.5, 0.03, r * 1.3])],
+  // A pool ring: dough, pink icing on the outside face, and sprinkles.
+  'pool-donut': (r, w) => {
+    const ring = r - w / 2;
+    const sprinkles = [0.3, 1.2, 2.0, 2.9, 3.7, 4.6, 5.5].map((a, i) =>
+      box([0xffffff, 0x4cc9f0, 0xffd166, 0x06d6a0][i % 4]!, [0.012, 0.025, 0.07], [w * 0.47, Math.sin(a) * ring, Math.cos(a) * ring], [a * 2, 0, 0]),
+    );
+    return [ringX(0xe0a96d, ring, w / 2, 14), ringX(0xff7eb6, ring, w / 2 * 1.04, 14, [w * 0.14, 0, 0], [1, 1, 0.72]), ...sprinkles];
+  },
   'vinyl-record': (r, w) => [cylX(BLACK, r, r, w, 14), cylX(RED, r * 0.36, r * 0.36, w * 1.6, 10), cylX(WHITE, r * 0.06, r * 0.06, w * 2.4, 5)],
   'cheese-wheel': (r, w) => [cylX(0xf6c945, r * 0.97, r * 0.97, w, 10), cylX(0xe09f1f, r, r, w * 0.6, 10), cylX(0xfbe08a, r * 0.5, r * 0.5, w * 1.04, 8)],
 };

@@ -390,6 +390,8 @@ export interface CameraShot {
   fov?: number;
   /** Gentle side-to-side drift in metres, so a still screen feels alive. Default 0. */
   sway?: number;
+  /** How quickly the camera catches up with this shot (1/s). Default 3.5. */
+  glide?: number;
 }
 
 /** Drives `ctx.camera`. Finds its target through `ctx.game.run`. */
@@ -398,11 +400,24 @@ export interface CameraRig extends System {
   setMode(mode: CameraMode): void;
   /** follow -> directed -> free -> follow. Returns the new mode. */
   cycleMode(): CameraMode;
+  /** True while the player has dragged the camera round the vehicle (follow, director). */
+  readonly orbited?: boolean;
+  /** Undo the player's orbit (and put free fly back behind the vehicle). */
+  resetView?(): void;
+  /** True if this pointer's gesture was used to move the camera, so it is not a flick. */
+  ownsPointer?(pointerId: number): boolean;
   /**
    * Where the camera sits while there is no run (menu, build). The UI sets
    * this; a run always takes over. `cut` jumps there instead of gliding.
    */
   setStage?(shot: CameraShot | null, cut?: boolean): void;
+  /**
+   * A film shot that takes over the run camera, whatever the mode, until it is
+   * set back to null (the riders' walk-around intro). Set it again every frame
+   * to move the camera. `cut` jumps there instead of gliding; with null it cuts
+   * straight back to the mode's own shot.
+   */
+  direct?(shot: CameraShot | null, cut?: boolean): void;
   /** A jolt, 0..1. The rig already shakes on `vehicle:impact` by itself. */
   shake?(strength: number): void;
 }

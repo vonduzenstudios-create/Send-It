@@ -61,7 +61,7 @@ export const GADGET_SPECS: Record<GadgetType, Spec> = {
   bumper: { flat: 2, steep: 2.5, length: 6, planar: false },
   log: { flat: 2, steep: 2, length: 4, planar: true },
   slick: { flat: 1.5, steep: 2.5, length: 14, planar: true },
-  slingshot: { flat: 1.5, steep: 0, length: 5, planar: true },
+  slingshot: { flat: 0.6, steep: 0, length: 5, planar: true },
   barrel: { flat: 2, steep: 1.5, length: 30, planar: false },
 };
 
