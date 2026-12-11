@@ -141,7 +141,11 @@ export function createRiders(ctx: GameContext): System {
   ctx.bus.on('nudge:used', () => rider?.kick(1));
   // Tilt steering: the rider leans the way the player does. Kept between riders so a new one starts leaning too.
   let lean = 0;
-  ctx.bus.on('steer:lean', (event) => (lean = event.lean));
+  let forward = 0;
+  ctx.bus.on('steer:lean', (event) => {
+    lean = event.lean;
+    forward = event.forward;
+  });
   ctx.bus.on('gadget:trigger', ({ kind }) => {
     // Called every frame by some gadgets, so only the sudden ones count.
     if (/dynamite|barrel|cannon|trampoline|geyser|bumper|slingshot/.test(kind) && rider && rider.motion.jolt < 0.3) rider.kick(0.7);
@@ -183,6 +187,7 @@ export function createRiders(ctx: GameContext): System {
       }
 
       rider.motion.lean = lean;
+      rider.motion.forward = forward;
       rider.update(dt, chassisOf(vehicle));
     },
     dispose() {

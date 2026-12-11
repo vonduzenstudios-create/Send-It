@@ -96,10 +96,11 @@ export interface GameEvents {
   /** ui (or anyone): cut the intro short. */
   'intro:skip': Record<string, never>;
   /**
-   * tilt: the player's lean changed (tilting the phone, or arrow keys / A-D).
-   * -1 full left .. +1 full right, as the player sees the screen. Smoothed; 0 outside a run.
+   * tilt: the rider's weight shift changed (tilting the phone, or arrow keys / WASD).
+   * `lean` -1 full left .. +1 full right, as the player sees the screen; `forward` -1 full back
+   * (phone lifted upright) .. +1 full forward (phone laid flatter). Smoothed; 0 outside a run.
    */
-  'steer:lean': { lean: number };
+  'steer:lean': { lean: number; forward: number };
 
   /** camera: mode switched. */
   'camera:mode': { mode: CameraMode };
