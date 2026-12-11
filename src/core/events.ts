@@ -59,6 +59,12 @@ export interface GameEvents {
   /** nudge: the player tried to flick with none left. */
   'nudge:denied': Record<string, never>;
 
+  /**
+   * tilt: the player's lean changed (tilting the phone, or arrow keys / A-D).
+   * -1 full left .. +1 full right, as the player sees the screen. Smoothed; 0 outside a run.
+   */
+  'steer:lean': { lean: number };
+
   /** camera: mode switched. */
   'camera:mode': { mode: CameraMode };
 

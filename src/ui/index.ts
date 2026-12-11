@@ -73,6 +73,9 @@ export function createUi(ctx: GameContext): UiModule {
          <div class="stepper"><button data-action="step" data-key="buildSeconds" data-delta="-15">−</button><b data-value="buildSeconds"></b><button data-action="step" data-key="buildSeconds" data-delta="15">+</button></div></div>
        <label class="field"><span>Music</span><input type="range" min="0" max="1" step="0.05" data-setting="musicVolume"></label>
        <label class="field"><span>Sound effects</span><input type="range" min="0" max="1" step="0.05" data-setting="sfxVolume"></label>
+       <div class="field"><span>Tilt to lean</span>
+         <div class="segmented"><button data-action="set-tilt" data-tilt="on">On</button><button data-action="set-tilt" data-tilt="off">Off</button></div></div>
+       <label class="field" data-tilt-only><span>Tilt sensitivity</span><input type="range" min="0.25" max="3" step="0.25" data-setting="tiltSensitivity"></label>
        <div class="field"><span>Starting camera</span>
          <div class="segmented">${(Object.keys(CAMERA_NAMES) as CameraMode[])
            .map((mode) => `<button data-action="set-camera" data-mode="${mode}">${CAMERA_NAMES[mode]}</button>`)
@@ -89,6 +92,9 @@ export function createUi(ctx: GameContext): UiModule {
     $<HTMLInputElement>(settings, '[data-setting="musicVolume"]').value = String(s.musicVolume);
     $<HTMLInputElement>(settings, '[data-setting="sfxVolume"]').value = String(s.sfxVolume);
     for (const button of settings.querySelectorAll<HTMLElement>('[data-mode]')) button.classList.toggle('on', button.dataset.mode === s.cameraMode);
+    for (const button of settings.querySelectorAll<HTMLElement>('[data-tilt]')) button.classList.toggle('on', (button.dataset.tilt === 'on') === s.tiltSteer);
+    $<HTMLInputElement>(settings, '[data-setting="tiltSensitivity"]').value = String(s.tiltSensitivity);
+    $(settings, '[data-tilt-only]').style.opacity = s.tiltSteer ? '' : '0.4';
   }
   actions.on('settings', () => {
     fillSettings();
@@ -104,12 +110,14 @@ export function createUi(ctx: GameContext): UiModule {
     game.camera.setMode(mode);
     game.updateSettings({ cameraMode: mode });
   });
+  // A tap, so turning it on here is also when iOS gets asked for the phone's tilt.
+  actions.on('set-tilt', (button) => game.updateSettings({ tiltSteer: button.dataset.tilt === 'on' }));
   const onSettingInput = (event: Event): void => {
     const input = event.target as HTMLInputElement;
     const key = input.dataset.setting;
     if (key === 'playerName') {
       if (event.type === 'change') game.updateSettings({ playerName: input.value });
-    } else if (key === 'musicVolume' || key === 'sfxVolume') {
+    } else if (key === 'musicVolume' || key === 'sfxVolume' || key === 'tiltSensitivity') {
       game.updateSettings({ [key]: Number(input.value) });
     }
   };
