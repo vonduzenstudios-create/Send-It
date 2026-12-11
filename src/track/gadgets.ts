@@ -39,8 +39,8 @@ export const GADGET_TUNING = {
   easeFrom: 14,
   topSpeed: 30,
   booster: { boost: [8, 11] as const },
-  ramp: { height: [0.6, 1.0] as const, assist: 4, minSpeed: 11 },
-  bump: { height: [0.45, 0.7] as const, minSpeed: 7 },
+  ramp: { height: [0.45, 0.75] as const, assist: 4, minSpeed: 11 },
+  bump: { height: [0.3, 0.48] as const, minSpeed: 7 },
   dynamite: { forward: [10, 15] as const, up: [2.5, 4] as const, spin: 4 },
   /** A belt `width` wide in one lane. Drags you up to `beltSpeed`, holds you to the belt sideways and turns you to face down the track at `turn` rad/s per radian off. */
   conveyor: { width: 3.4, beltSpeed: 30, grip: 4, maxAccel: 40, sideGrip: 5, turn: 5 },
