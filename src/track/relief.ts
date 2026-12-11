@@ -2,6 +2,7 @@ import { mixSeed } from '../core/rng';
 import { isObstacle, specOf } from './layout';
 import type { Layout } from './layout';
 import { logHeight, logShape, type LogShape } from './log';
+import { roadworkHeight, roadworkShape, type RoadworkShape } from './roadwork';
 
 /**
  * The lumps in the road. Pure maths: a height above the smooth track surface
@@ -19,6 +20,7 @@ import { logHeight, logShape, type LogShape } from './log';
  *   lumps    single mounds dotted about, the size of a manhole cover
  *   ribs     ridges right across the track, alone or as a short washboard
  *   logs     the log gadget: one tall, sharp ridge across a single lane (log.ts)
+ *   works    road works: gravel and a spoil heap in the closed lane (roadwork.ts)
  *
  * Under flat gadgets (boosters, conveyors, ramps ...) the road is smoothed
  * out, so their pads sit flush.
@@ -100,6 +102,22 @@ export function createRelief(seed: number, layout: Layout, halfWidth: number): R
     for (const log of logsNear(z)) if (Math.abs(z - log.z) < 2) h = Math.max(h, logHeight(log, x, z));
     return h;
   };
+  const workBlocks = new Map<number, RoadworkShape[]>();
+  const works = (x: number, z: number): number => {
+    const block = Math.floor(z / BLOCK);
+    let list = workBlocks.get(block);
+    if (!list) {
+      list = layout
+        .between(block * BLOCK - 45, (block + 1) * BLOCK + 2)
+        .filter((p) => p.kind === 'roadwork')
+        .map((p) => roadworkShape(p, halfWidth));
+      workBlocks.set(block, list);
+      if (workBlocks.size > 64) workBlocks.delete(workBlocks.keys().next().value!);
+    }
+    let h = 0;
+    for (const shape of list) if (z >= shape.digFrom - 0.2 && z <= shape.digTo + 0.2) h = Math.max(h, roadworkHeight(shape, x, z));
+    return h;
+  };
   const calmNear = (z: number): Array<[number, number]> => {
     const block = Math.floor(z / BLOCK);
     let list = calm.get(block);
@@ -163,7 +181,7 @@ export function createRelief(seed: number, layout: Layout, halfWidth: number): R
   return (x, z) => {
     const fade = clamp01((z - T.startClear) / T.fadeIn);
     if (fade <= 0) return 0;
-    const log = logs(x, z);
+    const log = Math.max(logs(x, z), works(x, z));
     const clear = clearOfGadgets(z);
     if (clear <= 0) return log;
     // Rough stretches and calm ones: the swell and the ripple swell up and die down together.

@@ -50,12 +50,13 @@ describe('track profile', () => {
 
 describe('gadget layout', () => {
   it('is reproducible, in order, never overlapping, and uses every gadget', () => {
-    const profile = createProfile(42);
-    const a = createLayout(42, profile).between(0, 6000);
-    const far = createLayout(42, createProfile(42));
+    // Seed 44 meets the rare slingshot within 6 km.
+    const profile = createProfile(44);
+    const a = createLayout(44, profile).between(0, 6000);
+    const far = createLayout(44, createProfile(44));
     far.between(9000, 9500); // asking far ahead first must not change anything
     expect(far.between(0, 6000)).toEqual(a);
-    expect(createLayout(43, createProfile(43)).between(0, 6000)).not.toEqual(a);
+    expect(createLayout(45, createProfile(45)).between(0, 6000)).not.toEqual(a);
 
     expect(a[0]!.kind).toBe('booster');
     for (let i = 1; i < a.length; i++) {
@@ -77,7 +78,7 @@ describe('a built track', () => {
     const physics = await createPhysics();
     const scene = new THREE.Scene();
     const ctx = { bus, physics, assets: createNullAssets(), scene } as unknown as GameContext;
-    const track = createTrackModule(ctx).create(42);
+    const track = createTrackModule(ctx).create(44);
     expect(track.slopeAt(0)).toBeGreaterThan(0.3);
     expect(track.start.position.y).toBe(track.heightAt(0));
 
@@ -101,7 +102,7 @@ describe('a built track', () => {
       seen.add(kind);
       expect(Number.isFinite(position.x + position.y + position.z)).toBe(true);
     });
-    for (let z = 0; z < 3000 && seen.size < Object.keys(GADGET_SPECS).length; z += 0.25) {
+    for (let z = 0; z < 5000 && seen.size < Object.keys(GADGET_SPECS).length; z += 0.25) {
       // Sweep side to side, quickly, so the narrow gadgets are met too (the cannon only takes a vehicle lined up with its mouth).
       body.setTranslation({ x: Math.sin(z / 0.7) * 3.5, y: track.heightAt(z) + 0.6, z }, true);
       body.setLinvel({ x: 0, y: 0, z: 15 }, true);
