@@ -25,6 +25,7 @@ Every area currently contains a small **placeholder** that proves the loop works
 | Nudge ("god finger flick") | `src/nudge` | `createNudgeController` | `NudgeController` | Built: HUD button or a swipe on the 3D view; a giant finger flicks the vehicle, the push lands when it connects |
 | Audio | `src/audio` | `createAudio` | `AudioModule` | Built: chiptune music per screen, synthesised effects for every event, and a speaker button (`#audio-controls`) for mute and volumes. See below |
 | Riders | `src/riders` | `createRiders` | `System` | Built: a random character clings to the frame of the vehicle in a run and is thrown about by it. Looks only. See "Riders" below |
+| Atmosphere | `src/atmosphere` | `createAtmosphere` | | Built: sky, sun and shadows, fog, eight weathers picked from the track seed, rain and snow, bloom, and the graphics quality levels. Draws the frame. See "Light and weather" below |
 | Leaderboard | `src/leaderboard` | `createLeaderboard` | `LeaderboardService` | Not a placeholder any more: leaderboard screen, save-score dialog and test drives, in its own layer above the UI. Scores stay in this browser until the hosted backend lands. See `docs/LEADERBOARD.md` |
 
 `src/ui`, `src/camera` and `src/nudge` are one work area and may be built together.
@@ -66,6 +67,7 @@ The yard measures parts from `createPartPreview` and finds glue spots by raycast
 
 Areas react to each other through `ctx.bus`. The full typed list, with who emits what, is `GameEvents` in `src/core/events.ts`. In short:
 
+- Atmosphere: `weather:change`, `weather:lightning`
 - Core: `state:change`, `build:start`, `build:tick`, `build:pick`, `build:attach`, `build:detach`, `build:complete`, `run:ready`, `run:launch`, `run:progress`, `run:end`, `settings:change`
 - Vehicle: `vehicle:impact`, `vehicle:airborne`, `vehicle:landed`
 - Track: `gadget:trigger`
@@ -117,6 +119,18 @@ Audio needs no calls from other areas: emit the events and the sound follows.
 - **Where it holds on** (`mount.ts`): measured from the vehicle's visuals, from the object named `frame`, so new frames need nothing. A hollow frame with sides in reach (bathtub, shopping cart): sat inside, hands on the rim. Anything else: flat on the belly on top, hands on the front edge or the sides.
 - **How it moves** (`motion.ts`): the hips are a weight on springs, driven by the chassis' change of speed and spin. Pressed into the frame over a bump, floating up when the vehicle drops away, yanked back when the arms go straight. Impacts, blasts and nudges kick it. `MOTION_TUNING` at the top holds the numbers.
 - **The pose** (`rider.ts`, `rig.ts`): each frame starts from the model's bind pose; the hands are pinned to their grips with two-bone reach, the trunk leans to keep them there, and legs trail and kick once the hips are off the frame or the wind gets under them.
+
+## Light and weather
+
+`src/atmosphere` owns everything between the models and the screen: the sky dome, the sun and its shadow, the fill light, fog, tone mapping, rain and snow, bloom and the quality levels. `src/main.ts` updates it last and lets it draw the frame. It is looks only and never changes a run.
+
+- **Nothing to do in other areas.** Lights reach every material by themselves, and the atmosphere walks the scene a few times a second and switches shadows on for every solid mesh it has not seen before. To keep a mesh out of it (a glow, a decal), set `mesh.userData.noShadow = true`. Transparent, `MeshBasicMaterial` and shader materials are skipped anyway. Do not add lights of your own that are always on, and leave `scene.fog` and `scene.background` alone.
+- **Weathers** (`weather.ts`): `clear`, `sunset`, `overcast`, `rain`, `storm`, `snow`, `mist`, `dusk`. Each is one block of numbers and colours: sky, sun height and strength, fill light, fog distances, cloud cover, rain, snow, wind, lightning. `weatherFor(trackSeed, theme)` picks one, so a retry and a leaderboard test drive get the same sky; the menu and build yard are always `clear`. If the track has a `theme.id`, it biases the pick (no rain in a desert). Adding a weather is a new block and a weight.
+- **Fog hides the end of the world.** The track is built 340 m ahead, so `fogFar` never passes 330 (a test holds this). The fog colour is the sky's horizon colour, so the far hills melt into the sky.
+- **Events:** `weather:change` (kind, name, how hard it rains or snows, wind) when a run gets its sky, and `weather:lightning` on each strike of a storm, for audio and the HUD.
+- **Colour:** tone mapping is three's Neutral, which leaves flat colours close to what was picked and only tames the highlights. Emissive things glow on the High level.
+- **Quality** (`settings.quality`, in the settings sheet): `low` has no shadows and fewer drops at a lower resolution; `medium` adds a 1024 shadow map; `high` adds a 2048 one, bloom and multisampling. `auto` (the default) starts phones on medium and desktops on high, and steps down a level if the frame rate stays under 42 for five seconds. It never steps back up by itself. Numbers are in `TIERS` at the top of `index.ts`.
+- **Looking at one weather:** add `?weather=storm` to the address.
 
 ## The vehicle build format
 

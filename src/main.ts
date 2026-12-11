@@ -2,6 +2,7 @@
  * Composition root. This is the only file that knows every area; it creates
  * the core services, then each module, then starts the loop.
  */
+import { createAtmosphere } from './atmosphere';
 import { createAudio } from './audio';
 import { createAssets } from './core/assets';
 import { createCameraRig } from './camera';
@@ -54,6 +55,8 @@ async function boot(): Promise<void> {
 
   // Looks only, so it sits outside the game's modules: it reads the run and changes nothing.
   const riders = createRiders(ctx);
+  // Sky, light, weather and the final picture. It draws the frame.
+  const atmosphere = createAtmosphere(ctx);
 
   // Browsers keep audio locked until the first gesture.
   window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
@@ -66,7 +69,8 @@ async function boot(): Promise<void> {
     frame(dt) {
       game.update(dt);
       riders.update?.(dt);
-      view.render();
+      atmosphere.update(dt);
+      atmosphere.render();
     },
   });
 
