@@ -1,11 +1,12 @@
 # Model credits
 
-Every model here is CC0 (public domain), as published by its author. Thank you to both.
+Every model here is CC0 (public domain), as published by its author. Thank you to all of them.
 
 | Files | Author | Source |
 | --- | --- | --- |
 | `kenney-toy-car-kit/*` | Kenney (www.kenney.nl) | Toy Car Kit 1.2, licence in `kenney-toy-car-kit/License.txt` |
 | `frames/bed-single.glb`, `frames/cardboard-box.glb`, `frames/bathtub.glb`, `axles/rolling-pin.glb` | Kenney (www.kenney.nl) | Kenney furniture and prop kits |
+| `axles/hockey-stick.glb`, `axles/baseball-bat.glb` | CreativeTrio | "Hockey Stick" and "Baseball Bat", public domain (CC0). The bat was converted from FBX to GLB |
 | `frames/fridge.glb`, `frames/pallet.glb`, `track/ramp.glb` | Quaternius (quaternius.com) | Quaternius low-poly packs |
 
 Only part of the Toy Car Kit is included (three wheels, the wide straight track pieces, gates, supports, a cone, a box and two trees) to keep the download small. The kit has more: narrow, road and striped track sets, corners, a loop and vehicles.

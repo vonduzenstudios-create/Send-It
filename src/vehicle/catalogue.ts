@@ -16,6 +16,13 @@ import type { JunkDump, PartCatalogue, PartId, PartInfo, PartKind } from '../cor
 export interface PartModel {
   name: string;
   rotation?: VisualOptions['rotation'];
+  /** `stretch` (default) fills the part's box exactly; `contain` keeps the model's proportions. */
+  fit?: VisualOptions['fit'];
+  /**
+   * Axles only: how far to shift the fitted model so its shaft, not the middle of its
+   * bounding box, lies on the axle line. [x, y, z] as fractions of the axle's length.
+   */
+  shift?: [number, number, number];
 }
 
 type Half = [number, number, number];
@@ -170,9 +177,11 @@ export const AXLES: ReadonlyArray<Part<'axle', AxleStats>> = [
     reach: 0.3, mass: 0.8, stiffness: 2500, damping: 0.35, travel: 0.14, flex: 0.45, drag: 0.012, radius: 0.02,
   }),
   axle('hockey-stick', 'Hockey Stick', { material: 'plastic',
+    model: { name: 'axles/hockey-stick', rotation: [0, Math.PI / 2, 0], fit: 'contain', shift: [0, 0, 0.083] },
     reach: 0.2, mass: 0.6, stiffness: 3200, damping: 0.22, travel: 0.14, flex: 0.3, drag: 0.009, radius: 0.02,
   }),
   axle('baseball-bat', 'Baseball Bat', { material: 'wood',
+    model: { name: 'axles/baseball-bat', fit: 'contain' },
     reach: 0.12, mass: 1.0, stiffness: 4500, damping: 0.45, travel: 0.1, flex: 0.1, drag: 0.008, radius: 0.03,
   }),
   axle('pool-noodle', 'Pool Noodle', { material: 'soft',
