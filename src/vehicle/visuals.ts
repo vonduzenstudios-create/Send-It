@@ -4,6 +4,7 @@
  * the code-drawn shape from draw.ts otherwise. Physics never reads any of this.
  */
 import * as THREE from 'three';
+import { disposeObject, fitModel } from '../core/assets';
 import type { Assets } from '../core/assets';
 import type { Attachment, PartId } from '../core/contracts';
 import { axleStats, frameStats, junkStats, seatStats, wheelStats } from './catalogue';
@@ -28,10 +29,27 @@ export function wheelVisual(assets: Assets, id: PartId, wheel: WheelStats): THRE
 }
 
 export function axleVisual(assets: Assets, id: PartId, axle: AxleStats, length: number): THREE.Group {
-  return assets.visual(axle.model?.name ?? null, () => drawAxle(id, axle, length), {
-    size: [length, axle.radius * 2, axle.radius * 2],
-    rotation: axle.model?.rotation,
-  });
+  const model = axle.model;
+  // `contain` models keep their shape (a hockey stick keeps its blade), sized by their length alone.
+  const size: [number, number, number] = model?.fit === 'contain' ? [length, length, length] : [length, axle.radius * 2, axle.radius * 2];
+  const options = { size, rotation: model?.rotation, fit: model?.fit };
+  const shift = model?.shift;
+  if (!model || !shift) return assets.visual(model?.name ?? null, () => drawAxle(id, axle, length), options);
+  // Same swap as `assets.visual`, plus the shift, which must apply to the model and not to the drawn shape.
+  const group = new THREE.Group();
+  const drawn = drawAxle(id, axle, length);
+  group.add(drawn);
+  assets.loadModel(model.name).then(
+    (loaded) => {
+      group.remove(drawn);
+      disposeObject(drawn);
+      const fitted = fitModel(loaded, options);
+      fitted.position.set(shift[0] * length, shift[1] * length, shift[2] * length);
+      group.add(fitted);
+    },
+    () => {}, // no model: the drawn shape stays
+  );
+  return group;
 }
 
 /** One part on its own, at real size, centred. */
