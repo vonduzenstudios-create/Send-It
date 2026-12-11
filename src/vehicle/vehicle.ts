@@ -48,7 +48,7 @@ import { addRunningGear, bodyVisual, poseRunningGear } from './visuals';
 const GRAVITY = 9.81;
 const AIR_DENSITY = 1.2;
 /** Drag area of the bare running gear (axles, wheels) in square metres. */
-const BASE_DRAG_AREA = 0.06;
+const BASE_DRAG_AREA = 0.12;
 /** Rapier cylinders and capsules stand along Y; wheels and axles lie along X. */
 const ALONG_X = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.PI / 2);
 /** The wheel colliders used for tumbling are a little smaller than the wheel, so a rolling wheel never scrapes on its own collider. */
@@ -58,6 +58,19 @@ const REFERENCE_SURFACE_FRICTION = 0.9;
 /** A contact this many times the vehicle's weight is a full-strength impact. */
 const IMPACT_FULL = 6;
 const IMPACT_GAP = 0.12;
+/**
+ * Keeping it on its wheels. A home-made cart is bottom-heavy and its builder is leaning into
+ * every bump; here that is a gentle pull towards wheels-down. In the air the vehicle levels
+ * itself with the ground below and points the way it is flying, so it lands on its wheels.
+ * On its side or roof it works its way back over. With two or more wheels down it is left
+ * entirely to the suspension.
+ */
+const AIR_RIGHTING = 22;
+const AIR_STEADYING = 7;
+const GROUND_RIGHTING = 14;
+const GROUND_STEADYING = 3;
+/** Extra pull towards the ground while airborne, as a fraction of gravity: it comes down like something heavy. */
+const AIR_WEIGHT = 0.5;
 /** Passes over the wheels when solving their forces together. */
 const SOLVER_PASSES = 8;
 /**
@@ -264,7 +277,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     RAPIER.ColliderDesc.cuboid(hx, hy, hz)
       .setMassProperties(
         frame.mass,
-        { x: 0, y: (frame.comY ?? 0) * hy, z: 0 },
+        { x: 0, y: (frame.comY ?? -0.7) * hy, z: 0 },
         { x: (frame.mass / 3) * (hy * hy + hz * hz), y: (frame.mass / 3) * (hx * hx + hz * hz), z: (frame.mass / 3) * (hx * hx + hy * hy) },
         { x: 0, y: 0, z: 0, w: 1 },
       )
@@ -626,6 +639,49 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     return grounded;
   }
 
+  /** Turns the vehicle back towards wheels-down. `airborne` picks the stronger, in-flight version. */
+  function steady(dt: number, inAir: boolean): void {
+    const rotation = chassis.rotation();
+    _q.set(rotation.x, rotation.y, rotation.z, rotation.w);
+    _up.set(0, 1, 0).applyQuaternion(_q);
+    _fwd.set(0, 0, 1).applyQuaternion(_q);
+    const linvel = chassis.linvel();
+    const angvel = chassis.angvel();
+    _w.set(angvel.x, angvel.y, angvel.z);
+    // Level with the ground underneath, if there is any within reach; otherwise with the horizon.
+    const position = chassis.translation();
+    _ray.origin.x = position.x;
+    _ray.origin.y = position.y;
+    _ray.origin.z = position.z;
+    _ray.dir = { x: 0, y: -1, z: 0 };
+    const below = world.castRayAndGetNormal(_ray, 30, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, chassis);
+    const target = _tmp.set(0, 1, 0);
+    if (below && below.normal.y > 0.5) target.set(below.normal.x, below.normal.y, below.normal.z);
+    // The turn needed to bring "up" onto the target, as an axis scaled by the size of the turn.
+    const turn = _r.crossVectors(_up, target);
+    const facing = _up.dot(target);
+    if (facing < 0) {
+      // More than a quarter turn out: full effort, rolling over sideways if it is flat on its roof.
+      if (turn.lengthSq() < 1e-4) turn.copy(_fwd);
+      turn.normalize();
+    }
+    if (inAir) {
+      // Point the nose along the flight path too, so it does not land sideways and trip.
+      _v.set(linvel.x, linvel.y, linvel.z);
+      _v.addScaledVector(_up, -_v.dot(_up));
+      if (_v.lengthSq() > 9 && facing > 0) {
+        _v.normalize();
+        if (_v.dot(_fwd) < 0) _v.negate(); // rolling backwards is fine: keep whichever end leads
+        turn.add(_patch.crossVectors(_fwd, _v));
+      }
+    }
+    const righting = inAir ? AIR_RIGHTING : GROUND_RIGHTING;
+    const steadying = inAir ? AIR_STEADYING : GROUND_STEADYING;
+    _w.addScaledVector(turn, righting * dt).multiplyScalar(Math.max(0, 1 - steadying * dt));
+    chassis.setAngvel(_w, true);
+    if (inAir) chassis.applyImpulse({ x: 0, y: -AIR_WEIGHT * GRAVITY * chassis.mass() * dt, z: 0 }, true);
+  }
+
   const vehicle: Vehicle = {
     build,
     object: root,
@@ -665,7 +721,10 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       }
       pendingImpact = 0;
 
-      const loose = grounded === 0 && !bodyTouchingSomething();
+      const touching = bodyTouchingSomething();
+      const loose = grounded === 0 && !touching;
+      if (loose) steady(dt, true);
+      else if (grounded < 2) steady(dt, false);
       looseFor = loose ? looseFor + dt : 0;
       if (loose) airTime += dt;
       const nowAirborne = looseFor > 0.06;
