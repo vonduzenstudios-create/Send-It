@@ -253,12 +253,32 @@ export interface TrackModule extends System {
 
 export type CameraMode = 'follow' | 'directed' | 'free';
 
+/**
+ * A fixed shot for screens that have no run to look at (the menu, the build
+ * yard). World space.
+ */
+export interface CameraShot {
+  position: Vec3;
+  target: Vec3;
+  /** Vertical field of view in degrees. Default 65. */
+  fov?: number;
+  /** Gentle side-to-side drift in metres, so a still screen feels alive. Default 0. */
+  sway?: number;
+}
+
 /** Drives `ctx.camera`. Finds its target through `ctx.game.run`. */
 export interface CameraRig extends System {
   readonly mode: CameraMode;
   setMode(mode: CameraMode): void;
   /** follow -> directed -> free -> follow. Returns the new mode. */
   cycleMode(): CameraMode;
+  /**
+   * Where the camera sits while there is no run (menu, build). The UI sets
+   * this; a run always takes over. `cut` jumps there instead of gliding.
+   */
+  setStage?(shot: CameraShot | null, cut?: boolean): void;
+  /** A jolt, 0..1. The rig already shakes on `vehicle:impact` by itself. */
+  shake?(strength: number): void;
 }
 
 /** The "god finger flick". Refills to `settings.nudgeCount` on every `run:ready`. */

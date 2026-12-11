@@ -58,6 +58,10 @@ export interface GameEvents {
 
   /** leaderboard: a score was stored. */
   'leaderboard:submit': { entryId: string; distance: number; rank: number };
+  /** ui (or anyone): show the full leaderboard screen. */
+  'leaderboard:open': { entryId?: string };
+  /** leaderboard: the leaderboard screen was closed. */
+  'leaderboard:close': Record<string, never>;
 }
 
 export type EventName = keyof GameEvents;
