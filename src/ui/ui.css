@@ -43,7 +43,6 @@
 .icon-btn,
 .pill-btn,
 .slot,
-.flick,
 .stepper button,
 .segmented button {
   pointer-events: auto;
@@ -732,6 +731,8 @@
   max-width: 420px;
   align-self: center;
   margin-top: auto;
+  /* Clear of the flick fingers in the bottom-right corner. */
+  margin-bottom: 24px;
 }
 .gate.is-on,
 .hud-bottom.is-on {
@@ -773,68 +774,72 @@
   background: var(--green);
   box-shadow: 0 0 12px var(--green);
 }
-.flick {
-  width: 104px;
-  height: 104px;
-  border-radius: 50%;
-  background: var(--yellow);
-  box-shadow: 0 6px 0 var(--ink);
+.swipe-tip:not(.is-on) {
+  visibility: hidden;
+}
+.swipe-tip b {
+  display: block;
+  font-size: 15px;
+  color: var(--yellow);
+}
+/* Flicks left: a tiny finger per flick, bottom right. Tapping the screen flicks. */
+.flicks-left {
+  position: absolute;
+  right: calc(env(safe-area-inset-right) + 12px);
+  bottom: calc(env(safe-area-inset-bottom) + 14px);
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 2px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: rgba(27, 32, 48, 0.45);
+  pointer-events: none;
+}
+.flicks-left:empty {
+  display: none;
+}
+.flicks-left i {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-size: 15px;
-  padding: 0;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.28);
+  transition: color 0.2s;
 }
-.flick svg {
-  font-size: 34px;
+.flicks-left i.on {
+  color: var(--yellow);
+  filter: drop-shadow(0 1px 0 var(--ink));
 }
-.flick:active {
-  transform: translateY(5px);
-  box-shadow: 0 1px 0 var(--ink);
+.flicks-left i.spent {
+  animation: finger-spent 0.4s ease-out;
 }
-.flick.empty {
-  filter: grayscale(1);
-  opacity: 0.55;
+@keyframes finger-spent {
+  0% {
+    transform: scale(1.6) translateY(-4px);
+    color: #fff;
+  }
 }
-.flick.hit {
-  animation: bump 0.25s;
-}
-.flick.denied {
+.flicks-left.denied {
   animation: shake 0.3s;
 }
 @keyframes shake {
   25% {
-    transform: translateX(-7px);
+    transform: translateX(-5px);
   }
   75% {
-    transform: translateX(7px);
+    transform: translateX(5px);
   }
 }
-.pips {
-  display: flex;
-  gap: 3px;
-  flex-wrap: wrap;
-  justify-content: center;
-  max-width: 70px;
-}
-.pips i {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  border: 2px solid var(--ink);
-  background: transparent;
-}
-.pips i.on {
-  background: var(--red);
-}
-.hud.no-flicks .flick,
+.hud.waiting .flicks-left,
+.hud.no-flicks .flicks-left,
 .hud.no-flicks .swipe-tip {
   display: none;
 }
 .swipe-tip {
   margin: 0;
+  text-align: center;
   font-size: 12px;
   color: var(--paper);
   text-shadow: 0 1px 0 var(--ink), 0 0 6px var(--ink);
@@ -852,7 +857,7 @@
   visibility: visible;
   animation: bump 0.5s infinite;
 }
-.hud.stalling .flick:not(.empty) {
+.hud.stalling .flicks-left:not(.empty) {
   animation: ready 0.45s ease-in-out infinite;
 }
 
@@ -919,10 +924,6 @@
   .btn-huge {
     min-height: 58px;
     font-size: 24px;
-  }
-  .flick {
-    width: 84px;
-    height: 84px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
