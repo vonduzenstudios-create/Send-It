@@ -8,6 +8,9 @@ export const DEFAULT_SETTINGS: Settings = {
   sfxVolume: 0.8,
   muted: false,
   cameraMode: 'follow',
+  tiltSteer: true,
+  tiltSensitivity: 1,
+  quality: 'auto',
 };
 
 const KEY = 'send-it:settings:v1';
@@ -28,6 +31,9 @@ export function sanitizeSettings(raw: unknown): Settings {
     sfxVolume: clamp(num(r.sfxVolume, d.sfxVolume), 0, 1),
     muted: r.muted === true,
     cameraMode: r.cameraMode === 'directed' || r.cameraMode === 'free' ? r.cameraMode : 'follow',
+    tiltSteer: r.tiltSteer !== false,
+    tiltSensitivity: clamp(num(r.tiltSensitivity, d.tiltSensitivity), 0.25, 3),
+    quality: r.quality === 'low' || r.quality === 'medium' || r.quality === 'high' ? r.quality : 'auto',
   };
 }
 

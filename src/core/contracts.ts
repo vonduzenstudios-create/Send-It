@@ -59,7 +59,18 @@ export interface Settings {
   /** Silences everything without losing the two volume levels. */
   muted: boolean;
   cameraMode: CameraMode;
+  /** Tilt the phone (or hold arrow keys / A-D) to lean the rider and steer very gently. Default on. */
+  tiltSteer: boolean;
+  /** How little tilt gives a full lean: 1 is the default, 2 needs half the tilt. 0.25..3. */
+  tiltSensitivity: number;
+  /** How much the graphics may cost. `auto` picks for the device and steps down if frames drop. */
+  quality: GraphicsQuality;
 }
+
+export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high';
+
+/** The skies a run can have. Chosen from the track seed by `src/atmosphere`. */
+export type WeatherKind = 'clear' | 'sunset' | 'overcast' | 'rain' | 'storm' | 'snow' | 'mist' | 'dusk';
 
 // ---------------------------------------------------------------- parts and builds
 
@@ -234,7 +245,16 @@ export interface Vehicle {
   readonly chassis: RigidBody;
   /** Every rigid body of the vehicle, chassis included. Blasts and (later) breakage use this. */
   readonly bodies: readonly RigidBody[];
+  /** Where the chassis is in the physics world right now. Use it for rules: distance, gadgets, triggers. */
   position(): Vec3;
+  /**
+   * Where the chassis is drawn this frame: between the last two physics steps
+   * (see `Physics.alpha`). Cameras and anything else that frames the vehicle
+   * must use this, or the vehicle judders against the scenery.
+   */
+  renderPosition(): Vec3;
+  /** The chassis rotation drawn this frame, to go with `renderPosition`. */
+  renderRotation(): { x: number; y: number; z: number; w: number };
   velocity(): Vec3;
   /** Linear speed of the chassis in m/s. */
   speed(): number;
@@ -458,6 +478,14 @@ export interface Physics {
    */
   readonly world: World;
   readonly fixedDt: number;
+  /**
+   * How far the frame being drawn sits between the last physics step and the
+   * next (0..1). Physics runs at a fixed 60 Hz but screens draw at 60, 90, 120
+   * Hz or unevenly, so anything drawn straight from a body's pose stutters
+   * (and looks blurry or doubled when it moves across the screen). Draw it at
+   * `previous + alpha * (current - previous)` instead. Core sets this each frame.
+   */
+  readonly alpha: number;
   /** Start/stop of contact or sensor overlap for this collider. Enables the needed events for you. */
   onCollision(collider: Collider, handler: (other: Collider, started: boolean) => void): Unsubscribe;
   /** Contact force above the collider's threshold, in newtons. Enables the needed events for you. */

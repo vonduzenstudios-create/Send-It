@@ -2,6 +2,7 @@
  * Composition root. This is the only file that knows every area; it creates
  * the core services, then each module, then starts the loop.
  */
+import { createAtmosphere } from './atmosphere';
 import { createAudio } from './audio';
 import { createAssets } from './core/assets';
 import { createCameraRig } from './camera';
@@ -15,6 +16,7 @@ import { loadSettings } from './core/settings';
 import { createLeaderboard } from './leaderboard';
 import { createNudgeController } from './nudge';
 import { createRiders } from './riders';
+import { createTiltControl } from './tilt';
 import { createTrackModule } from './track';
 import { createUi } from './ui';
 import { createVehicleModule } from './vehicle';
@@ -54,19 +56,26 @@ async function boot(): Promise<void> {
 
   // Looks only, so it sits outside the game's modules: it reads the run and changes nothing.
   const riders = createRiders(ctx);
+  // Tilt steering: reads the phone's tilt (or arrow keys) and leans the rider and the vehicle, gently.
+  const tilt = createTiltControl(ctx);
+  // Sky, light, weather and the final picture. It draws the frame.
+  const atmosphere = createAtmosphere(ctx);
 
   // Browsers keep audio locked until the first gesture.
   window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
 
   startLoop(physics.fixedDt, {
     fixed(dt) {
+      tilt.fixedUpdate?.(dt);
       game.fixedUpdate(dt);
       physics.step();
     },
-    frame(dt) {
+    frame(dt, alpha) {
+      physics.alpha = alpha;
       game.update(dt);
       riders.update?.(dt);
-      view.render();
+      atmosphere.update(dt);
+      atmosphere.render();
     },
   });
 

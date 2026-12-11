@@ -25,6 +25,8 @@ Every area currently contains a small **placeholder** that proves the loop works
 | Nudge ("god finger flick") | `src/nudge` | `createNudgeController` | `NudgeController` | Built: HUD button or a swipe on the 3D view; a giant finger flicks the vehicle, the push lands when it connects |
 | Audio | `src/audio` | `createAudio` | `AudioModule` | Built: chiptune music per screen, synthesised effects for every event, and a speaker button (`#audio-controls`) for mute and volumes. See below |
 | Riders | `src/riders` | `createRiders` | `System` | Built: a random character clings to the frame of the vehicle in a run and is thrown about by it. Looks only. See "Riders" below |
+| Tilt steering | `src/tilt` | `createTiltControl` | `System` (+ `steer:lean`) | Built: tilting the phone a few degrees (or arrow keys / A-D) leans the rider and steers the vehicle very gently. See "Tilt steering" below |
+| Atmosphere | `src/atmosphere` | `createAtmosphere` | | Built: sky, sun and shadows, fog, eight weathers picked from the track seed, rain and snow, bloom, and the graphics quality levels. Draws the frame. See "Light and weather" below |
 | Leaderboard | `src/leaderboard` | `createLeaderboard` | `LeaderboardService` | Not a placeholder any more: leaderboard screen, save-score dialog and test drives, in its own layer above the UI. Scores stay in this browser until the hosted backend lands. See `docs/LEADERBOARD.md` |
 
 `src/ui`, `src/camera` and `src/nudge` are one work area and may be built together.
@@ -37,6 +39,8 @@ Every area currently contains a small **placeholder** that proves the loop works
 - **Every rendered frame:** build timer, vehicle and track `update`, run bookkeeping (distance, stop detection), then `update` on camera, audio and UI, then render.
 
 Only core steps the physics world.
+
+**Drawing between steps.** Screens draw at 60, 90, 120 Hz or unevenly, so a frame usually falls between two physics steps. Core puts how far between in `physics.alpha` (0..1) each frame. Anything drawn from a moving body blends its pose from before the last step to now by `alpha`; the vehicle does this for its chassis and broken-off pieces. Cameras and riders frame the vehicle with `vehicle.renderPosition()` / `renderRotation()`, never the raw `position()`, or it judders against the scenery and looks blurry. Game rules (distance, gadgets, triggers) keep using `position()`.
 
 ### Starting up
 
@@ -66,6 +70,7 @@ The yard measures parts from `createPartPreview` and finds glue spots by raycast
 
 Areas react to each other through `ctx.bus`. The full typed list, with who emits what, is `GameEvents` in `src/core/events.ts`. In short:
 
+- Atmosphere: `weather:change`, `weather:lightning`
 - Core: `state:change`, `build:start`, `build:tick`, `build:pick`, `build:attach`, `build:detach`, `build:complete`, `run:ready`, `run:launch`, `run:progress`, `run:end`, `settings:change`
 - Vehicle: `vehicle:impact`, `vehicle:airborne`, `vehicle:landed`, `vehicle:break`
 - Track: `gadget:trigger`
@@ -119,6 +124,25 @@ Audio needs no calls from other areas: emit the events and the sound follows.
 - **Where it holds on** (`mount.ts`): measured from the vehicle's visuals, from the object named `frame`, so new frames need nothing. A hollow frame with sides in reach (bathtub, shopping cart): sat inside, hands on the rim. Anything else: flat on the belly on top, hands on the front edge or the sides.
 - **How it moves** (`motion.ts`): the hips are a weight on springs, driven by the chassis' change of speed and spin. Pressed into the frame over a bump, floating up when the vehicle drops away, yanked back when the arms go straight. Impacts, blasts and nudges kick it. `MOTION_TUNING` at the top holds the numbers.
 - **The pose** (`rider.ts`, `rig.ts`): each frame starts from the model's bind pose; the hands are pinned to their grips with two-bone reach, the trunk leans to keep them there, and legs trail and kick once the hips are off the frame or the wind gets under them.
+
+## Tilt steering
+
+`src/tilt` lets the player lean into it. It is updated from `src/main.ts` before the game's fixed step, outside the game's modules, like riders.
+
+- **Input:** `deviceorientation`, turned into the screen's roll from where gravity points (so it works held flat or nearly upright), relative to a neutral taken when the run is set up and again when the pins drop. A dead zone of 0.6 degrees, full lean at 9 degrees (divided by `settings.tiltSensitivity`), smoothed. iOS asks permission on the first tap anywhere while `settings.tiltSteer` is on (or when it is switched on in Settings). On a desktop, arrow keys or A and D; ignored in the free camera, which flies on those keys.
+- **Output:** `steer:lean` (-1 left .. +1 right, as the player sees it; `+X` is the player's left). Riders shift their hips a few centimetres and roll a few degrees that way (`leanShift`, `leanRoll` in `MOTION_TUNING`).
+- **Effect on the vehicle:** only with wheels on the ground, faded in from 1.5 to 6 m/s: a small added yaw rate (stops at 0.16 rad/s, or once the nose is 0.3 rad off straight) that the tyres then follow, plus a 0.03 g sideways push. Held at full lean it moves a vehicle a metre or three across in 4 s, against the 10 m track; physics, gadgets and luck still win. Numbers are `TILT_TUNING` in `src/tilt/index.ts`. Player input is not recorded, so a leaderboard test drive replays without it, like nudges.
+## Light and weather
+
+`src/atmosphere` owns everything between the models and the screen: the sky dome, the sun and its shadow, the fill light, fog, tone mapping, rain and snow, bloom and the quality levels. `src/main.ts` updates it last and lets it draw the frame. It is looks only and never changes a run.
+
+- **Nothing to do in other areas.** Lights reach every material by themselves, and the atmosphere walks the scene a few times a second and switches shadows on for every solid mesh it has not seen before. To keep a mesh out of it (a glow, a decal), set `mesh.userData.noShadow = true`. Transparent, `MeshBasicMaterial` and shader materials are skipped anyway. Do not add lights of your own that are always on, and leave `scene.fog` and `scene.background` alone.
+- **Weathers** (`weather.ts`): `clear`, `sunset`, `overcast`, `rain`, `storm`, `snow`, `mist`, `dusk`. Each is one block of numbers and colours: sky, sun height and strength, fill light, fog distances, cloud cover, rain, snow, wind, lightning. `weatherFor(trackSeed, theme)` picks one, so a retry and a leaderboard test drive get the same sky; the menu and build yard are always `clear`. If the track has a `theme.id`, it biases the pick (no rain in a desert). Adding a weather is a new block and a weight.
+- **Fog hides the end of the world.** The track is built 340 m ahead, so `fogFar` never passes 330 (a test holds this). The fog colour is the sky's horizon colour, so the far hills melt into the sky.
+- **Events:** `weather:change` (kind, name, how hard it rains or snows, wind) when a run gets its sky, and `weather:lightning` on each strike of a storm, for audio and the HUD.
+- **Colour:** tone mapping is three's Neutral, which leaves flat colours close to what was picked and only tames the highlights. Emissive things glow on the High level.
+- **Quality** (`settings.quality`, in the settings sheet): `low` has no shadows and fewer drops at a lower resolution; `medium` adds a 1024 shadow map; `high` adds a 2048 one, bloom and multisampling. `auto` (the default) starts phones on medium and desktops on high, and steps down a level if the frame rate stays under 42 for five seconds. It never steps back up by itself. Numbers are in `TIERS` at the top of `index.ts`.
+- **Looking at one weather:** add `?weather=storm` to the address.
 
 ## The vehicle build format
 
