@@ -22,7 +22,7 @@ export const PROFILE_TUNING = {
   /** ... which halves every this many metres. Run-outs fade the same way, so far enough out the world is flat. */
   fadeHalfLife: 450,
   steepLength: [45, 85] as const,
-  flatGrade: [0.004, 0.028] as const,
+  flatGrade: [0.022, 0.05] as const,
   flatLength: [45, 80] as const,
   /** Run-outs stretch by 100% every this many metres. */
   flatGrowth: 600,

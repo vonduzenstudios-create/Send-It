@@ -50,8 +50,9 @@ interface Spec {
 
 export const GADGET_SPECS: Record<GadgetType, Spec> = {
   booster: { flat: 3, steep: 3, length: 4, planar: true },
-  ramp: { flat: 3, steep: 1, length: 8, planar: true },
-  bump: { flat: 1, steep: 1.5, length: 8, planar: true },
+  // Ramps and bumps are the only things that make the road climb, so they are kept rare.
+  ramp: { flat: 1.5, steep: 0.5, length: 8, planar: true },
+  bump: { flat: 0.5, steep: 0.8, length: 8, planar: true },
   dynamite: { flat: 3, steep: 2, length: 4, planar: true },
   conveyor: { flat: 3.5, steep: 0.5, length: 18, planar: true },
   trampoline: { flat: 3, steep: 0.5, length: 5, planar: true },

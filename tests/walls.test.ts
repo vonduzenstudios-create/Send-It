@@ -39,7 +39,7 @@ async function timeOnWall(): Promise<{ onWall: number; longest: number }> {
     physics.step();
     game.update(dt);
   };
-  game.startRun(makeBuild('twin-bed-frame', 'toy-wheel-large', 1), { trackSeed: 3 });
+  game.startRun(makeBuild('twin-bed-frame', 'toy-wheel-large', 1), { trackSeed: 1 });
   game.launch();
   for (let i = 0; i < 60; i++) step();
   // Aim it at the +X wall, rolling.
