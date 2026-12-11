@@ -69,7 +69,7 @@ export interface Settings {
  * glued onto the frame for weight distribution. `wing` is a plank (or
  * something plank-like) sticking out of the side as a stabiliser.
  */
-export type PartKind = 'frame' | 'axle' | 'wheel' | 'seat' | 'junk' | 'wing';
+export type PartKind = 'frame' | 'axle' | 'wheel' | 'junk' | 'wing';
 
 /** Stable, lowercase, `[a-z0-9-]+`. Stored in leaderboards: never rename one. */
 export type PartId = string;
@@ -114,7 +114,6 @@ export interface VehicleBuild {
   extraWheels?: ExtraWheel[];
   /** Planks sticking out of the sides as stabilisers. Absent when there are none. */
   wings?: Wing[];
-  seat: PartId | null;
   /** Junk glued onto the frame, in the order it was stuck on. May be empty. */
   attachments: Attachment[];
   /** Seeds per-vehicle variation (cosmetics, small tolerances). */
@@ -171,7 +170,6 @@ export interface JunkDump {
   frames: PartId[];
   axles: PartId[];
   wheels: PartId[];
-  seats: PartId[];
   /** Loose objects that can be glued on. Each can be used any number of times. */
   junk: PartId[];
   /** Planks and the like that mount on the sides as stabilisers. Reusable, like junk. */
@@ -194,12 +192,11 @@ export interface BuildSession {
     readonly extraWheels: readonly ExtraWheel[];
     /** Side planks, in the order they were put on. */
     readonly wings: readonly Wing[];
-    seat: PartId | null;
     readonly attachments: readonly Attachment[];
   };
   /** Seconds left on the build timer. */
   readonly remaining: number;
-  /** True once a frame, an axle and all four wheels are on (a seat is optional). */
+  /** True once a frame, an axle and all four wheels are on. */
   readonly ready: boolean;
 }
 
@@ -271,7 +268,6 @@ export interface VehicleModule extends System {
     /** Wheels beyond the four corners. Drawn once there is an axle. */
     extraWheels?: readonly ExtraWheel[];
     wings?: readonly Wing[];
-    seat: PartId | null;
     attachments: readonly Attachment[];
   }): THREE.Object3D;
 }
@@ -454,6 +450,24 @@ export interface Physics {
   onCollision(collider: Collider, handler: (other: Collider, started: boolean) => void): Unsubscribe;
   /** Contact force above the collider's threshold, in newtons. Enables the needed events for you. */
   onContactForce(collider: Collider, handler: (other: Collider, force: number) => void): Unsubscribe;
+  /** The lumps and bumps of the ground the vehicle is rolling on. The track sets it; wheels read it. */
+  readonly relief: Relief;
+}
+
+/**
+ * Small lumps on top of the solid ground. The solid track stays perfectly
+ * smooth (lumpy colliders snag wheels and wrecks); instead the track
+ * describes its lumps as a height, and each wheel's suspension rides over
+ * them. Only wheels feel relief; a wreck sliding on its roof does not.
+ */
+export interface Relief {
+  /** Height of the lumps above the solid surface at (x, z), in metres, never negative. 0 when there are none. */
+  heightAt(x: number, z: number): number;
+  /**
+   * Set by whoever owns the ground (the track). Applies to bodies tagged `track`.
+   * Returns a function that takes it away again (unless someone else has set theirs since).
+   */
+  set(source: (x: number, z: number) => number): () => void;
 }
 
 /** What modules may ask the game to do, and what they may read from it. */

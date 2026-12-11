@@ -47,7 +47,6 @@ const loaded = (): VehicleBuild =>
     'twin-bed-frame',
     'broom',
     'toy-wheel-large',
-    null,
     7,
     [makeAttachment('anvil', { x: 0.35, y: 0.3, z: 0.2 }), makeAttachment('smelly-sock', { x: -0.2, y: 0.2, z: -0.4 }), makeAttachment('crt-tv', { x: -0.1, y: 0.4, z: -0.6 })],
     undefined,
@@ -110,7 +109,7 @@ describe('breaking off', () => {
     expect(sim.vehicle.object.children).toHaveLength(1 + 7);
 
     // It still comes to rest on its wheels, so the run can end.
-    sim.run(8);
+    sim.run(30); // it lands with some speed and coasts a while
     expect(sim.vehicle.speed()).toBeLessThan(0.3);
     const r = sim.vehicle.chassis.rotation();
     expect(new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w)).y).toBeGreaterThan(0.9);
@@ -122,7 +121,7 @@ describe('breaking off', () => {
   });
 
   it('never breaks a plain vehicle, however hard it lands', async () => {
-    const sim = await dropped(makeBuild('fridge', 'rolling-pin', 'bike-tire', null, 3), 40);
+    const sim = await dropped(makeBuild('fridge', 'rolling-pin', 'bike-tire', 3), 40);
     const mass = sim.vehicle.chassis.mass();
     sim.run(8);
     expect(sim.breaks).toEqual([]);

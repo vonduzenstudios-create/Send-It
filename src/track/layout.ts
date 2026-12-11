@@ -49,11 +49,11 @@ export const GADGET_SPECS: Record<GadgetType, Spec> = {
   conveyor: { flat: 3.5, steep: 0.5, length: 18, planar: true },
   trampoline: { flat: 3, steep: 0.5, length: 5, planar: true },
   fan: { flat: 3, steep: 1, length: 24, planar: false },
-  cannon: { flat: 2.5, steep: 0, length: 9, planar: true },
+  cannon: { flat: 2.5, steep: 0, length: 13, planar: true },
   geyser: { flat: 2.5, steep: 0, length: 6, planar: true },
   bumper: { flat: 2, steep: 2.5, length: 12, planar: false },
   slick: { flat: 1.5, steep: 2.5, length: 14, planar: true },
-  slingshot: { flat: 2.5, steep: 0, length: 5, planar: true },
+  slingshot: { flat: 1.5, steep: 0, length: 5, planar: true },
   barrel: { flat: 2, steep: 1.5, length: 30, planar: false },
 };
 

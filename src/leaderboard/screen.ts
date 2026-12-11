@@ -210,7 +210,6 @@ export function mountLeaderboardUi(ctx: GameContext, service: LeaderboardService
       ['Frame', partName(build.frame)],
       ['Axles', partName(build.axle)],
       ['Wheels', partName(build.wheels)],
-      ['Seat', partName(build.seat)],
       ['Junk', build.attachments.length ? `${build.attachments.length} glued on` : 'None'],
     ];
     const share = button('Share', '', () => void shareVehicle(entry, note));

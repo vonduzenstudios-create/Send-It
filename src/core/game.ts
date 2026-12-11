@@ -47,7 +47,7 @@ const FALL_DEPTH = 20;
 interface MutableBuild extends BuildSession {
   dump: JunkDump;
   seed: number;
-  selection: { frame: PartId | null; axle: PartId | null; wheels: PartId | null; wheelSet: (PartId | null)[]; extraWheels: ExtraWheel[]; wings: Wing[]; seat: PartId | null; attachments: Attachment[] };
+  selection: { frame: PartId | null; axle: PartId | null; wheels: PartId | null; wheelSet: (PartId | null)[]; extraWheels: ExtraWheel[]; wings: Wing[]; attachments: Attachment[] };
   remaining: number;
 }
 
@@ -109,10 +109,9 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       const spare = selection.wheelSet.find((id) => id !== null) ?? (dump.wheels.length ? rng.pick(dump.wheels) : null);
       selection.wheelSet = selection.wheelSet.map((id) => id ?? spare);
       selection.wheels = selection.wheelSet[0] ?? null;
-      selection.seat ??= dump.seats.length ? rng.pick(dump.seats) : null;
     }
     if (!selection.frame || !selection.axle || !selection.wheels || selection.wheelSet.includes(null)) return;
-    const finished = makeBuild(selection.frame, selection.axle, selection.wheels, selection.seat, seed, selection.attachments, selection.wheelSet as PartId[], {
+    const finished = makeBuild(selection.frame, selection.axle, selection.wheels, seed, selection.attachments, selection.wheelSet as PartId[], {
       extraWheels: selection.extraWheels,
       wings: selection.wings,
     });
@@ -167,7 +166,7 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       build = {
         dump,
         seed,
-        selection: { frame: null, axle: null, wheels: null, wheelSet: [null, null, null, null], extraWheels: [], wings: [], seat: null, attachments: [] },
+        selection: { frame: null, axle: null, wheels: null, wheelSet: [null, null, null, null], extraWheels: [], wings: [], attachments: [] },
         remaining: settings.buildSeconds,
         get ready() {
           return this.selection.frame !== null && this.selection.axle !== null && !this.selection.wheelSet.includes(null);
@@ -195,9 +194,6 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
         selection.wheels = id;
         selection.wheelSet = [id, id, id, id];
         bus.emit('build:pick', { kind: 'wheel', partId: id });
-      } else if (dump.seats.includes(id)) {
-        selection.seat = id;
-        bus.emit('build:pick', { kind: 'seat', partId: id });
       }
     },
 

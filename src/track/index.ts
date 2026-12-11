@@ -2,6 +2,7 @@
  * TRACK AREA: the infinite downhill track, its toys and its scenery.
  *
  *   profile.ts   the shape of the hill (pure maths)
+ *   relief.ts    the lumps in the road (pure maths)
  *   layout.ts    which gadget goes where (pure maths)
  *   gadgets.ts   what each gadget looks like and does
  *   scenery.ts   hillside, supports, trees, rocks, clouds
@@ -18,6 +19,7 @@ import { buildGadget } from './gadgets';
 import type { Gadget, GadgetEnv } from './gadgets';
 import { createLayout } from './layout';
 import { createProfile, START_RUNUP } from './profile';
+import { createRelief, RELIEF_MAX } from './relief';
 import { createScenery } from './scenery';
 import { addSurface, samples } from './solid';
 
@@ -43,6 +45,13 @@ const KEEP_AHEAD = 340;
 /** A numbered arch over the track every this many metres. */
 const MARKER_EVERY = 250;
 
+/** The road's skin, which shows the lumps, is a grid this fine (metres along, and strips across). */
+const SKIN_STEP = SLAB_LENGTH / 20;
+const SKIN_STRIPS = 18;
+const SKIN_COLOR = new THREE.Color(0xf58545);
+/** Lumps are drawn a little darker the taller they are, so they read from a distance. */
+const SKIN_WORN = new THREE.Color(0x9a431c);
+
 const TRACK_TAG: BodyTag = { kind: 'track' };
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 
@@ -62,6 +71,8 @@ function createTrack(ctx: GameContext, seed: number): Track {
   const { world } = ctx.physics;
   const profile = createProfile(seed);
   const layout = createLayout(seed, profile);
+  const relief = createRelief(seed, layout, HALF_WIDTH);
+  const dropRelief = ctx.physics.relief.set(relief);
   const chunks = new Map<number, Chunk>();
   const root = new THREE.Group();
   root.name = 'track';
@@ -77,6 +88,50 @@ function createTrack(ctx: GameContext, seed: number): Track {
     }
     return material;
   };
+
+  const skinMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85 });
+
+  /**
+   * A strip of road between z0 and z1 that follows the hill and its lumps,
+   * `lift` above them. `shade` darkens the lumps (the road itself) or not (paint).
+   */
+  function reliefStrip(x0: number, x1: number, strips: number, z0: number, z1: number, lift: number, color: THREE.Color, shade: boolean): THREE.BufferGeometry {
+    const rows = Math.max(1, Math.round((z1 - z0) / SKIN_STEP));
+    const positions = new Float32Array((rows + 1) * (strips + 1) * 3);
+    const colors = new Float32Array(positions.length);
+    const index: number[] = [];
+    const tint = new THREE.Color();
+    let at = 0;
+    for (let r = 0; r <= rows; r++) {
+      const z = z0 + ((z1 - z0) * r) / rows;
+      const base = profile.heightAt(z) + lift;
+      for (let c = 0; c <= strips; c++) {
+        const x = x0 + ((x1 - x0) * c) / strips;
+        const h = relief(x, z);
+        positions[at] = x;
+        positions[at + 1] = base + h;
+        positions[at + 2] = z;
+        tint.copy(color);
+        if (shade) tint.lerp(SKIN_WORN, Math.min(1, h / (RELIEF_MAX * 0.45)));
+        colors[at] = tint.r;
+        colors[at + 1] = tint.g;
+        colors[at + 2] = tint.b;
+        at += 3;
+        if (r < rows && c < strips) {
+          const a = r * (strips + 1) + c;
+          const b = a + strips + 1;
+          index.push(a, b, a + 1, a + 1, b, b + 1);
+        }
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.setIndex(index);
+    geometry.computeVertexNormals();
+    return geometry;
+  }
+  const DASH_COLOR = new THREE.Color(0xfff3d6);
 
   const fx = createFx(root, seed);
   const scenery = createScenery({ ctx, profile, seed, halfWidth: HALF_WIDTH, mat });
@@ -221,16 +276,27 @@ function createTrack(ctx: GameContext, seed: number): Track {
         },
         { size: [visualWidth, 0.9, length + 0.04] },
       );
-      visual.position.copy(mid).addScaledVector(normal, 0.15);
+      // The slab is straight and the hill is curved: keep the slab just under the true
+      // surface everywhere, so the road's skin (below) is always what you see.
+      let proud = 0;
+      for (let k = 1; k < 8; k++) {
+        const z = za + ((zb - za) * k) / 8;
+        proud = Math.max(proud, ya + ((yb - ya) * k) / 8 - profile.heightAt(z));
+      }
+      visual.position.copy(mid).addScaledVector(normal, 0.15 - 0.01 - proud);
       visual.quaternion.copy(tilt);
       group.add(visual);
 
-      // A dashed centre line, so speed reads at a glance.
-      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.02, length * 0.45), mat(0xfff3d6));
-      dash.position.copy(mid).addScaledVector(normal, 0.012);
-      dash.quaternion.copy(tilt);
-      group.add(dash);
+      // A dashed centre line, so speed reads at a glance. It rides over the lumps too.
+      const dashFrom = za + (zb - za) * 0.275;
+      const dashTo = za + (zb - za) * 0.725;
+      group.add(new THREE.Mesh(reliefStrip(-0.15, 0.15, 1, dashFrom, dashTo, 0.02, DASH_COLOR, false), skinMaterial));
     }
+
+    // The road's skin: the visible surface, lumps and all.
+    const skin = new THREE.Mesh(reliefStrip(-HALF_WIDTH, HALF_WIDTH, SKIN_STRIPS, edges[0]!, z1, 0.004, SKIN_COLOR, true), skinMaterial);
+    skin.receiveShadow = true;
+    group.add(skin);
 
     for (let z = Math.ceil(Math.max(z0, 1) / MARKER_EVERY) * MARKER_EVERY; z < z1; z += MARKER_EVERY) {
       const arch = ctx.assets.visual(
@@ -311,6 +377,8 @@ function createTrack(ctx: GameContext, seed: number): Track {
       disposeMeshes(gate);
       fx.dispose();
       scenery.dispose();
+      dropRelief();
+      skinMaterial.dispose();
       ctx.scene.remove(root);
       for (const material of materials.values()) material.dispose();
     },
