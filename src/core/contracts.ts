@@ -222,7 +222,21 @@ export type BodyTag =
 // ---------------------------------------------------------------- track  (src/track)
 
 /** Known gadget kinds. The track area may add more. */
-export type GadgetKind = 'ramp' | 'booster' | 'dynamite' | 'conveyor' | (string & {});
+export type GadgetKind =
+  | 'ramp'
+  | 'booster'
+  | 'dynamite'
+  | 'conveyor'
+  | 'bump'
+  | 'trampoline'
+  | 'fan'
+  | 'cannon'
+  | 'geyser'
+  | 'bumper'
+  | 'slick'
+  | 'slingshot'
+  | 'barrel'
+  | (string & {});
 
 /**
  * One run's track. Infinite, straight, never uphill. It must be a pure
