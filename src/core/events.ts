@@ -110,6 +110,8 @@ export interface GameEvents {
 
   /** core: settings were changed and saved. */
   'settings:change': { settings: Settings };
+  /** ui: the player pressed PLAY on the menu. riders shows the character select, then starts the build. */
+  'rider:select': Record<string, never>;
 
   /** atmosphere: the sky changed (a run got its weather, or the menu's fair weather came back). `rain` and `snow` are 0..1. */
   'weather:change': { kind: WeatherKind; name: string; rain: number; snow: number; wind: number };

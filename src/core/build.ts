@@ -64,7 +64,8 @@ export function isVehicleBuild(value: unknown): value is VehicleBuild {
     typeof b.seed === 'number' &&
     Number.isInteger(b.seed) &&
     b.seed >= 0 &&
-    b.seed <= 0xffffffff
+    b.seed <= 0xffffffff &&
+    (b.rider === undefined || isPartId(b.rider))
   );
 }
 
@@ -100,7 +101,7 @@ export function makeBuild(
   seed: number,
   attachments: readonly Attachment[] = [],
   wheelSet?: readonly PartId[],
-  extras: { extraWheels?: readonly SideMount[]; wings?: readonly SideMount[] } = {},
+  extras: { extraWheels?: readonly SideMount[]; wings?: readonly SideMount[]; rider?: string } = {},
 ): VehicleBuild {
   const mounts = (list: readonly SideMount[] | undefined, limit: number): SideMount[] =>
     (list ?? []).slice(0, limit).map((m) => makeSideMount(m.part, m.side, m.z));
@@ -124,6 +125,8 @@ export function makeBuild(
       ...(a.on !== undefined && Number.isInteger(a.on) && a.on >= 0 && a.on < i ? { on: a.on } : {}),
     })),
     seed: seed >>> 0,
+    // Only present when picked, so random-rider builds keep their short form.
+    ...(extras.rider && isPartId(extras.rider) ? { rider: extras.rider } : {}),
   };
 }
 
@@ -138,8 +141,9 @@ export const wheelAt = (build: Pick<VehicleBuild, 'wheels' | 'wheelSet'>, corner
  * Fields are split by `.`; an empty attachment list is `_`. The third field is
  * `_` too: it names the axle in builds saved before axles were removed (see
  * VehicleBuild.axle), and those still read and keep it. The fifth field is
- * always `_`: it used to name a seat, before seats were removed, and stays so
- * old links and stored codes still read. Whatever an old code has there is ignored.
+ * the rider, written `~id` (`~punk`), or `_` for a random one. It used to name
+ * a seat, before seats were removed: a seat id there (no `~`) is ignored, so
+ * old links and stored codes still read.
  * Four different wheels are written `a~b~c~d` in the wheels field.
  * Each attachment is `part:x,y,z:qx,qy,qz,qw` with whole numbers (millimetres,
  * and thousandths for the quaternion), so no decimal points appear. One glued onto
@@ -152,7 +156,7 @@ export const wheelAt = (build: Pick<VehicleBuild, 'wheels' | 'wheelSet'>, corner
 export function encodeBuild(build: VehicleBuild): string {
   const ints = (values: readonly number[]): string => values.map((n) => Math.round(n * 1000)).join(',');
   const attachments = build.attachments.map((a) => `${a.part}:${ints(a.position)}:${ints(a.rotation)}${a.on !== undefined ? `:${a.on}` : ''}`).join(';');
-  const fields = [build.v, build.frame, build.axle ?? '_', build.wheelSet ? build.wheelSet.join('~') : build.wheels, '_', build.seed.toString(16), attachments || '_'];
+  const fields = [build.v, build.frame, build.axle ?? '_', build.wheelSet ? build.wheelSet.join('~') : build.wheels, build.rider ? `~${build.rider}` : '_', build.seed.toString(16), attachments || '_'];
   if (build.extraWheels?.length || build.wings?.length) {
     const mounts = (list: readonly SideMount[] | undefined): string =>
       list?.length ? list.map((m) => `${m.part}:${m.side < 0 ? 'l' : 'r'}:${Math.round(m.z * 1000)}`).join(';') : '_';
@@ -175,7 +179,7 @@ function decodeSideMounts(text: string): SideMount[] | null {
 export function decodeBuild(text: string): VehicleBuild | null {
   const fields = text.split('.');
   if (fields.length !== 7 && fields.length !== 9) return null;
-  const [v, frame, axle, wheels, , seedHex, attachmentText] = fields as [string, string, string, string, string, string, string];
+  const [v, frame, axle, wheels, riderText, seedHex, attachmentText] = fields as [string, string, string, string, string, string, string];
   const sides: { extraWheels?: SideMount[]; wings?: SideMount[] } = {};
   if (fields.length === 9) {
     for (const [key, text] of [['extraWheels', fields[7]!], ['wings', fields[8]!]] as const) {
@@ -218,6 +222,7 @@ export function decodeBuild(text: string): VehicleBuild | null {
     ...sides,
     attachments,
     seed: parseInt(seedHex, 16),
+    ...(riderText.startsWith('~') ? { rider: riderText.slice(1) } : {}),
   };
   return isVehicleBuild(build) ? build : null;
 }

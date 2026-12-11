@@ -124,6 +124,7 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
     const finished = makeBuild(selection.frame, selection.wheels, seed, selection.attachments, selection.wheelSet as PartId[], {
       extraWheels: selection.extraWheels,
       wings: selection.wings,
+      ...(settings.rider !== 'random' ? { rider: settings.rider } : {}),
     });
     build = null;
     bus.emit('build:complete', { build: finished, timedOut });
