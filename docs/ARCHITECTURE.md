@@ -24,6 +24,7 @@ Every area currently contains a small **placeholder** that proves the loop works
 | Cameras | `src/camera` | `createCameraRig` | `CameraRig` | Built: follow, director (cuts between side, trackside, drone and head-on shots) and free fly; holds a stage shot for the menu and build yard |
 | Nudge ("god finger flick") | `src/nudge` | `createNudgeController` | `NudgeController` | Built: HUD button or a swipe on the 3D view; a giant finger flicks the vehicle, the push lands when it connects |
 | Audio | `src/audio` | `createAudio` | `AudioModule` | Built: chiptune music per screen, synthesised effects for every event, and a speaker button (`#audio-controls`) for mute and volumes. See below |
+| Riders | `src/riders` | `createRiders` | `System` | Built: a random character clings to the frame of the vehicle in a run and is thrown about by it. Looks only. See "Riders" below |
 | Leaderboard | `src/leaderboard` | `createLeaderboard` | `LeaderboardService` | Not a placeholder any more: leaderboard screen, save-score dialog and test drives, in its own layer above the UI. Scores stay in this browser until the hosted backend lands. See `docs/LEADERBOARD.md` |
 
 `src/ui`, `src/camera` and `src/nudge` are one work area and may be built together.
@@ -105,6 +106,16 @@ Audio needs no calls from other areas: emit the events and the sound follows.
 - **Grip:** the track surface has friction 0.3 with the `Min` combine rule, so nothing grips it harder than that. This is deliberate: a wreck on its roof keeps sliding down the drops. The side walls are frictionless.
 - **No seams:** flat colliders laid flush end to end snag thin wheels and sliding wrecks ("ghost collisions"), and one huge convex hull makes resting wrecks jitter forever. So every straight stretch is one box, and curves are short boxes laid like roof tiles (tucked under each other in dips, overhanging by a couple of centimetres over crests). Each wall is one slab. Use `addSurface` in `solid.ts` when adding anything solid to the track.
 - **Looks:** the surface is the Toy Car Kit's straight piece stretched over 5.5 m slabs; ramps and bumps use its hill and bump pieces; supports, trees and the gates are from the kit too. Everything else is code-drawn and can be swapped for a model through `ctx.assets.visual`.
+
+## Riders
+
+`src/riders` puts somebody on the vehicle for a run, hanging on by the hands. It is looks only: a rider has no weight and no colliders, reads the chassis every frame and never changes a run. `src/main.ts` updates it after the game, outside the game's modules.
+
+- **Who:** every `.glb` in `src/riders/characters/` is a rider, named after its file. `characterFor(build.seed)` picks one, so a vehicle keeps its rider on a retry and on a leaderboard test drive.
+- **Adding a character:** drop a rigged `.glb` into `src/riders/characters/`. Nothing else to edit. It needs the Quaternius character skeleton (bones named `Hips`, `Abdomen`, `Torso`, `Chest`, `Neck`, `Head`, `UpperArm.L`, `LowerArm.L`, `Wrist.L`, `UpperLeg.L`, `LowerLeg.L` and the `.R` ones), standing upright facing `+Z`. Any size; it is scaled to `RIDER_HEIGHT`. Animations in the file are not used, so strip them to save download (the two shipped ones went from 1.4 MB to 0.7 MB). A model without those bones is skipped with a console warning. Credit it in `public/models/CREDITS.md`.
+- **Where it holds on** (`mount.ts`): measured from the vehicle's visuals, from the object named `frame`, so new frames need nothing. A hollow frame with sides in reach (bathtub, shopping cart): sat inside, hands on the rim. Anything else: flat on the belly on top, hands on the front edge or the sides.
+- **How it moves** (`motion.ts`): the hips are a weight on springs, driven by the chassis' change of speed and spin. Pressed into the frame over a bump, floating up when the vehicle drops away, yanked back when the arms go straight. Impacts, blasts and nudges kick it. `MOTION_TUNING` at the top holds the numbers.
+- **The pose** (`rider.ts`, `rig.ts`): each frame starts from the model's bind pose; the hands are pinned to their grips with two-bone reach, the trunk leans to keep them there, and legs trail and kick once the hips are off the frame or the wind gets under them.
 
 ## The vehicle build format
 
