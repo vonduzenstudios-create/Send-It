@@ -52,7 +52,6 @@ export function isVehicleBuild(value: unknown): value is VehicleBuild {
     (b.wheelSet === undefined || (Array.isArray(b.wheelSet) && b.wheelSet.length === 4 && b.wheelSet.every(isPartId) && b.wheelSet[0] === b.wheels)) &&
     isSideMounts(b.extraWheels, MAX_EXTRA_WHEELS) &&
     isSideMounts(b.wings, MAX_WINGS) &&
-    (b.seat === null || isPartId(b.seat)) &&
     Array.isArray(b.attachments) &&
     b.attachments.length <= MAX_ATTACHMENTS &&
     b.attachments.every(isAttachment) &&
@@ -87,7 +86,6 @@ export function makeBuild(
   frame: PartId,
   axle: PartId,
   wheels: PartId,
-  seat: PartId | null,
   seed: number,
   attachments: readonly Attachment[] = [],
   wheelSet?: readonly PartId[],
@@ -108,7 +106,6 @@ export function makeBuild(
     // Only present when used, so plain builds keep their short form.
     ...(extraWheels.length ? { extraWheels } : {}),
     ...(wings.length ? { wings } : {}),
-    seat,
     attachments: attachments.slice(0, MAX_ATTACHMENTS).map((a) => ({
       part: a.part,
       position: [...a.position],
@@ -124,9 +121,11 @@ export const wheelAt = (build: Pick<VehicleBuild, 'wheels' | 'wheelSet'>, corner
 /**
  * Compact text form, safe in a URL query value:
  *
- *   1.bed-frame.broom.pizza-pan.bucket.9f3a01c2.anvil:0,250,-400:0,0,0,1000;brick:...
+ *   1.bed-frame.broom.pizza-pan._.9f3a01c2.anvil:0,250,-400:0,0,0,1000;brick:...
  *
- * Fields are split by `.`; a missing seat or an empty attachment list is `_`.
+ * Fields are split by `.`; an empty attachment list is `_`. The fifth field is
+ * always `_`: it used to name a seat, before seats were removed, and stays so
+ * old links and stored codes still read. Whatever an old code has there is ignored.
  * Four different wheels are written `a~b~c~d` in the wheels field.
  * Each attachment is `part:x,y,z:qx,qy,qz,qw` with whole numbers (millimetres,
  * and thousandths for the quaternion), so no decimal points appear.
@@ -138,7 +137,7 @@ export const wheelAt = (build: Pick<VehicleBuild, 'wheels' | 'wheelSet'>, corner
 export function encodeBuild(build: VehicleBuild): string {
   const ints = (values: readonly number[]): string => values.map((n) => Math.round(n * 1000)).join(',');
   const attachments = build.attachments.map((a) => `${a.part}:${ints(a.position)}:${ints(a.rotation)}`).join(';');
-  const fields = [build.v, build.frame, build.axle, build.wheelSet ? build.wheelSet.join('~') : build.wheels, build.seat ?? '_', build.seed.toString(16), attachments || '_'];
+  const fields = [build.v, build.frame, build.axle, build.wheelSet ? build.wheelSet.join('~') : build.wheels, '_', build.seed.toString(16), attachments || '_'];
   if (build.extraWheels?.length || build.wings?.length) {
     const mounts = (list: readonly SideMount[] | undefined): string =>
       list?.length ? list.map((m) => `${m.part}:${m.side < 0 ? 'l' : 'r'}:${Math.round(m.z * 1000)}`).join(';') : '_';
@@ -161,7 +160,7 @@ function decodeSideMounts(text: string): SideMount[] | null {
 export function decodeBuild(text: string): VehicleBuild | null {
   const fields = text.split('.');
   if (fields.length !== 7 && fields.length !== 9) return null;
-  const [v, frame, axle, wheels, seat, seedHex, attachmentText] = fields as [string, string, string, string, string, string, string];
+  const [v, frame, axle, wheels, , seedHex, attachmentText] = fields as [string, string, string, string, string, string, string];
   const sides: { extraWheels?: SideMount[]; wings?: SideMount[] } = {};
   if (fields.length === 9) {
     for (const [key, text] of [['extraWheels', fields[7]!], ['wings', fields[8]!]] as const) {
@@ -197,7 +196,6 @@ export function decodeBuild(text: string): VehicleBuild | null {
     wheels: set[0],
     ...(set.length === 4 ? { wheelSet: set } : {}),
     ...sides,
-    seat: seat === '_' ? null : seat,
     attachments,
     seed: parseInt(seedHex, 16),
   };

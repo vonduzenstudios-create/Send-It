@@ -49,8 +49,8 @@ const count = (object: THREE.Object3D, name: string): number => {
 
 describe('build format with extra wheels and wings', () => {
   it('keeps the short form without them and round-trips with them', () => {
-    expect(encodeBuild(makeBuild('fridge', 'broom', 'pizza-pan', null, 7))).toBe('1.fridge.broom.pizza-pan._.7._');
-    const build = makeBuild('fridge', 'broom', 'pizza-pan', null, 7, [], undefined, {
+    expect(encodeBuild(makeBuild('fridge', 'broom', 'pizza-pan', 7))).toBe('1.fridge.broom.pizza-pan._.7._');
+    const build = makeBuild('fridge', 'broom', 'pizza-pan', 7, [], undefined, {
       extraWheels: [mount('bike-tire', -1, -0.2504), mount('pizza-pan', 1, 0)],
       wings: [mount('wood-plank', 1, 0.3)],
     });
@@ -60,13 +60,13 @@ describe('build format with extra wheels and wings', () => {
     expect(decodeBuild(text)).toEqual(build);
     expect(catalogue.isValid(build)).toBe(true);
 
-    const wingsOnly = makeBuild('fridge', 'broom', 'pizza-pan', null, 7, [], undefined, { wings: [mount('ladder', -1, 0)] });
+    const wingsOnly = makeBuild('fridge', 'broom', 'pizza-pan', 7, [], undefined, { wings: [mount('ladder', -1, 0)] });
     expect(wingsOnly.extraWheels).toBeUndefined();
     expect(decodeBuild(encodeBuild(wingsOnly))).toEqual(wingsOnly);
   });
 
   it('rejects bad ones and enforces the limits', () => {
-    const base = makeBuild('fridge', 'broom', 'pizza-pan', null, 7);
+    const base = makeBuild('fridge', 'broom', 'pizza-pan', 7);
     expect(isVehicleBuild({ ...base, extraWheels: [] })).toBe(false);
     expect(isVehicleBuild({ ...base, extraWheels: [{ part: 'bike-tire', side: 0, z: 0 }] })).toBe(false);
     expect(isVehicleBuild({ ...base, wings: [{ part: 'ladder', side: 1, z: Infinity }] })).toBe(false);
@@ -74,7 +74,7 @@ describe('build format with extra wheels and wings', () => {
     expect(decodeBuild('1.fridge.broom.pizza-pan._.7._.bike-tire:x:0._')).toBeNull();
     expect(catalogue.isValid({ ...base, extraWheels: [mount('anvil', 1, 0)] })).toBe(false);
     expect(catalogue.isValid({ ...base, wings: [mount('bike-tire', 1, 0)] })).toBe(false);
-    const many = makeBuild('fridge', 'broom', 'pizza-pan', null, 7, [], undefined, {
+    const many = makeBuild('fridge', 'broom', 'pizza-pan', 7, [], undefined, {
       extraWheels: Array.from({ length: 40 }, () => mount('pizza-pan', 1, 0)),
       wings: Array.from({ length: 40 }, () => mount('ladder', 1, 0)),
     });
@@ -142,7 +142,7 @@ describe('the catalogue', () => {
       const dump = catalogue.dump(createRng(seed));
       const silly = dump.junk.filter((id) => JUNK.find((j) => j.id === id)!.stats.silly).length;
       expect(silly).toBe(5);
-      expect(dump.junk.length - silly).toBe(7);
+      expect(dump.junk.length - silly).toBe(8);
       expect(new Set(dump.junk).size).toBe(dump.junk.length);
       expect(dump.wings).toHaveLength(3);
     }
@@ -156,7 +156,7 @@ describe('the catalogue', () => {
 describe('layout', () => {
   it('stacks wheels that would collide outwards, and clamps to the frame', () => {
     const layout = layoutFor({
-      frame: 'pallet', axle: 'baseball-bat', wheels: 'toy-wheel-large', seat: null,
+      frame: 'pallet', axle: 'baseball-bat', wheels: 'toy-wheel-large',
       extraWheels: [mount('toy-wheel-large', 1, 0), mount('toy-wheel-large', 1, 0.02), mount('bike-tire', -1, 99)],
     })!;
     expect(layout.wheels).toHaveLength(7);
@@ -168,7 +168,7 @@ describe('layout', () => {
   });
 
   it('stacks wings upwards', () => {
-    const layout = layoutFor({ frame: 'pallet', axle: null, wheels: null, seat: null, wings: [mount('wood-plank', 1, 0), mount('wood-plank', 1, 0.05), mount('wood-plank', -1, 0)] })!;
+    const layout = layoutFor({ frame: 'pallet', axle: null, wheels: null, wings: [mount('wood-plank', 1, 0), mount('wood-plank', 1, 0.05), mount('wood-plank', -1, 0)] })!;
     expect(layout.wings).toHaveLength(3);
     expect(layout.wings[1]!.position[1]).toBeGreaterThan(layout.wings[0]!.position[1] + 0.1);
     expect(layout.wings[2]!.position[0]).toBeCloseTo(-layout.wings[0]!.position[0]);
@@ -178,7 +178,7 @@ describe('layout', () => {
 describe('physics', () => {
   it('every new frame rolls and stays upright', async () => {
     for (const id of ['picnic-table', 'ping-pong-table', 'vending-machine', 'upright-piano', 'porta-potty', 'filing-cabinet', 'hay-bale', 'coffin', 'canoe']) {
-      const sim = await onSlope(makeBuild(id, 'baseball-bat', 'toy-wheel-large', null, 7), 0.2);
+      const sim = await onSlope(makeBuild(id, 'baseball-bat', 'toy-wheel-large', 7), 0.2);
       sim.run(6);
       expect(sim.travelled(), id).toBeGreaterThan(15);
       expect(sim.upright(), id).toBeGreaterThan(0.9);
@@ -188,7 +188,7 @@ describe('physics', () => {
 
   it('a ten-wheeler sits still, rolls straight and shows ten wheels', async () => {
     const extraWheels = [-0.5, 0, 0.5].flatMap((z) => [mount('toy-wheel-large', -1, z), mount('toy-wheel-large', 1, z)]);
-    const build = makeBuild('twin-bed-frame', 'baseball-bat', 'toy-wheel-large', null, 7, [], undefined, { extraWheels });
+    const build = makeBuild('twin-bed-frame', 'baseball-bat', 'toy-wheel-large', 7, [], undefined, { extraWheels });
     const flat = await onSlope(build, 0);
     const y0 = flat.vehicle.position().y;
     let low = y0;
@@ -214,7 +214,7 @@ describe('physics', () => {
   it('more wheels carry a heavy load higher', async () => {
     const load = [-0.3, 0, 0.3].map((z) => makeAttachment('anvil', { x: 0, y: 0.3, z }));
     const rideHeight = async (extraWheels: SideMount[]): Promise<number> => {
-      const sim = await onSlope(makeBuild('twin-bed-frame', 'broom', 'toy-wheel-large', null, 7, load, undefined, { extraWheels }), 0);
+      const sim = await onSlope(makeBuild('twin-bed-frame', 'broom', 'toy-wheel-large', 7, load, undefined, { extraWheels }), 0);
       sim.run(3);
       return sim.vehicle.position().y;
     };
@@ -226,7 +226,7 @@ describe('physics', () => {
   it('wings keep a top-heavy vehicle from going over, and add width, weight and drag', async () => {
     const stack = [0.5, 0.75, 1.0].map((y) => makeAttachment('anvil', { x: 0, y, z: 0 }));
     const shove = async (wings: SideMount[]): Promise<{ least: number; end: number }> => {
-      const sim = await onSlope(makeBuild('pallet', 'rolling-pin', 'toy-wheel-large', 'bar-stool', 7, stack, undefined, { wings }), 0);
+      const sim = await onSlope(makeBuild('pallet', 'rolling-pin', 'toy-wheel-large', 7, stack, undefined, { wings }), 0);
       sim.run(0.5);
       sim.vehicle.applyImpulse({ x: 4.5 * sim.vehicle.chassis.mass(), y: 0, z: 0 });
       let least = 1;
@@ -244,7 +244,7 @@ describe('physics', () => {
     const fall = async (wings: SideMount[]): Promise<{ spin: number; dropped: number }> => {
       const physics = await createPhysics();
       const ctx = { bus: createEventBus(), physics, assets: createNullAssets(), scene: new THREE.Scene() } as unknown as GameContext;
-      const vehicle = createVehicleModule(ctx).spawn(makeBuild('pallet', 'rolling-pin', 'toy-wheel-large', null, 7, [], undefined, { wings }), { position: { x: 0, y: 500, z: 0 }, pitch: 0 });
+      const vehicle = createVehicleModule(ctx).spawn(makeBuild('pallet', 'rolling-pin', 'toy-wheel-large', 7, [], undefined, { wings }), { position: { x: 0, y: 500, z: 0 }, pitch: 0 });
       vehicle.chassis.setLinvel({ x: 0, y: 0, z: 30 }, true);
       vehicle.chassis.setAngvel({ x: 0, y: 0, z: 6 }, true);
       const y0 = vehicle.chassis.worldCom().y;
@@ -264,7 +264,7 @@ describe('physics', () => {
   it('every attached piece adds its own mass where it sits', async () => {
     const com = async (extras: { extraWheels?: SideMount[]; wings?: SideMount[] }, junk: [string, number, number][] = []) => {
       const glued = junk.map(([part, x, z]) => makeAttachment(part, { x, y: 0.2, z }));
-      const sim = await onSlope(makeBuild('pallet', 'rolling-pin', 'toy-wheel-large', null, 7, glued, undefined, extras), 0);
+      const sim = await onSlope(makeBuild('pallet', 'rolling-pin', 'toy-wheel-large', 7, glued, undefined, extras), 0);
       const c = sim.vehicle.chassis.localCom();
       return { x: c.x, z: c.z, mass: sim.vehicle.chassis.mass() };
     };
@@ -289,7 +289,7 @@ describe('physics', () => {
   it('survives every wheel slot and every wing slot full', async () => {
     const extraWheels = Array.from({ length: MAX_EXTRA_WHEELS }, (_, i) => mount(['bike-tire', 'cheese-wheel', 'pizza-pan'][i % 3]!, i % 2 ? 1 : -1, (i % 5) * 0.3 - 0.6));
     const wings = Array.from({ length: MAX_WINGS }, (_, i) => mount(WINGS[i % WINGS.length]!.id, i % 2 ? 1 : -1, (i % 3) * 0.4 - 0.4));
-    const sim = await onSlope(makeBuild('picnic-table', 'pool-noodle', 'inner-tube', 'toilet', 3, [], undefined, { extraWheels, wings }), 0.2);
+    const sim = await onSlope(makeBuild('picnic-table', 'pool-noodle', 'inner-tube', 3, [], undefined, { extraWheels, wings }), 0.2);
     let fastest = 0;
     sim.run(8, () => (fastest = Math.max(fastest, sim.vehicle.speed())));
     expect(Number.isFinite(sim.vehicle.position().z)).toBe(true);

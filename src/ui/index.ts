@@ -122,7 +122,6 @@ export function createUi(ctx: GameContext): UiModule {
     { kind: 'frame', label: 'Frame' },
     { kind: 'axle', label: 'Axle' },
     { kind: 'wheel', label: 'Wheels' },
-    { kind: 'seat', label: 'Seat' },
     { kind: 'junk', label: 'Junk' },
   ];
   const build = createScreen(
@@ -209,7 +208,6 @@ export function createUi(ctx: GameContext): UiModule {
         text: progress.wheelsOn > 4 ? `×${progress.wheelsOn}` : `${progress.wheelsOn}/4`,
         done: progress.wheelsOn >= 4,
       },
-      seat: { text: selection.seat ? name(selection.seat) : 'optional', done: !!selection.seat },
       junk: { text: `×${progress.junkCount}`, done: progress.junkCount > 0 },
       wing: { text: `×${selection.wings.length}`, done: selection.wings.length > 0 },
     };
