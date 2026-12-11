@@ -17,8 +17,10 @@ import type { BodyTag, GameContext, Vec3, Vehicle } from '../core/contracts';
 import type { Unsubscribe } from '../core/events';
 import { createRng } from '../core/rng';
 import type { Fx } from './fx';
-import type { GadgetType, Placement } from './layout';
+import type { CrossingType, GadgetType, Placement } from './layout';
+import { pets } from './critters';
 import { OBSTACLES } from './obstacles';
+import { trolls } from './trolls';
 import type { Profile } from './profile';
 import type { PropWorld } from './props';
 import { logShape } from './log';
@@ -91,7 +93,7 @@ const massOf = (vehicle: Vehicle): number => vehicle.bodies.reduce((sum, body) =
  * same change, like a gust of wind, so wheels are not left behind for the
  * joints to drag along.
  */
-function kick(vehicle: Vehicle, dv: THREE.Vector3): void {
+export function kick(vehicle: Vehicle, dv: THREE.Vector3): void {
   for (const body of vehicle.bodies) {
     const m = body.mass();
     body.applyImpulse({ x: dv.x * m, y: dv.y * m, z: dv.z * m }, true);
@@ -99,7 +101,7 @@ function kick(vehicle: Vehicle, dv: THREE.Vector3): void {
 }
 
 /** Set the vehicle tumbling by roughly `w` (world space, rad/s). */
-function spin(vehicle: Vehicle, w: THREE.Vector3): void {
+export function spin(vehicle: Vehicle, w: THREE.Vector3): void {
   const k = massOf(vehicle) * GADGET_TUNING.spinInertia;
   vehicle.applyTorqueImpulse({ x: w.x * k, y: w.y * k, z: w.z * k });
 }
@@ -978,7 +980,9 @@ const BUILDERS: Record<GadgetType, Builder> = { booster, ramp, bump, dynamite, c
 export function buildGadget(env: GadgetEnv, placement: Placement): Gadget {
   const base = createBase(env, placement);
   // Looked up here, not when the file loads: obstacles.ts and this file import each other.
-  const builder = placement.kind in BUILDERS ? BUILDERS[placement.kind as GadgetType] : OBSTACLES[placement.kind as keyof typeof OBSTACLES];
+  const crossings: Record<CrossingType, Builder> = { pets, trolls };
+  const builder =
+    placement.kind in BUILDERS ? BUILDERS[placement.kind as GadgetType] : placement.kind in crossings ? crossings[placement.kind as CrossingType] : OBSTACLES[placement.kind as keyof typeof OBSTACLES];
   const behaviour = builder(base) ?? {};
   return { placement, ...behaviour, dispose: () => base.dispose() };
 }
