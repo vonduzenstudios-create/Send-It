@@ -23,8 +23,14 @@
  *      a lightly loaded or slippery wheel lets go first. Rolling resistance
  *      and bearing drag hold it back, and bring it to a true standstill.
  *      Each wheel has its own spin, so heavy wheels take effort to spin up.
+ *      A vehicle may have any number of wheels: four on the two axles, and
+ *      extra ones on stubs along the sides, each with its own spring.
  *   3. Air. Drag grows with the square of speed and with frontal area, so
  *      heavy, slim vehicles keep their speed and light, boxy ones do not.
+ *
+ * Side planks ("wings") do not fly. They are weight far out to the side, a
+ * solid outrigger, and a damper: a broad board resists being swung through
+ * the air, so they slow rolling and pitching, more so at speed.
  *
  * When the vehicle is on its side or roof the wheels, axles, seat and junk
  * are still solid: it tumbles on their colliders.
@@ -94,6 +100,10 @@ const REBOUND_DAMPING = 1.4;
 const MAX_LUMP_SLOPE = 0.3;
 /** A tyre that squashes this far (metres) takes half the sting out of a lump. */
 const HALF_SOFT_SQUISH = 0.03;
+/** Wings damp as if the air were always moving at least this fast (m/s), so they steady a slow vehicle a little too. */
+const WING_MIN_AIRSPEED = 4;
+/** How strongly a board resists being swung through the air, per square metre, per m/s of airspeed. */
+const WING_DAMPING = AIR_DENSITY * Math.PI;
 
 /** One direction a wheel can push the vehicle in: along the ground normal, forwards, or sideways. */
 interface ContactAxis {
@@ -252,8 +262,13 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     totalMass += junk.mass;
     dragArea += junk.dragArea ?? 0.5 * (junk.half[0] * 2) * (junk.half[1] * 2);
   }
-  /** The share of the vehicle one corner carries. */
-  const cornerMass = totalMass / 4;
+  for (const mount of layout.wings) {
+    totalMass += mount.wing.mass;
+    // Edge on to the wind, plus whatever its tilt shows.
+    dragArea += mount.wing.span * (mount.wing.thickness + mount.wing.chord * mount.wing.solidity * 0.06);
+  }
+  /** The share of the vehicle one wheel carries. */
+  const cornerMass = totalMass / Math.max(4, layout.wheels.length);
   /** The bump stop, once an axle can bend no further: stiff, and damped so it gives nothing back. */
   const bumpStiffness = totalMass * 1500;
   const bumpDamping = 2 * Math.sqrt(bumpStiffness * cornerMass);
@@ -347,6 +362,26 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     add(shape.setTranslation(px, py, pz).setRotation(rotation).setMass(junk.mass).setFriction(junk.friction).setRestitution(junk.restitution), junk.material);
   }
 
+  // Wings: solid boards out to the side. Their weight out there is what makes them a balance pole.
+  const wings = layout.wings.map((mount) => {
+    const { wing } = mount;
+    add(
+      RAPIER.ColliderDesc.cuboid(...mount.half)
+        .setTranslation(...mount.position)
+        .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), mount.roll))
+        .setMass(wing.mass)
+        .setFriction(wing.friction)
+        .setRestitution(wing.restitution),
+      wing.material,
+    );
+    return {
+      position: new THREE.Vector3(...mount.position),
+      normal: new THREE.Vector3(-Math.sin(mount.roll), Math.cos(mount.roll), 0),
+      /** Area that catches the air, times the damping constant. */
+      damping: WING_DAMPING * wing.span * wing.chord * wing.solidity,
+    };
+  });
+
   const wheels: WheelState[] = layout.wheels.map((mount, i) => {
     const { wheel } = mount;
     const setup = wheelSetups[i]!;
@@ -395,7 +430,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
   // ------------------------------------------------------------ state
   const own = new Set(colliders.map((c) => c.handle));
   /** How far each corner's wheel is pushed up, by mount index, for the visuals. */
-  const lifts = [0, 0, 0, 0];
+  const lifts: number[] = new Array(4 + (build.extraWheels?.length ?? 0)).fill(0);
   const unsubscribes: Unsubscribe[] = [];
   let held = false;
   let airborne = false;
@@ -704,6 +739,35 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     return grounded;
   }
 
+  /**
+   * The air on the wings. Each board resists moving flat-on through the air, but only as far
+   * as the vehicle's turning goes: it is a twist that slows rolling and pitching, never a lift.
+   * Solved implicitly, so even a vehicle covered in fence panels cannot be made to shake.
+   */
+  function stepWings(dt: number): void {
+    const rotation = chassis.rotation();
+    _q.set(rotation.x, rotation.y, rotation.z, rotation.w);
+    const angvel = chassis.angvel();
+    _w.set(angvel.x, angvel.y, angvel.z);
+    const linvel = chassis.linvel();
+    const airspeed = Math.max(WING_MIN_AIRSPEED, Math.hypot(linvel.x, linvel.y, linvel.z));
+    const com = chassis.localCom();
+    const inertiaView = chassis.effectiveWorldInvInertia().elements;
+    for (let k = 0; k < 6; k++) invInertia[k] = inertiaView[k]!;
+    _angular.set(0, 0, 0);
+    for (const wing of wings) {
+      _r.set(wing.position.x - com.x, wing.position.y - com.y, wing.position.z - com.z).applyQuaternion(_q);
+      _tmp.copy(wing.normal).applyQuaternion(_q);
+      const arm = _patch.crossVectors(_r, _tmp);
+      applyInverseInertia(invInertia, arm, _top);
+      const c = wing.damping * airspeed * dt;
+      const impulse = (-c * _w.dot(arm)) / (1 + c * arm.dot(_top));
+      _w.addScaledVector(_top, impulse);
+      _angular.addScaledVector(arm, impulse);
+    }
+    chassis.applyTorqueImpulse(_angular, true);
+  }
+
   /** Turns the vehicle back towards wheels-down. `airborne` picks the stronger, in-flight version. */
   function steady(dt: number, inAir: boolean): void {
     const rotation = chassis.rotation();
@@ -779,6 +843,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     fixedUpdate(dt) {
       if (held) return;
       const grounded = stepWheels(dt);
+      if (wings.length) stepWings(dt);
       sinceImpact += dt;
       if (pendingImpact > 0.05 && sinceImpact >= IMPACT_GAP) {
         ctx.bus.emit('vehicle:impact', { strength: pendingImpact, position: vehicle.position(), material: pendingMaterial });
@@ -813,7 +878,8 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
         lifts[mount.index] = lift;
         visual.position.set(mount.x, mount.y + lift, mount.z);
         // A bendy axle lets a loaded wheel splay: bottom out, top in.
-        const lean = wheel.travel > 0 ? axle.flex * 0.3 * (lift / wheel.travel) : 0;
+        // (Twin wheels sit close together, so they stay straight.)
+        const lean = wheel.travel > 0 && mount.axleIndex >= 0 ? axle.flex * 0.3 * (lift / wheel.travel) : 0;
         visual.rotation.set(0, wheel.toe, mount.side * lean);
         visual.children[0]!.rotation.x = wheel.angle;
       });

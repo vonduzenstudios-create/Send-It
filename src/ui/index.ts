@@ -152,7 +152,7 @@ export function createUi(ctx: GameContext): UiModule {
   const timerBox = $(build, '.timer');
   let hintTimer = 0;
   let baseHint = '';
-  let progress: BuildProgress = { step: 'frame', wheelsOn: 0, canSend: false, junkCount: 0 };
+  let progress: BuildProgress = { step: 'frame', wheelsOn: 0, canSend: false, junkCount: 0, canUndo: false };
 
   const yard = createYard(ctx, {
     hint(text, tone) {
@@ -187,6 +187,14 @@ export function createUi(ctx: GameContext): UiModule {
       progress = next;
       renderSlots();
     },
+    insets() {
+      // What the top and bottom bars cover, so the yard can keep the pile clear of them.
+      const view = ctx.canvas.getBoundingClientRect();
+      const top = $(build, '.build-top').getBoundingClientRect();
+      const bottom = $(build, '.build-bottom').getBoundingClientRect();
+      if (!top.height || !bottom.height) return { top: 150, bottom: 90 };
+      return { top: Math.max(0, top.bottom - view.top), bottom: Math.max(0, view.bottom - bottom.top) };
+    },
   });
 
   function renderSlots(): void {
@@ -198,11 +206,12 @@ export function createUi(ctx: GameContext): UiModule {
       frame: { text: name(selection.frame), done: !!selection.frame },
       axle: { text: name(selection.axle), done: !!selection.axle },
       wheel: {
-        text: `${progress.wheelsOn}/4`,
+        text: progress.wheelsOn > 4 ? `×${progress.wheelsOn}` : `${progress.wheelsOn}/4`,
         done: progress.wheelsOn >= 4,
       },
       seat: { text: selection.seat ? name(selection.seat) : 'optional', done: !!selection.seat },
-      junk: { text: `×${selection.attachments.length}`, done: selection.attachments.length > 0 },
+      junk: { text: `×${progress.junkCount}`, done: progress.junkCount > 0 },
+      wing: { text: `×${selection.wings.length}`, done: selection.wings.length > 0 },
     };
     for (const { kind } of SLOTS) {
       const value = $(build, `[data-slot="${kind}"]`);
@@ -217,11 +226,11 @@ export function createUi(ctx: GameContext): UiModule {
       slot.classList.toggle('current', kind === current);
     }
     $(build, '[data-action="send"]').toggleAttribute('disabled', !progress.canSend);
-    $(build, '[data-action="undo"]').toggleAttribute('disabled', selection.attachments.length === 0);
+    $(build, '[data-action="undo"]').toggleAttribute('disabled', !progress.canUndo);
   }
 
   actions.on('slot', (button) => yard.highlight(button.dataset.kind as PartKind));
-  actions.on('undo', () => game.removeAttachment());
+  actions.on('undo', () => yard.undo());
   actions.on('send', () => game.finishBuild());
   actions.on('reset-view', () => yard.resetView());
   actions.on('quit-build', () => game.toMenu());

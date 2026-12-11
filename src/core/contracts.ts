@@ -66,9 +66,10 @@ export interface Settings {
 /**
  * `axle` is what the wheels are mounted on (a rolling pin, a hockey stick):
  * it sets things like track width, flex and weight. `junk` is loose stuff
- * glued onto the frame for weight distribution.
+ * glued onto the frame for weight distribution. `wing` is a plank (or
+ * something plank-like) sticking out of the side as a stabiliser.
  */
-export type PartKind = 'frame' | 'axle' | 'wheel' | 'seat' | 'junk';
+export type PartKind = 'frame' | 'axle' | 'wheel' | 'seat' | 'junk' | 'wing';
 
 /** Stable, lowercase, `[a-z0-9-]+`. Stored in leaderboards: never rename one. */
 export type PartId = string;
@@ -106,6 +107,13 @@ export interface VehicleBuild {
    * `wheelAt(build, corner)` from core/build.ts instead of reading this.
    */
   wheelSet?: WheelSet;
+  /**
+   * Wheels beyond the four corners, each on its own stub of the axle with
+   * its own suspension. Absent when there are none.
+   */
+  extraWheels?: ExtraWheel[];
+  /** Planks sticking out of the sides as stabilisers. Absent when there are none. */
+  wings?: Wing[];
   seat: PartId | null;
   /** Junk glued onto the frame, in the order it was stuck on. May be empty. */
   attachments: Attachment[];
@@ -120,6 +128,26 @@ export interface VehicleBuild {
 export type WheelSet = [PartId, PartId, PartId, PartId];
 /** Index into a WheelSet. */
 export type WheelCorner = 0 | 1 | 2 | 3;
+
+/**
+ * Something mounted on one side of the frame, at a point along its length.
+ * `z` is in metres in the frame's local space (+Z forward), stored to the
+ * millimetre. The vehicle clamps it to the frame's length, so a raw drop
+ * point is fine.
+ */
+export interface SideMount {
+  part: PartId;
+  /** -1 is the -X side, +1 the +X side. */
+  side: -1 | 1;
+  z: number;
+}
+/**
+ * A wheel beyond the four corners. Several dropped on the same spot stack
+ * outwards, like the twin rear wheels of a lorry.
+ */
+export type ExtraWheel = SideMount;
+/** A plank sticking out sideways from the top edge of the frame. */
+export type Wing = SideMount;
 
 /**
  * One piece of junk glued to the frame. The pose is in the frame's local
@@ -146,6 +174,8 @@ export interface JunkDump {
   seats: PartId[];
   /** Loose objects that can be glued on. Each can be used any number of times. */
   junk: PartId[];
+  /** Planks and the like that mount on the sides as stabilisers. Reusable, like junk. */
+  wings: PartId[];
 }
 
 /** The live state of a build phase. Owned by core; the UI reads it and calls GameApi. */
@@ -160,6 +190,10 @@ export interface BuildSession {
     wheels: PartId | null;
     /** What is on each corner so far (see WheelSet for the order). */
     readonly wheelSet: readonly (PartId | null)[];
+    /** Wheels beyond the four corners, in the order they were put on. */
+    readonly extraWheels: readonly ExtraWheel[];
+    /** Side planks, in the order they were put on. */
+    readonly wings: readonly Wing[];
     seat: PartId | null;
     readonly attachments: readonly Attachment[];
   };
@@ -234,6 +268,9 @@ export interface VehicleModule extends System {
     wheels: PartId | null;
     /** Per-corner wheels, when they differ. Wins over `wheels`. */
     wheelSet?: WheelSet;
+    /** Wheels beyond the four corners. Drawn once there is an axle. */
+    extraWheels?: readonly ExtraWheel[];
+    wings?: readonly Wing[];
     seat: PartId | null;
     attachments: readonly Attachment[];
   }): THREE.Object3D;
@@ -456,6 +493,23 @@ export interface GameApi {
    * Corners may carry different wheel types. Returns false if refused.
    */
   mountWheel(id: PartId, corner: WheelCorner): boolean;
+  /**
+   * Add a wheel beyond the four corners: on one side of the frame (`side`
+   * -1 for -X, +1 for +X), `z` metres along it in the frame's local space.
+   * It gets its own stub of the chosen axle and its own suspension. Needs a
+   * frame and an axle; the four corners still decide `build.ready`. Returns
+   * false if refused (wrong phase, not in the dump, or `MAX_EXTRA_WHEELS`).
+   */
+  mountExtraWheel(id: PartId, side: -1 | 1, z: number): boolean;
+  /** Take off the extra wheel at `index` (omit for the most recent one). */
+  removeExtraWheel(index?: number): void;
+  /**
+   * Fix a plank from `dump.wings` to one side of the frame, `z` metres
+   * along it. Needs a frame. Returns false if refused (`MAX_WINGS`).
+   */
+  mountWing(id: PartId, side: -1 | 1, z: number): boolean;
+  /** Take off the wing at `index` (omit for the most recent one). */
+  removeWing(index?: number): void;
   /**
    * Glue a piece of junk from the dump onto the frame, at a pose in the
    * frame's local space. Needs a frame, an axle and all four wheels first. Returns false if
