@@ -16,7 +16,7 @@ import { createStartPins } from './gate';
 import './ui.css';
 
 const QUALITY_NAMES: Record<GraphicsQuality, string> = { auto: 'Auto', low: 'Low', medium: 'Medium', high: 'High' };
-const CAMERA_NAMES: Record<CameraMode, string> = { follow: 'Follow', directed: 'Director', free: 'Free fly' };
+const CAMERA_NAMES: Record<CameraMode, string> = { follow: 'Follow', directed: 'Director' };
 const GADGET_SHOUTS: Record<string, string> = { booster: 'BOOST!', ramp: 'RAMP!', dynamite: 'KABOOM!', conveyor: 'CONVEYOR!' };
 const BEST_KEY = 'send-it:ui:best';
 const COUNTDOWN_STEP = 0.28;
@@ -318,7 +318,6 @@ export function createUi(ctx: GameContext): UiModule {
      </div>
      <div class="banner" data-banner></div>
      <div class="toasts" data-toasts></div>
-     <p class="camera-help" data-camera-help>Drag to look · two fingers to slide · pinch to fly</p>
      <button class="intro-skip" data-action="skip-intro" aria-label="Skip the intro">
        <span class="intro-caption" data-intro-caption></span>
        <span class="intro-hint">Tap to skip ▸▸</span>
@@ -379,13 +378,12 @@ export function createUi(ctx: GameContext): UiModule {
     const mode = game.camera.mode;
     const turned = !!game.camera.orbited;
     const face = turned ? 'reset' : mode;
-    hud.classList.toggle('free-camera', mode === 'free');
     if (face === cameraFace) return;
     cameraFace = face;
     const button = $(hud, '[data-action="camera"]');
     button.classList.toggle('is-reset', turned);
     button.setAttribute('aria-label', turned ? 'Reset the camera' : `Camera: ${CAMERA_NAMES[mode]}. Tap to switch`);
-    $(hud, '[data-camera-icon]').innerHTML = turned ? ICONS.recenter : ICONS[mode];
+    $(hud, '[data-camera-icon]').innerHTML = ICONS[mode];
     $(hud, '[data-camera-name]').textContent = turned ? 'Reset' : CAMERA_NAMES[mode];
   }
   /** Tap: put a turned camera back; otherwise switch to the next mode. */
@@ -395,7 +393,8 @@ export function createUi(ctx: GameContext): UiModule {
       renderCamera();
       return;
     }
-    game.updateSettings({ cameraMode: game.camera.cycleMode() });
+    // Only for this run: every run starts in the Settings "Starting camera" (Follow by default).
+    game.camera.cycleMode();
   }
   /** One tiny finger per flick; spent ones stay as faded outlines. */
   function renderFingers(): void {
@@ -605,7 +604,7 @@ export function createUi(ctx: GameContext): UiModule {
       else if (introPlaying) bus.emit('intro:skip', {});
       else $(hud, '[data-action="launch"]').click();
     } else if (event.key.toLowerCase() === 'c') {
-      game.updateSettings({ cameraMode: game.camera.cycleMode() });
+      game.camera.cycleMode();
     } else if (event.key.toLowerCase() === 'r') {
       game.camera.resetView?.();
       renderCamera();
