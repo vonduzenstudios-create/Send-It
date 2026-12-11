@@ -533,6 +533,66 @@
 .hud-buttons {
   display: flex;
   gap: 8px;
+  margin-left: auto;
+}
+.hud-top {
+  gap: 10px;
+}
+/* The camera button: big, round and top left, with the mode written under it. */
+.cam-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+.cam-face {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 30px;
+  color: var(--ink);
+  background: var(--yellow);
+  border: 3px solid var(--ink);
+  box-shadow: 0 4px 0 var(--ink);
+  transition: background 0.15s;
+}
+.cam-face svg {
+  display: block;
+}
+.cam-name {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #fff;
+  background: var(--ink);
+  border-radius: 8px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+.cam-btn:active .cam-face {
+  transform: translateY(4px);
+  box-shadow: 0 0 0 var(--ink);
+}
+/* After the player has turned the camera the button offers to put it back. */
+.cam-btn.is-reset .cam-face {
+  background: #fff;
+  animation: cam-reset-pulse 1.4s ease-in-out infinite;
+}
+@keyframes cam-reset-pulse {
+  50% {
+    box-shadow: 0 4px 0 var(--ink), 0 0 0 6px rgba(255, 255, 255, 0.45);
+  }
 }
 .toasts {
   position: absolute;

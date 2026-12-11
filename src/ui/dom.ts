@@ -42,6 +42,7 @@ export const ICONS = {
   follow: svg('<path d="M3 17h18"/><rect x="6" y="9" width="12" height="5" rx="1.5"/><circle cx="9" cy="17" r="1.6"/><circle cx="15" cy="17" r="1.6"/>'),
   directed: svg('<rect x="3" y="8" width="12" height="10" rx="2"/><path d="M15 12l6-3v8l-6-3"/><path d="M5 8l2-4M10 8l2-4"/>'),
   free: svg('<path d="M12 3v18M3 12h18"/><path d="M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>'),
+  recenter: svg('<path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><circle cx="12" cy="12" r="2.4"/>'),
   menu: svg('<path d="M5 7h14M5 12h14M5 17h14"/>'),
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
   undo: svg('<path d="M4 9h10a6 6 0 010 12H9"/><path d="M8 5L4 9l4 4"/>'),

@@ -263,13 +263,16 @@ export function createUi(ctx: GameContext): UiModule {
     root,
     'hud',
     `<div class="hud-top">
+       <button class="cam-btn" data-action="camera" aria-label="Switch camera">
+         <span class="cam-face" data-camera-icon></span>
+         <span class="cam-name" data-camera-name></span>
+       </button>
        <div class="readout">
          <div class="distance"><b data-distance>0</b><small>m</small></div>
          <div class="speed"><b data-speed>0</b> km/h</div>
          <div class="smash" data-smash-box><b data-smash>0</b> smash<span data-combo></span></div>
        </div>
        <div class="hud-buttons">
-         <button class="pill-btn" data-action="camera"><span data-camera-icon></span><span data-camera-name></span></button>
          <button class="icon-btn" data-action="pause" aria-label="Run menu">${ICONS.menu}</button>
        </div>
      </div>
@@ -288,7 +291,7 @@ export function createUi(ctx: GameContext): UiModule {
      <div class="hud-bottom" data-live>
        <p class="stall" data-stall></p>
        <button class="flick" data-action="nudge">${ICONS.finger}<span>FLICK</span><span class="pips" data-pips></span></button>
-       <p class="swipe-tip">or swipe the screen to aim it</p>
+       <p class="swipe-tip">or swipe the screen to aim it · hold the car and drag to look around</p>
      </div>`,
   );
   const pause = createScreen(
@@ -328,11 +331,29 @@ export function createUi(ctx: GameContext): UiModule {
     while (toasts.children.length > 3) toasts.firstElementChild?.remove();
   }
 
+  /** Shown on the camera button: the mode, or "Reset" once the player has turned the camera. */
+  let cameraFace = '';
   function renderCamera(): void {
     const mode = game.camera.mode;
-    $(hud, '[data-camera-icon]').innerHTML = ICONS[mode];
-    $(hud, '[data-camera-name]').textContent = CAMERA_NAMES[mode];
+    const turned = !!game.camera.orbited;
+    const face = turned ? 'reset' : mode;
     hud.classList.toggle('free-camera', mode === 'free');
+    if (face === cameraFace) return;
+    cameraFace = face;
+    const button = $(hud, '[data-action="camera"]');
+    button.classList.toggle('is-reset', turned);
+    button.setAttribute('aria-label', turned ? 'Reset the camera' : `Camera: ${CAMERA_NAMES[mode]}. Tap to switch`);
+    $(hud, '[data-camera-icon]').innerHTML = turned ? ICONS.recenter : ICONS[mode];
+    $(hud, '[data-camera-name]').textContent = turned ? 'Reset' : CAMERA_NAMES[mode];
+  }
+  /** Tap: put a turned camera back; otherwise switch to the next mode. */
+  function cameraButton(): void {
+    if (game.camera.orbited) {
+      game.camera.resetView?.();
+      renderCamera();
+      return;
+    }
+    game.updateSettings({ cameraMode: game.camera.cycleMode() });
   }
   function renderPips(): void {
     const total = game.settings.nudgeCount;
@@ -350,7 +371,7 @@ export function createUi(ctx: GameContext): UiModule {
     hud.classList.toggle('waiting', !launched);
   }
 
-  actions.on('camera', () => game.updateSettings({ cameraMode: game.camera.cycleMode() }));
+  actions.on('camera', cameraButton);
   actions.on('launch', (button) => {
     if (countdown >= 0 || !game.run || game.run.launched) return;
     countdown = 0;
@@ -522,6 +543,9 @@ export function createUi(ctx: GameContext): UiModule {
       else $(hud, '[data-action="launch"]').click();
     } else if (event.key.toLowerCase() === 'c') {
       game.updateSettings({ cameraMode: game.camera.cycleMode() });
+    } else if (event.key.toLowerCase() === 'r') {
+      game.camera.resetView?.();
+      renderCamera();
     }
   });
 
@@ -533,6 +557,7 @@ export function createUi(ctx: GameContext): UiModule {
     update(dt) {
       yard.update(dt);
       pins.update(dt);
+      if (game.state === 'run') renderCamera();
 
       const session = game.build;
       if (game.state === 'build' && session) {
