@@ -19,12 +19,12 @@ import { createRng } from '../core/rng';
 import type { Fx } from './fx';
 import type { GadgetType, Placement } from './layout';
 import type { Profile } from './profile';
-import { addCrest, addDip, samples } from './solid';
+import { addSurface, samples } from './solid';
 
 /** Every number that decides how hard the toys push. Speeds in m/s, accelerations in m/s². */
 export const GADGET_TUNING = {
   booster: { boost: [8, 11] as const },
-  ramp: { height: [1.0, 1.5] as const, assist: 3.5, minSpeed: 12 },
+  ramp: { height: [1.0, 1.5] as const, assist: 5, minSpeed: 16 },
   bump: { height: [0.6, 0.9] as const, minSpeed: 7 },
   dynamite: { forward: [10, 15] as const, up: [5, 8] as const, spin: 6 },
   conveyor: { beltSpeed: 24, grip: 4, maxAccel: 30 },
@@ -32,7 +32,7 @@ export const GADGET_TUNING = {
   fan: { push: 13, lift: 3 },
   cannon: { hold: 0.7, speed: [24, 32] as const, elevation: 0.45 },
   geyser: { lift: 38, forward: 12, duration: 1.6 },
-  bumper: { forward: 9, side: 3.5, up: 2.5 },
+  bumper: { forward: 4, minSpeed: 9, side: 3.5, up: 2.5 },
   slick: { push: 3, spin: 1.5, glide: 2.9 },
   slingshot: { stretch: 0.4, brake: 6, keep: 0.7, fling: [13, 18] as const, up: 3 },
   barrel: { forward: 6.5, up: 3, radius: 8, fuse: 0.2, spin: 3 },
@@ -231,7 +231,7 @@ const ramp: Builder = (b) => {
   const curve = (t: number): number => height * t * t * t;
   // Starts a few centimetres under the track, so a wreck sliding along the
   // ground rides up onto it instead of hitting a step.
-  addDip(b.env.ctx.physics.world, b.body, samples(0, length, length / 8), (z) => curve(z / length) - 0.05, { halfWidth: width / 2, friction: 0.3, thickness: 0.4, tuckEnd: false });
+  addSurface(b.env.ctx.physics.world, b.body, [-1, ...samples(0, length, length / 8)], (z) => curve(Math.max(0, z) / length) - 0.05, { halfWidth: width / 2, friction: 0.3, thickness: 0.4 });
 
   // The model's surface starts 8% up its box and ends 97.5% up it.
   const boxHeight = height * 1.12;
@@ -272,12 +272,9 @@ const bump: Builder = (b) => {
   const width = b.env.halfWidth * 2;
   const height = b.rng.range(...GADGET_TUNING.bump.height);
   const curve = (t: number): number => (height * (1 - Math.cos(t * Math.PI * 2))) / 2;
-  // Up, over, down: the rising and falling quarters sag (boxes), the top bulges (one solid).
-  const surface = (z: number): number => curve(z / length) - 0.05;
-  const solid = { halfWidth: width / 2, friction: 0.3, thickness: 0.4 };
-  addDip(b.env.ctx.physics.world, b.body, samples(0, length / 4, 0.5), surface, solid);
-  addCrest(b.env.ctx.physics.world, b.body, samples(length / 4, (length * 3) / 4, 0.5), surface, solid);
-  addDip(b.env.ctx.physics.world, b.body, samples((length * 3) / 4, length, 0.5), surface, solid);
+  // Buried lead-in and run-off, so the hump has no exposed edge at either end.
+  const surface = (z: number): number => curve(Math.min(1, Math.max(0, z / length))) - 0.05;
+  addSurface(b.env.ctx.physics.world, b.body, [-1, ...samples(0, length, 0.5), length + 1], surface, { halfWidth: width / 2, friction: 0.3, thickness: 0.4 });
   // The model's surface starts 12% up its box and peaks 75% up it.
   const boxHeight = height * 1.6;
   const visual = b.env.ctx.assets.visual(
@@ -591,6 +588,7 @@ const bumper: Builder = (b) => {
   const count = b.rng.int(3, 5);
   let clock = 0;
   const caps: Array<{ cap: THREE.Mesh; pulse: number }> = [];
+  const speeds = new Map<Vehicle, number>();
   for (let i = 0; i < count; i++) {
     const z = b.placement.z + 1.5 + i * 2.6;
     const side = i % 2 ? 1 : -1;
@@ -612,7 +610,10 @@ const bumper: Builder = (b) => {
         const { vehicle } = tag;
         const p = b.local(vehicle.position(), scratch);
         const away = Math.abs(p.x - at.x) > 0.15 ? Math.sign(p.x - at.x) : -Math.sign(at.x || 1);
-        kick(vehicle, b.dir(away * T.side, T.up, T.forward));
+        // A post is solid, so hitting one head-on would stop a heavy vehicle dead.
+        // Give back the speed it arrived with (remembered from before the hit), and a bit more.
+        const arrived = Math.max(T.minSpeed, speeds.get(vehicle) ?? 0);
+        kick(vehicle, b.dir(away * T.side, T.up, Math.max(T.forward, arrived + T.forward - b.along(vehicle))));
         spin(vehicle, b.dir(0, away * 3, 0));
         b.emit(vehicle.position());
         b.env.fx.burst(b.point(at.x, at.y + 1, at.z), { color: 0xffd23f, count: 5, speed: 7, size: 0.3 });
@@ -621,8 +622,10 @@ const bumper: Builder = (b) => {
     );
   }
   return {
-    fixedUpdate(dt) {
+    fixedUpdate(dt, vehicles) {
       clock += dt;
+      // Remember the best recent speed; it fades over about a second.
+      for (const vehicle of vehicles) speeds.set(vehicle, Math.max(b.along(vehicle), (speeds.get(vehicle) ?? 0) - 15 * dt));
     },
     update(dt) {
       for (const entry of caps) {
