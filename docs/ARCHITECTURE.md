@@ -27,7 +27,7 @@ Every area currently contains a small **placeholder** that proves the loop works
 | Riders | `src/riders` | `createRiders` | `System` | Built: a random character clings to the frame of the vehicle in a run and is thrown about by it. Looks only. See "Riders" below |
 | Tilt steering | `src/tilt` | `createTiltControl` | `System` (+ `steer:lean`) | Built: tilting the phone a few degrees (or arrow keys / A-D) leans the rider and steers the vehicle very gently. See "Tilt steering" below |
 | Atmosphere | `src/atmosphere` | `createAtmosphere` | | Built: sky, sun and shadows, fog, eight weathers picked from the track seed, rain and snow, bloom, and the graphics quality levels. Draws the frame. See "Light and weather" below |
-| Leaderboard | `src/leaderboard` | `createLeaderboard` | `LeaderboardService` | Not a placeholder any more: leaderboard screen, save-score dialog and test drives, in its own layer above the UI. Scores stay in this browser until the hosted backend lands. See `docs/LEADERBOARD.md` |
+| Leaderboard | `src/leaderboard` | `createLeaderboard` | `LeaderboardService` | Not a placeholder any more: leaderboard screen, save-score dialog and test drives, in its own layer above the UI. Scores go to the public Supabase board (`supabase/scores.sql`), with this browser's board as the offline fallback. See `docs/LEADERBOARD.md` |
 
 `src/ui`, `src/camera` and `src/nudge` are one work area and may be built together.
 
