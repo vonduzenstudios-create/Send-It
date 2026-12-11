@@ -87,3 +87,37 @@ describe('mounting wheels one at a time', () => {
     game.toMenu();
   });
 });
+
+describe('the extra truckload', () => {
+  it('comes once per build and adds usable parts to the dump', async () => {
+    const bus = createEventBus();
+    const physics = await createPhysics();
+    const game = createGame(bus, { ...DEFAULT_SETTINGS });
+    const ctx = { bus, game, physics, assets: createNullAssets(), scene: new THREE.Scene() } as unknown as GameContext;
+    game.attach({
+      vehicles: createVehicleModule(ctx),
+      tracks: createTrackModule(ctx),
+      camera: { mode: 'follow', setMode: () => {}, cycleMode: () => 'follow' },
+      nudges: { remaining: 0, flick: () => false },
+      audio: { unlock: () => {} },
+      leaderboard: createLocalLeaderboard({ getItem: () => null, setItem: () => {} }),
+      ui: {},
+    });
+    game.startBuild();
+    const session = game.build!;
+    const before = session.dump.junk.length + session.dump.wheels.length;
+    let heard = 0;
+    bus.on('build:refill', () => heard++);
+    expect(session.truckloadsLeft).toBe(1);
+    const added = game.extraTruckload();
+    expect(added).not.toBeNull();
+    expect(heard).toBe(1);
+    expect(session.dump.junk.length + session.dump.wheels.length).toBe(before + added!.junk.length + added!.wheels.length);
+    // Frames stay all different.
+    expect(new Set(session.dump.frames).size).toBe(session.dump.frames.length);
+    expect(game.extraTruckload()).toBeNull();
+    expect(session.truckloadsLeft).toBe(0);
+    // A part from the new load can go on.
+    expect(game.mountWheel(added!.wheels[0]!, 0)).toBe(true);
+  });
+});

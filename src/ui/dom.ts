@@ -48,6 +48,7 @@ export const ICONS = {
   undo: svg('<path d="M4 9h10a6 6 0 010 12H9"/><path d="M8 5L4 9l4 4"/>'),
   view: svg('<circle cx="12" cy="12" r="3"/><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/>'),
   finger: svg('<path d="M9 13V4.5a1.75 1.75 0 013.5 0V11"/><path d="M12.5 11V9.5a1.6 1.6 0 013.2 0V12"/><path d="M15.7 12v-1a1.6 1.6 0 013.2 0v4.5c0 3.5-2.4 6-5.9 6-2.7 0-4.3-1.2-5.6-3.4L5 14.6c-.6-1.1.9-2.300 2-1.200L9 15"/>'),
+  truck: svg('<path d="M2 16V8h11v8"/><path d="M13 11h4l3 3v2h-7"/><circle cx="6.5" cy="17.5" r="1.8"/><circle cx="16.5" cy="17.5" r="1.8"/>'),
   trophy: svg('<path d="M8 4h8v5a4 4 0 01-8 0V4z"/><path d="M8 6H5a3 3 0 003 4M16 6h3a3 3 0 01-3 4M12 13v4M8 20h8"/>'),
   gear: svg('<circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/>'),
 } as const;

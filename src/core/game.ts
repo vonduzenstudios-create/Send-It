@@ -50,7 +50,11 @@ interface MutableBuild extends BuildSession {
   seed: number;
   selection: { frame: PartId | null; wheels: PartId | null; wheelSet: (PartId | null)[]; extraWheels: ExtraWheel[]; wings: Wing[]; attachments: Attachment[] };
   remaining: number;
+  truckloadsLeft: number;
 }
+
+/** Extra truckloads a player may call in per build. */
+const EXTRA_TRUCKLOADS = 1;
 
 interface MutableRun extends RunInfo {
   vehicle: Vehicle;
@@ -191,6 +195,7 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
         seed,
         selection: { frame: null, wheels: null, wheelSet: [null, null, null, null], extraWheels: [], wings: [], attachments: [] },
         remaining: settings.buildSeconds,
+        truckloadsLeft: EXTRA_TRUCKLOADS,
         get ready() {
           return this.selection.frame !== null && !this.selection.wheelSet.includes(null);
         },
@@ -214,6 +219,27 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
         const corner = selection.wheelSet.indexOf(null);
         if (corner >= 0) game.mountWheel(id, corner as WheelCorner);
       }
+    },
+
+    extraTruckload() {
+      if (!build || build.truckloadsLeft <= 0) return null;
+      build.truckloadsLeft--;
+      const { dump } = build;
+      const load = mods().vehicles.catalogue.dump(createRng(build.seed).fork(`truckload-${build.truckloadsLeft}`));
+      // A smaller load than the first, and no frame the pile already has (frames are all different).
+      const half = (ids: PartId[]): PartId[] => ids.slice(0, Math.ceil(ids.length / 2));
+      const added: JunkDump = {
+        frames: load.frames.filter((id) => !dump.frames.includes(id)).slice(0, 3),
+        wheels: half(load.wheels),
+        junk: half(load.junk),
+        wings: half(load.wings),
+      };
+      dump.frames.push(...added.frames);
+      dump.wheels.push(...added.wheels);
+      dump.junk.push(...added.junk);
+      dump.wings.push(...added.wings);
+      bus.emit('build:refill', { added });
+      return added;
     },
 
     mountWheel(id, corner) {
