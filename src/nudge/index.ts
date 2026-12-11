@@ -4,7 +4,8 @@
  * A giant finger appears behind the vehicle and flicks it. The player spends
  * a nudge either with the HUD button (a plain forward-and-up flick) or by
  * swiping across the screen, which aims the flick the way they swiped.
- * Swiping is off in the free camera, where touches steer the camera instead.
+ * Swiping is off in the free camera, where touches steer the camera instead,
+ * and a finger held on the vehicle and dragged turns the camera (src/camera/orbit.ts).
  *
  * The push lands a moment after the call, when the finger connects.
  */
@@ -108,6 +109,8 @@ export function createNudgeController(ctx: GameContext): NudgeController {
       const from = start;
       start = null;
       if (!from || from.id !== event.pointerId || game.camera.mode === 'free') return;
+      // Held the vehicle and dragged: that turned the camera, it was not a flick.
+      if (game.camera.ownsPointer?.(event.pointerId)) return;
       const dx = event.clientX - from.x;
       const dy = event.clientY - from.y;
       if (Math.hypot(dx, dy) < SWIPE_MIN || performance.now() - from.time > SWIPE_TIME) return;

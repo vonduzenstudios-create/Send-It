@@ -20,6 +20,7 @@ import * as THREE from 'three';
 import { disposeObject, fitModel } from '../core/assets';
 import type { BodyTag, GameContext, Track, TrackModule } from '../core/contracts';
 import { createBarriers } from './barriers';
+import { createWallGuide } from './walls';
 import { createFx } from './fx';
 import { buildGadget } from './gadgets';
 import type { Gadget, GadgetEnv } from './gadgets';
@@ -250,6 +251,10 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
   // straight stretch is one box, curves are short boxes laid like roof
   // tiles, and each side wall is a single upright slab several kilometres long.
   const wallSections = new Map<number, RAPIER.RigidBody>();
+  const wallColliders = function* (): Generator<RAPIER.Collider> {
+    for (const body of wallSections.values()) for (let i = 0; i < body.numColliders(); i++) yield body.collider(i);
+  };
+  const wallGuide = createWallGuide(world, wallColliders);
 
   function buildWalls(section: number): RAPIER.RigidBody {
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
@@ -457,6 +462,7 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
     heightAt: profile.heightAt,
     slopeAt: profile.slopeAt,
     fixedUpdate(dt, vehicles) {
+      wallGuide.fixedUpdate(dt, vehicles);
       for (const chunk of chunks.values()) for (const gadget of chunk.gadgets) gadget.fixedUpdate?.(dt, vehicles);
       props.fixedUpdate(dt, vehicles);
       tape.fixedUpdate(dt, vehicles);
