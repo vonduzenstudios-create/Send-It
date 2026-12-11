@@ -20,6 +20,25 @@ const CAMERA_NAMES: Record<CameraMode, string> = { follow: 'Follow', directed: '
 const GADGET_SHOUTS: Record<string, string> = { booster: 'BOOST!', ramp: 'RAMP!', dynamite: 'KABOOM!', conveyor: 'CONVEYOR!' };
 const BEST_KEY = 'send-it:ui:best';
 const COUNTDOWN_STEP = 0.28;
+/** Set once the player has flicked: after that the "tap to flick" hint stays away. */
+const FLICKED_KEY = 'send-it:ui:flicked';
+/** How long the first-time flick hint stays up after launch, in seconds. */
+const FLICK_HINT_SECONDS = 7;
+
+const hasFlicked = (): boolean => {
+  try {
+    return localStorage.getItem(FLICKED_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+const rememberFlicked = (): void => {
+  try {
+    localStorage.setItem(FLICKED_KEY, '1');
+  } catch {
+    // Private browsing: the hint just shows again next time.
+  }
+};
 
 const readBest = (): number => {
   try {
@@ -133,56 +152,50 @@ export function createUi(ctx: GameContext): UiModule {
   bus.on('settings:change', fillSettings);
 
   // ================================================================ build
-  const SLOTS: { kind: PartKind; label: string }[] = [
+  // Kept tight so the yard gets the screen: one row at the top (the countdown,
+  // the category chips, the extra truckload) and a hint that comes and goes.
+  // No send button: the build goes when the time is up.
+  const CHIPS: { kind: PartKind; label: string }[] = [
     { kind: 'frame', label: 'Frame' },
     { kind: 'wheel', label: 'Wheels' },
+    { kind: 'wing', label: 'Planks' },
     { kind: 'junk', label: 'Junk' },
   ];
   const build = createScreen(
     root,
     'build',
     `<div class="build-top">
-       <div class="build-bar">
-         <button class="icon-btn" data-action="quit-build" aria-label="Quit to menu">${ICONS.close}</button>
-         <div class="timer"><b data-timer>60</b><div class="timer-track"><i data-timer-fill></i></div></div>
-         <button class="icon-btn" data-action="reset-view" aria-label="Reset view">${ICONS.view}</button>
-       </div>
-       <div class="slots">${SLOTS.map(
-         ({ kind, label }) => `<button class="slot slot-${kind}" data-action="slot" data-kind="${kind}"><small>${label}</small><b data-slot="${kind}">?</b></button>`,
+       <div class="timer" role="timer"><div class="timer-track"><i data-timer-fill></i></div><b data-timer>60</b></div>
+       <div class="chips">${CHIPS.map(
+         ({ kind, label }) =>
+           `<button class="chip chip-${kind}" data-action="chip" data-kind="${kind}" aria-pressed="false" aria-label="Light up the ${label.toLowerCase()}"><small>${label}</small><b data-slot="${kind}">0</b></button>`,
        ).join('')}</div>
-       <div class="hint" data-hint></div>
+       <button class="chip chip-truck" data-action="truckload" aria-label="Call in another truckload">${ICONS.truck}<b>+1</b></button>
      </div>
-     <div class="tag" data-tag></div>
-     <div class="build-bottom">
-       <button class="btn btn-small" data-action="undo" disabled>${ICONS.undo} Unstick</button>
-       <button class="btn btn-go btn-send" data-action="send" disabled>SEND IT!</button>
-     </div>`,
+     <div class="hint" data-hint></div>
+     <div class="tag" data-tag></div>`,
   );
   const hintBox = $(build, '[data-hint]');
   const tag = $(build, '[data-tag]');
   const timerText = $(build, '[data-timer]');
   const timerFill = $(build, '[data-timer-fill]');
   const timerBox = $(build, '.timer');
+  const truckButton = $(build, '[data-action="truckload"]');
   let hintTimer = 0;
-  let baseHint = '';
-  let progress: BuildProgress = { step: 'frame', wheelsOn: 0, canSend: false, junkCount: 0, canUndo: false };
+  let lit: PartKind | null = null;
+  let progress: BuildProgress = { step: 'frame', wheelsOn: 0, junkCount: 0, wingCount: 0 };
 
   const yard = createYard(ctx, {
     hint(text, tone) {
       window.clearTimeout(hintTimer);
-      if (tone === 'info') baseHint = text;
       hintBox.textContent = text;
       hintBox.dataset.tone = tone;
       // Restart the pop animation.
-      hintBox.classList.remove('pop');
+      hintBox.classList.remove('pop', 'fade');
       void hintBox.offsetWidth;
       hintBox.classList.add('pop');
-      if (tone !== 'info') {
-        hintTimer = window.setTimeout(() => {
-          hintBox.textContent = baseHint;
-          hintBox.dataset.tone = 'info';
-        }, 1600);
-      }
+      // It says its piece and gets out of the way.
+      hintTimer = window.setTimeout(() => hintBox.classList.add('fade'), tone === 'info' ? 3800 : 1800);
     },
     label(text, x, y, kind) {
       if (text === null) {
@@ -193,7 +206,7 @@ export function createUi(ctx: GameContext): UiModule {
       tag.textContent = text;
       tag.dataset.kind = kind ?? '';
       tag.style.left = `${Math.min(bounds.width - 70, Math.max(70, x - bounds.left))}px`;
-      tag.style.top = `${Math.max(150, y - bounds.top)}px`;
+      tag.style.top = `${Math.max(90, y - bounds.top)}px`;
       tag.classList.add('is-on');
     },
     progress(next) {
@@ -201,53 +214,73 @@ export function createUi(ctx: GameContext): UiModule {
       renderSlots();
     },
     insets() {
-      // What the top and bottom bars cover, so the yard can keep the pile clear of them.
+      // Only the top row covers the yard.
       const view = ctx.canvas.getBoundingClientRect();
       const top = $(build, '.build-top').getBoundingClientRect();
-      const bottom = $(build, '.build-bottom').getBoundingClientRect();
-      if (!top.height || !bottom.height) return { top: 150, bottom: 90 };
-      return { top: Math.max(0, top.bottom - view.top), bottom: Math.max(0, view.bottom - bottom.top) };
+      if (!top.height) return { top: 64, bottom: 0 };
+      return { top: Math.max(0, top.bottom - view.top), bottom: 0 };
     },
   });
 
   function renderSlots(): void {
     const selection = game.build?.selection;
     if (!selection) return;
-    const name = (id: string | null): string => (id ? (game.catalogue.get(id)?.name ?? id) : '?');
     const current: PartKind = progress.step === 'wheels' ? 'wheel' : progress.step;
     const values: Record<PartKind, { text: string; done: boolean }> = {
-      frame: { text: name(selection.frame), done: !!selection.frame },
+      frame: { text: selection.frame ? '✓' : '–', done: !!selection.frame },
       wheel: {
         text: progress.wheelsOn > 4 ? `×${progress.wheelsOn}` : `${progress.wheelsOn}/4`,
         done: progress.wheelsOn >= 4,
       },
       junk: { text: `×${progress.junkCount}`, done: progress.junkCount > 0 },
-      wing: { text: `×${selection.wings.length}`, done: selection.wings.length > 0 },
+      wing: { text: `×${progress.wingCount}`, done: progress.wingCount > 0 },
     };
-    for (const { kind } of SLOTS) {
+    for (const { kind } of CHIPS) {
       const value = $(build, `[data-slot="${kind}"]`);
-      const slot = value.parentElement as HTMLElement;
+      const chip = value.parentElement as HTMLElement;
       if (value.textContent !== values[kind].text) {
         value.textContent = values[kind].text;
-        slot.classList.remove('bump');
-        void slot.offsetWidth;
-        slot.classList.add('bump');
+        chip.classList.remove('bump');
+        void chip.offsetWidth;
+        chip.classList.add('bump');
       }
-      slot.classList.toggle('done', values[kind].done);
-      slot.classList.toggle('current', kind === current);
+      chip.classList.toggle('done', values[kind].done);
+      chip.classList.toggle('current', kind === current && progress.step !== 'junk');
+      chip.classList.toggle('lit', kind === lit);
+      chip.setAttribute('aria-pressed', String(kind === lit));
     }
-    $(build, '[data-action="send"]').toggleAttribute('disabled', !progress.canSend);
-    $(build, '[data-action="undo"]').toggleAttribute('disabled', !progress.canUndo);
+    const left = game.build?.truckloadsLeft ?? 0;
+    truckButton.toggleAttribute('disabled', left <= 0);
+    truckButton.classList.toggle('used', left <= 0);
   }
 
-  actions.on('slot', (button) => yard.highlight(button.dataset.kind as PartKind));
-  actions.on('undo', () => yard.undo());
-  actions.on('send', () => game.finishBuild());
-  actions.on('reset-view', () => yard.resetView());
-  actions.on('quit-build', () => game.toMenu());
+  // One tap lights that kind up in the pile; a second tap (or another chip) puts it out.
+  // Three quick taps blast every one of that kind out of the pile (a secret: no hint anywhere).
+  let taps = { kind: null as PartKind | null, count: 0, at: 0 };
+  actions.on('chip', (button) => {
+    const kind = button.dataset.kind as PartKind;
+    const now = performance.now();
+    taps = taps.kind === kind && now - taps.at < 500 ? { kind, count: taps.count + 1, at: now } : { kind, count: 1, at: now };
+    if (taps.count >= 3) {
+      taps = { kind: null, count: 0, at: 0 };
+      lit = null;
+      yard.highlight(null);
+      yard.blast(kind);
+    } else {
+      lit = lit === kind ? null : kind;
+      yard.highlight(lit);
+    }
+    renderSlots();
+  });
+  actions.on('truckload', () => {
+    if (!game.extraTruckload()) return;
+    renderSlots();
+  });
   bus.on('build:start', ({ seconds }) => {
     timerBox.dataset.total = String(seconds);
     timerBox.classList.remove('low');
+    lit = null;
+    renderSlots();
   });
   bus.on('build:tick', ({ remaining }) => {
     timerBox.classList.toggle('low', remaining <= 10);
@@ -290,9 +323,9 @@ export function createUi(ctx: GameContext): UiModule {
      </div>
      <div class="hud-bottom" data-live>
        <p class="stall" data-stall></p>
-       <button class="flick" data-action="nudge">${ICONS.finger}<span>FLICK</span><span class="pips" data-pips></span></button>
-       <p class="swipe-tip">or swipe the screen to aim it · hold the car and drag to look around</p>
-     </div>`,
+       <p class="swipe-tip" data-flick-hint><b>Tap the screen to flick!</b> Swipe to aim it · hold the car and drag to look around</p>
+     </div>
+     <div class="flicks-left" data-finger-row role="img" aria-label="Flicks left"></div>`,
   );
   const pause = createScreen(
     root,
@@ -310,10 +343,12 @@ export function createUi(ctx: GameContext): UiModule {
   const smashText = $(hud, '[data-smash]');
   const comboText = $(hud, '[data-combo]');
   const toasts = $(hud, '[data-toasts]');
-  const pips = $(hud, '[data-pips]');
+  const fingerRow = $(hud, '[data-finger-row]');
+  const flickHint = $(hud, '[data-flick-hint]');
+  /** Seconds the first-time hint has left; 0 when hidden. */
+  let hintFor = 0;
   const gate = $(hud, '[data-gate]');
   const live = $(hud, '[data-live]');
-  const flickButton = $(hud, '.flick');
   const stall = $(hud, '[data-stall]');
   const lights = [...hud.querySelectorAll<HTMLElement>('.lights i')];
   let countdown = -1;
@@ -355,12 +390,22 @@ export function createUi(ctx: GameContext): UiModule {
     }
     game.updateSettings({ cameraMode: game.camera.cycleMode() });
   }
-  function renderPips(): void {
+  /** One tiny finger per flick; spent ones stay as faded outlines. */
+  function renderFingers(): void {
     const total = game.settings.nudgeCount;
     const left = game.nudges.remaining;
-    pips.innerHTML = Array.from({ length: total }, (_, i) => `<i class="${i < left ? 'on' : ''}"></i>`).join('');
-    flickButton.classList.toggle('empty', left <= 0);
+    if (fingerRow.children.length !== total) {
+      fingerRow.innerHTML = Array.from({ length: total }, () => `<i>${ICONS.finger}</i>`).join('');
+    }
+    // Fingers are spent from the left, so the ones still there stay put on the right.
+    [...fingerRow.children].forEach((finger, index) => finger.classList.toggle('on', index >= total - left));
+    fingerRow.setAttribute('aria-label', `${left} of ${total} flicks left`);
+    fingerRow.classList.toggle('empty', left <= 0);
     hud.classList.toggle('no-flicks', total === 0);
+  }
+  function showFlickHint(on: boolean): void {
+    hintFor = on ? FLICK_HINT_SECONDS : 0;
+    flickHint.classList.toggle('is-on', on);
   }
   function renderRunPhase(): void {
     const run = game.run;
@@ -379,7 +424,6 @@ export function createUi(ctx: GameContext): UiModule {
     button.textContent = 'READY…';
   });
   actions.on('skip-intro', () => bus.emit('intro:skip', {}));
-  actions.on('nudge', () => void game.nudges.flick());
   actions.on('pause', () => show(pause, true));
   actions.on('resume', () => show(pause, false));
   actions.on('restart', () => {
@@ -428,11 +472,14 @@ export function createUi(ctx: GameContext): UiModule {
     hud.classList.remove('stalling');
     show(pause, false);
     renderCamera();
-    renderPips();
+    renderFingers();
+    showFlickHint(false);
     renderRunPhase();
   });
   bus.on('run:launch', () => {
     renderRunPhase();
+    // First runs only: say how flicking works, since there is no button to find.
+    if (!hasFlicked() && game.settings.nudgeCount > 0) showFlickHint(true);
     toast('SEND IT!', 'huge');
   });
   bus.on('run:progress', ({ distance, speed }) => {
@@ -444,17 +491,21 @@ export function createUi(ctx: GameContext): UiModule {
       toast(`${hundred * 100} m!`, 'gold');
     }
   });
-  bus.on('nudge:used', () => {
-    renderPips();
+  bus.on('nudge:used', ({ remaining }) => {
+    renderFingers();
     toast('FLICK!', 'gold');
-    flickButton.classList.remove('hit');
-    void flickButton.offsetWidth;
-    flickButton.classList.add('hit');
+    rememberFlicked();
+    showFlickHint(false);
+    // The finger just spent pops away.
+    const spent = fingerRow.children[game.settings.nudgeCount - remaining - 1];
+    spent?.classList.remove('spent');
+    void (spent as HTMLElement | undefined)?.offsetWidth;
+    spent?.classList.add('spent');
   });
   bus.on('nudge:denied', () => {
-    flickButton.classList.remove('denied');
-    void flickButton.offsetWidth;
-    flickButton.classList.add('denied');
+    fingerRow.classList.remove('denied');
+    void fingerRow.offsetWidth;
+    fingerRow.classList.add('denied');
   });
   bus.on('gadget:trigger', ({ kind }) => toast(GADGET_SHOUTS[kind] ?? `${kind.replace(/-/g, ' ').toUpperCase()}!`));
   // Smash points: the counter by the speed ticks up and bumps; only the big moments get a banner.
@@ -521,6 +572,9 @@ export function createUi(ctx: GameContext): UiModule {
     const { state } = game;
     show(menu, state === 'menu');
     show(build, state === 'build');
+    // The speaker button would sit on the build row; volume stays in Settings.
+    const speaker = document.getElementById('audio-controls');
+    if (speaker) speaker.style.display = state === 'build' ? 'none' : '';
     show(hud, state === 'run');
     show(results, state === 'results');
     if (state !== 'run') show(pause, false);
@@ -535,6 +589,8 @@ export function createUi(ctx: GameContext): UiModule {
 
   window.addEventListener('keydown', (event) => {
     if (event.target instanceof HTMLInputElement || event.repeat) return;
+    // No quit button on the build screen any more; Escape still leaves on a keyboard.
+    if (game.state === 'build' && event.key === 'Escape') game.toMenu();
     if (game.state !== 'run' || !game.run) return;
     if (event.code === 'Space') {
       event.preventDefault();
@@ -586,8 +642,12 @@ export function createUi(ctx: GameContext): UiModule {
           const stalling = slowFor > 0.35;
           if (stalling !== hud.classList.contains('stalling')) {
             hud.classList.toggle('stalling', stalling);
-            stall.textContent = game.nudges.remaining > 0 ? 'ALMOST STOPPED. FLICK IT!' : 'Rolling to a stop…';
+            stall.textContent = game.nudges.remaining > 0 ? 'ALMOST STOPPED. TAP TO FLICK IT!' : 'Rolling to a stop…';
           }
+        }
+        if (hintFor > 0) {
+          hintFor -= dt;
+          if (hintFor <= 0) showFlickHint(false);
         }
       }
 

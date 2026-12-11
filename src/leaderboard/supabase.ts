@@ -38,7 +38,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function normalise(value: unknown): ScoreRow | null {
   if (typeof value !== 'object' || value === null) return null;
   const r = { ...(value as Record<string, unknown>) };
-  for (const key of ['distance', 'track_seed', 'game_version'] as const) {
+  for (const key of ['distance', 'track_seed', 'game_version', 'duration'] as const) {
     if (typeof r[key] === 'string') r[key] = Number(r[key]);
   }
   return isScoreRow(r) ? r : null;

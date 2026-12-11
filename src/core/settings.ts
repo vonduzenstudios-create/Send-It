@@ -3,7 +3,7 @@ import type { Settings } from './contracts';
 export const DEFAULT_SETTINGS: Settings = {
   playerName: 'Player',
   nudgeCount: 3,
-  buildSeconds: 60,
+  buildSeconds: 90,
   musicVolume: 0.6,
   sfxVolume: 0.8,
   muted: false,
@@ -37,9 +37,21 @@ export function sanitizeSettings(raw: unknown): Settings {
   };
 }
 
+/** Set once a saved 60 s build timer (the old default) has been moved up to the new one. */
+const TIMER_MIGRATED = 'send-it:settings:timer90';
+
 export function loadSettings(): Settings {
   try {
-    return sanitizeSettings(JSON.parse(localStorage.getItem(KEY) ?? '{}'));
+    const settings = sanitizeSettings(JSON.parse(localStorage.getItem(KEY) ?? '{}'));
+    // The default went from 60 to 90 s (2026-12-11): a saved 60 was almost surely the old default.
+    if (!localStorage.getItem(TIMER_MIGRATED)) {
+      localStorage.setItem(TIMER_MIGRATED, '1');
+      if (settings.buildSeconds === 60) {
+        settings.buildSeconds = DEFAULT_SETTINGS.buildSeconds;
+        saveSettings(settings);
+      }
+    }
+    return settings;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

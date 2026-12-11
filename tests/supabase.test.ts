@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import scoresSql from '../supabase/scores.sql?raw';
+import { cleanNameSql, isCleanName } from '../src/leaderboard/names';
 import { makeAttachment, makeBuild } from '../src/core/build';
 import type { ScoreRow } from '../src/leaderboard/backend';
-import { GAME_VERSION, toRow } from '../src/leaderboard/backend';
+import { GAME_VERSION, toEntry, toRow } from '../src/leaderboard/backend';
 import { createLocalBackend } from '../src/leaderboard/local';
 import { createLeaderboardService } from '../src/leaderboard/service';
 import { createOnlineBackend, createSupabaseBackend, RemoteError } from '../src/leaderboard/supabase';
@@ -170,5 +172,38 @@ describe('online board with the device behind it', () => {
     expect(stored.name).toBe('Cheat');
     expect(api.table).toHaveLength(0);
     expect(store.data.get('send-it:leaderboard:pending') ?? '[]').toBe('[]');
+  });
+});
+
+describe('name filter', () => {
+  it('blocks obvious bad words however they are typed', () => {
+    for (const name of ['fuck', 'FUUUCK you', 'f.u.c.k', 'sh1t', 'a s s', 'Big Ass', 'B1TCH', 'fück', 'motherfucker', '@ss', 'boooobs']) {
+      expect(isCleanName(name), name).toBe(false);
+    }
+  });
+
+  it('leaves innocent names alone', () => {
+    for (const name of ['Ann', 'Bob', 'Bass Boat', 'Class Act', 'Peacock', 'Dickens', 'Grape Ape', 'Therapist', 'Torpedo', 'Nigeria', 'As fast as', 'Player 1', 'Cocktail', 'Assassin', 'Sussex', '🚀🚀']) {
+      expect(isCleanName(name), name).toBe(true);
+    }
+  });
+
+  it('runs the same rules in the database', () => {
+    expect(scoresSql).toContain(cleanNameSql());
+  });
+
+  it('refuses to save a bad name and hides one already stored', async () => {
+    const board = createLeaderboardService(createLocalBackend(memoryStore()));
+    await expect(board.submit({ name: 'shit', build, distance: 10, trackSeed: 1 })).rejects.toThrow();
+    const row: ScoreRow = { ...toRow({ name: 'x', build, distance: 5, trackSeed: 1 }), name: 'fuck', id: 'a', created_at: '2026-12-11T00:00:00Z' };
+    expect(toEntry(row)?.name).toBe('Player');
+  });
+});
+
+describe('run time', () => {
+  it('goes with every score so the board can check the speed', () => {
+    expect(toRow({ name: 'Ann', build, distance: 500, trackSeed: 1, duration: 61.234 }).duration).toBe(61.2);
+    expect(toRow({ name: 'Ann', build, distance: 500, trackSeed: 1 }).duration).toBe(0);
+    expect(toRow({ name: 'Ann', build, distance: 500, trackSeed: 1, duration: Infinity }).duration).toBe(0);
   });
 });

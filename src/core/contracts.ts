@@ -223,6 +223,8 @@ export interface BuildSession {
   };
   /** Seconds left on the build timer. */
   readonly remaining: number;
+  /** How many more truckloads the player may still call in (`GameApi.extraTruckload`). */
+  readonly truckloadsLeft: number;
   /** True once a frame and all four wheels are on. */
   readonly ready: boolean;
 }
@@ -477,7 +479,10 @@ export interface LeaderboardEntry {
   createdAt: number;
 }
 
-export type NewLeaderboardEntry = Pick<LeaderboardEntry, 'name' | 'build' | 'distance' | 'trackSeed'>;
+export type NewLeaderboardEntry = Pick<LeaderboardEntry, 'name' | 'build' | 'distance' | 'trackSeed'> & {
+  /** Seconds the run took (RunResult.duration). The online board refuses a run faster than is possible. */
+  duration?: number;
+};
 
 /** Async on purpose: the local-storage version will be swapped for a hosted one. */
 export interface LeaderboardService {
@@ -612,6 +617,11 @@ export interface GameApi {
    * build is full, or `on` is not an attachment).
    */
   attachJunk(id: PartId, position: Vec3, rotation?: { x: number; y: number; z: number; w: number }, on?: number): boolean;
+  /**
+   * Call in another truckload: a smaller dump that joins the pile (allowed
+   * once per build). Returns what it brought, or null if refused.
+   */
+  extraTruckload(): JunkDump | null;
   /** Unstick the attachment at `index` (omit for the most recent one), and everything glued onto it. */
   removeAttachment(index?: number): void;
   /** Lock the build in now and go to the start line. Needs `build.ready`. */
