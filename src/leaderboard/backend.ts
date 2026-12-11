@@ -9,6 +9,7 @@
  */
 import { decodeBuild, encodeBuild } from '../core/build';
 import type { LeaderboardEntry, NewLeaderboardEntry } from '../core/contracts';
+import { isCleanName } from './names';
 
 /**
  * Bump when a change to physics, parts or track generation means old runs no
@@ -103,7 +104,8 @@ export function toEntry(row: ScoreRow): LeaderboardEntry | null {
   if (!build) return null;
   return {
     id: row.id,
-    name: cleanName(row.name),
+    // A name that slipped past the filter (an older score, a gap in the list) shows as "Player".
+    name: isCleanName(row.name) ? cleanName(row.name) : 'Player',
     build,
     distance: row.distance,
     trackSeed: row.track_seed,

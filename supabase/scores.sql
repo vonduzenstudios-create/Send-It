@@ -19,6 +19,21 @@ create index if not exists scores_rank on public.scores (game_version, distance 
 -- md5 keeps the index small however long the build code is.
 create unique index if not exists scores_same_run on public.scores (name, md5(build_code), track_seed, distance);
 
+-- Obvious bad words in names. Generated from src/leaderboard/names.ts
+-- (cleanNameSql); change the lists there and paste the new function here.
+create or replace function public.is_clean_name(raw text) returns boolean
+language sql immutable strict parallel safe as $fn$
+  select not (
+    replace(spaced, ' ', '') ~ '(f+u+c+k+|f+c+k+|s+h+i+t+|c+u+n+t+|b+i+t+c+h+|b+i+a+t+c+h+|n+i+g{2,}e+r+|n+i+g{2,}a+|f+a+g{2,}o+t+|f+a+g+o+t+|w+h+o+r+e+|s+l+u+t+|p+u+s{2,}y+|p+o+r+n+|t+w+a+t+|w+a+n+k+e+r+|r+e+t+a+r+d+|a+s{2,}h+o+l+e+|b+a+s+t+a+r+d+|d+i+l+d+o+|j+i+z{2,}|b+l+o+w+j+o+b+|h+a+n+d+j+o+b+|m+o+t+h+e+r+f+|c+o+c+k+s+u+c+k+|d+i+c+k+h+e+a+d+|p+e+n+i+s+|v+a+g+i+n+a+|h+i+t+l+e+r+|n+a+z+i+|m+o+l+e+s+t+|t+r+a+n{2,}y+)'
+    or spaced ~ '(^| )(a+s{2,}|a+r+s+e+|c+o+c+k+|d+i+c+k+|c+u+m+|t+i+t+|t+i+t+s+|f+a+g+|f+a+g+s+|r+a+p+e+|r+a+p+e+d+|r+a+p+i+s+t+|s+e+x+|a+n+a+l+|k+i+k+e+|s+p+i+c+|c+h+i+n+k+|c+o{2,}n+|k+y+s+|p+i+s{2,}|p+r+i+c+k+|h+o+e+|h+o+e+s+|b+o{2,}b+|b+o{2,}b+s+|n+i+g+|n+e+g+r+o+|p+e+d+o+|f+u+k+|w+a+n+k+)( |$)'
+    or (spaced ~ '^([a-z] )+[a-z]$' and replace(spaced, ' ', '') ~ '^(a+s{2,}|a+r+s+e+|c+o+c+k+|d+i+c+k+|c+u+m+|t+i+t+|t+i+t+s+|f+a+g+|f+a+g+s+|r+a+p+e+|r+a+p+e+d+|r+a+p+i+s+t+|s+e+x+|a+n+a+l+|k+i+k+e+|s+p+i+c+|c+h+i+n+k+|c+o{2,}n+|k+y+s+|p+i+s{2,}|p+r+i+c+k+|h+o+e+|h+o+e+s+|b+o{2,}b+|b+o{2,}b+s+|n+i+g+|n+e+g+r+o+|p+e+d+o+|f+u+k+|w+a+n+k+)$')
+  )
+  from (select btrim(regexp_replace(translate(lower(raw), '013457@$!|+', 'oieastasiit'), '[^a-z]+', ' ', 'g')) as spaced) as n
+$fn$;
+
+alter table public.scores drop constraint if exists scores_clean_name;
+alter table public.scores add constraint scores_clean_name check (public.is_clean_name(name));
+
 -- Players can read every score and add new ones. Nobody can change or delete
 -- one from the game; you can still do both in the dashboard.
 alter table public.scores enable row level security;
