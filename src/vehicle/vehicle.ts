@@ -78,26 +78,22 @@ const REFERENCE_SURFACE_FRICTION = 0.9;
 const IMPACT_FULL = 6;
 const IMPACT_GAP = 0.12;
 /**
- * Keeping it on its wheels. A home-made cart's builder is leaning into every bump; here that
- * is a gentle pull towards wheels-down. In the air the vehicle levels itself with the ground
- * below and points the way it is flying, so it lands on its wheels. With two or more wheels
- * down it is left entirely to the suspension, so a lopsided build leans and tips over for
- * real, and once it lies on its side or roof nothing rights it (see TIPPED_UP).
+ * Keeping it on its wheels. In the air the vehicle levels itself with the ground below and
+ * points the way it is flying, so it lands on its wheels (the rider throwing their weight
+ * about). With two or more wheels down it is left entirely to the suspension.
  */
 const AIR_RIGHTING = 22;
 const AIR_STEADYING = 7;
-const GROUND_RIGHTING = 14;
-const GROUND_STEADYING = 3;
 /**
- * Tipped over: with its up direction this far from straight up (the cosine: 0.35 is about
- * 70 degrees over) for TIPPED_AFTER seconds on the ground, the vehicle is left lying there.
- * It counts as upright again past UPRIGHT_UP with two wheels down.
+ * On the ground with fewer than two wheels down (teetering, or lying on its side) the rider
+ * leans to rock it back: a twist of ROCK_ASSIST times the vehicle's weight times half its
+ * track width, no more. Gravity does the rest, so it is real physics with a push. Almost
+ * every build, even off its roof, gets rolled back onto its wheels; one whose weight hangs
+ * way out past its wheels or high above them pulls harder the other way and stays down.
  */
-const TIPPED_UP = 0.35;
-const TIPPED_AFTER = 0.6;
-const UPRIGHT_UP = 0.7;
+const ROCK_ASSIST = 1.2;
 /** Seconds off the ground before it starts levelling itself for the landing. */
-const AIR_LEVEL_AFTER = 0.2;
+const AIR_LEVEL_AFTER = 0.12;
 /** Extra pull towards the ground while airborne, as a fraction of gravity: it comes down like something heavy. */
 const AIR_WEIGHT = 0.5;
 /** Passes over the wheels when solving their forces together. */
@@ -537,9 +533,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
   /** Seconds with nothing touching, before we call it airborne (lumpy wheels skip for a frame or two). */
   let looseFor = 0;
   let sinceImpact = 1;
-  /** Seconds spent lying on its side or roof, and whether it has given up being righted. */
-  let tippedFor = 0;
-  let tipped = false;
+
   let pendingImpact = 0;
   let pendingMaterial: Material = frame.material;
 
@@ -1001,16 +995,8 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     }
   }
 
-  /** Turns the vehicle back towards wheels-down. `airborne` picks the stronger, in-flight version. */
-  function steady(dt: number, inAir: boolean): void {
-    const rotation = chassis.rotation();
-    _q.set(rotation.x, rotation.y, rotation.z, rotation.w);
-    _up.set(0, 1, 0).applyQuaternion(_q);
-    _fwd.set(0, 0, 1).applyQuaternion(_q);
-    const linvel = chassis.linvel();
-    const angvel = chassis.angvel();
-    _w.set(angvel.x, angvel.y, angvel.z);
-    // Level with the ground underneath, if there is any within reach; otherwise with the horizon.
+  /** The up direction to aim for: the ground's below the vehicle, or straight up without any in reach. */
+  function groundUp(): THREE.Vector3 {
     const position = chassis.translation();
     _ray.origin.x = position.x;
     _ray.origin.y = position.y;
@@ -1019,6 +1005,39 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     const below = world.castRayAndGetNormal(_ray, 30, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WHEEL_QUERY, undefined, chassis);
     const target = _tmp.set(0, 1, 0);
     if (below && below.normal.y > 0.5) target.set(below.normal.x, below.normal.y, below.normal.z);
+    return target;
+  }
+
+  /** The rider leaning to rock it back onto its wheels: a small, fixed twist (see ROCK_ASSIST). */
+  function rockBack(dt: number): void {
+    const rotation = chassis.rotation();
+    _q.set(rotation.x, rotation.y, rotation.z, rotation.w);
+    _up.set(0, 1, 0).applyQuaternion(_q);
+    const target = groundUp();
+    const turn = _r.crossVectors(_up, target);
+    // Flat on its roof the way back is over a side: pick the one it is already leaning to.
+    if (turn.lengthSq() < 1e-4) {
+      if (_up.dot(target) > 0) return;
+      turn.set(0, 0, 1).applyQuaternion(_q);
+    }
+    let halfTrack = 0.2;
+    for (const mount of wheelMounts) halfTrack = Math.max(halfTrack, Math.abs(mount.x));
+    const twist = ROCK_ASSIST * chassis.mass() * GRAVITY * halfTrack * dt;
+    turn.normalize().multiplyScalar(twist);
+    chassis.applyTorqueImpulse({ x: turn.x, y: turn.y, z: turn.z }, true);
+  }
+
+  /** Turns the vehicle back towards wheels-down, levelling it in flight. */
+  function steady(dt: number): void {
+    const rotation = chassis.rotation();
+    _q.set(rotation.x, rotation.y, rotation.z, rotation.w);
+    _up.set(0, 1, 0).applyQuaternion(_q);
+    _fwd.set(0, 0, 1).applyQuaternion(_q);
+    const linvel = chassis.linvel();
+    const angvel = chassis.angvel();
+    _w.set(angvel.x, angvel.y, angvel.z);
+    // Level with the ground underneath, if there is any within reach; otherwise with the horizon.
+    const target = groundUp();
     // The turn needed to bring "up" onto the target, as an axis scaled by the size of the turn.
     const turn = _r.crossVectors(_up, target);
     const facing = _up.dot(target);
@@ -1027,7 +1046,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       if (turn.lengthSq() < 1e-4) turn.copy(_fwd);
       turn.normalize();
     }
-    if (inAir) {
+    {
       // Point the nose along the flight path too, so it does not land sideways and trip.
       _v.set(linvel.x, linvel.y, linvel.z);
       _v.addScaledVector(_up, -_v.dot(_up));
@@ -1037,9 +1056,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
         turn.add(_patch.crossVectors(_fwd, _v));
       }
     }
-    const righting = inAir ? AIR_RIGHTING : GROUND_RIGHTING;
-    const steadying = inAir ? AIR_STEADYING : GROUND_STEADYING;
-    _w.addScaledVector(turn, righting * dt).multiplyScalar(Math.max(0, 1 - steadying * dt));
+    _w.addScaledVector(turn, AIR_RIGHTING * dt).multiplyScalar(Math.max(0, 1 - AIR_STEADYING * dt));
     chassis.setAngvel(_w, true);
   }
 
@@ -1129,22 +1146,12 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
 
       const touching = bodyTouchingSomething();
       const loose = grounded === 0 && !touching;
-      // Lying on its side or roof for a moment: it has tipped over, and nothing helps it back up.
-      // An off-balance build that falls over has lost. It only counts as upright again once it
-      // is back on its wheels by itself (bounced over, or flicked).
-      const rotation = chassis.rotation();
-      const upY = _up.set(0, 1, 0).applyQuaternion(_q.set(rotation.x, rotation.y, rotation.z, rotation.w)).y;
-      tippedFor = !loose && upY < TIPPED_UP ? tippedFor + dt : 0;
-      if (tippedFor > TIPPED_AFTER) tipped = true;
-      else if (tipped && grounded >= 2 && upY > UPRIGHT_UP) tipped = false;
-      // It comes down like something heavy, whichever way up it is.
-      if (loose) chassis.applyImpulse({ x: 0, y: -AIR_WEIGHT * GRAVITY * chassis.mass() * dt, z: 0 }, true);
-      if (!tipped) {
-        if (loose) {
-          // Only a real jump: a vehicle tripping over leaves the ground for a moment too, and that is its own doing.
-          if (looseFor >= AIR_LEVEL_AFTER) steady(dt, true);
-        } else if (grounded < 2 && upY > TIPPED_UP) steady(dt, false);
-      }
+      if (loose) {
+        // It comes down like something heavy, whichever way up it is.
+        chassis.applyImpulse({ x: 0, y: -AIR_WEIGHT * GRAVITY * chassis.mass() * dt, z: 0 }, true);
+        // Only a real jump: a vehicle tripping over leaves the ground for a moment too, and that is its own doing.
+        if (looseFor >= AIR_LEVEL_AFTER) steady(dt);
+      } else if (grounded < 2) rockBack(dt);
       looseFor = loose ? looseFor + dt : 0;
       if (loose) airTime += dt;
       const nowAirborne = looseFor > 0.06;
