@@ -26,9 +26,9 @@ function drawHand(material: THREE.Material): THREE.Object3D {
     hand.add(mesh);
     return mesh;
   };
-  box(0.34, 0.34, 0.62, 0, 0, 0.31); // index finger, first joint
-  box(0.3, 0.3, 0.52, 0, 0, 0.86); // second joint
-  box(0.26, 0.24, 0.3, 0, -0.01, 1.26); // tip
+  box(0.32, 0.32, 0.8, 0, 0, 0.4); // index finger, first joint
+  box(0.28, 0.28, 0.7, 0, 0, 1.1); // second joint
+  box(0.24, 0.22, 0.4, 0, -0.01, 1.62); // tip
   box(1.05, 0.5, 0.95, 0.3, -0.02, -0.5); // palm
   box(0.3, 0.3, 0.5, 0.36, -0.2, 0.1).rotation.x = 1.1; // curled fingers
   box(0.3, 0.3, 0.5, 0.7, -0.2, 0.05).rotation.x = 1.1;
@@ -78,7 +78,7 @@ export function createFinger(scene: THREE.Scene, assets: Assets): Finger {
       }
       // Stay glued to the vehicle until contact, then stay behind as it flies off.
       if (target && time <= FLICK_WINDUP) rest.copy(target);
-      const reach = 1.5 * scale;
+      const reach = 1.9 * scale;
       root.position.copy(rest).addScaledVector(aim, -reach * 1.05);
       root.position.y += 0.15 * scale;
       root.rotation.set(0, Math.atan2(aim.x, aim.z), 0);
@@ -98,7 +98,7 @@ export function createFinger(scene: THREE.Scene, assets: Assets): Finger {
         alpha = 1 - out;
         root.position.y += out * 1.2 * scale;
       }
-      swing.rotation.x = -angle; // negative x lifts +Z up
+      swing.rotation.x = angle; // negative lifts the fingertip, positive drives it down through the vehicle
       root.scale.setScalar(scale * (0.4 + 0.6 * grow));
       material.opacity = alpha;
     },

@@ -304,6 +304,11 @@
   flex-direction: column;
   gap: 8px;
 }
+/* The audio area keeps a speaker button in the top right corner; leave it room. */
+.build-bar,
+.hud-top {
+  padding-right: 46px;
+}
 .build-bar {
   display: flex;
   align-items: center;
@@ -569,7 +574,7 @@
   position: absolute;
   left: 12px;
   right: 12px;
-  top: 74px;
+  top: 104px;
   margin: 0;
   text-align: center;
   font-size: 12px;

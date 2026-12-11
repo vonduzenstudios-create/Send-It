@@ -4,7 +4,7 @@
  * A dumpster tips the round's junk into the pile bay. The player then
  *   - drags a frame from the pile onto the turntable,
  *   - drags an axle onto it,
- *   - drags wheels on, one at a time,
+ *   - drags wheels on, one at a time, any mix of types (drop on a wheel to swap it),
  *   - optionally drags a seat on,
  *   - long-presses loose junk to pick it up, drags it over the vehicle and
  *     lets go to glue it exactly where it touches (weight distribution).
@@ -17,7 +17,7 @@
  */
 import * as THREE from 'three';
 import { disposeObject } from '../../core/assets';
-import type { CameraShot, GameContext, PartId, PartKind } from '../../core/contracts';
+import type { CameraShot, GameContext, PartId, PartKind, WheelCorner, WheelSet } from '../../core/contracts';
 import { createRng, randomSeed } from '../../core/rng';
 import type { Rng } from '../../core/rng';
 import { createDumpster, createGround, createTurntable, DUMPSTER_SIZE, TURNTABLE_HEIGHT } from './props';
@@ -164,15 +164,14 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   let yaw = -0.55;
   let elevation = 0.62;
   let zoom = 0;
-  let wheelsOn = 0;
   let mounts: THREE.Vector3[] = [];
-  let mountFilled: boolean[] = [];
   let gesture: Gesture = { type: 'none' };
   const pointers = new Map<number, { x: number; y: number }>();
   let dumping = 0;
   let lastHint = '';
 
   const selection = () => game.build?.selection ?? null;
+  const wheelsOn = (): number => selection()?.wheelSet.filter((id) => id !== null).length ?? 0;
 
   // ------------------------------------------------------------ helpers
   function makeVisual(id: PartId): { holder: THREE.Group; size: THREE.Vector3 } {
@@ -247,7 +246,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     const s = selection();
     if (!s?.frame) return 'frame';
     if (!s.axle) return 'axle';
-    if (wheelsOn < WHEEL_COUNT) return 'wheels';
+    if (wheelsOn() < WHEEL_COUNT) return 'wheels';
     return 'junk';
   }
 
@@ -255,8 +254,8 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     const s = selection();
     if (!s) return;
     const now = step();
-    callbacks.progress({ step: now, wheelsOn, canSend: now === 'junk', junkCount: s.attachments.length });
-    const left = WHEEL_COUNT - wheelsOn;
+    callbacks.progress({ step: now, wheelsOn: wheelsOn(), canSend: now === 'junk', junkCount: s.attachments.length });
+    const left = WHEEL_COUNT - wheelsOn();
     hint(
       now === 'frame'
         ? 'Drag a FRAME onto the turntable'
@@ -449,12 +448,16 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     mounts = [];
     if (!s?.frame) return;
     const frame = items.find((i) => i.id === s.frame);
-    const wheel = s.wheels ? items.find((i) => i.id === s.wheels) : undefined;
     if (!frame) return;
     const f = frame.size;
-    const width = wheel ? Math.min(wheel.size.x, wheel.size.y, wheel.size.z) : 0.1;
-    // Front pair first, then rear: the nearest free one to the drop is used anyway.
-    for (const sz of [1, -1]) for (const sx of [-1, 1]) mounts.push(new THREE.Vector3(sx * (f.x / 2 + width / 2 + 0.1), -f.y / 2, sz * f.z * 0.375));
+    // WheelSet order: front -X, front +X, rear -X, rear +X.
+    for (const sz of [1, -1]) {
+      for (const sx of [-1, 1]) {
+        const wheel = items.find((i) => i.id === s.wheelSet[mounts.length]);
+        const width = wheel ? Math.min(wheel.size.x, wheel.size.y, wheel.size.z) : 0.1;
+        mounts.push(new THREE.Vector3(sx * (f.x / 2 + width / 2 + 0.1), -f.y / 2, sz * f.z * 0.375));
+      }
+    }
   }
 
   function refreshPreview(pop = false): void {
@@ -475,21 +478,24 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     }
     estimateMounts();
     const frame = items.find((i) => i.id === s.frame);
-    const wheel = s.wheels ? items.find((i) => i.id === s.wheels) : undefined;
-    const complete = !!s.axle && !!s.wheels && wheelsOn >= WHEEL_COUNT;
+    const complete = !!s.axle && wheelsOn() >= WHEEL_COUNT;
     // Until all four wheels are on, the running gear is shown piece by piece
     // from the loose part models; after that the vehicle area draws the real thing.
     preview = game.vehicles.createBuildPreview({
       frame: s.frame,
       axle: complete ? s.axle : null,
       wheels: complete ? s.wheels : null,
+      ...(complete ? { wheelSet: [...s.wheelSet] as WheelSet } : {}),
       seat: s.seat,
       attachments: s.attachments,
     });
     frameSpace.add(preview);
     const frameHeight = frame?.size.y ?? 0.5;
-    const wheelRadius = wheel ? Math.max(wheel.size.y, wheel.size.z) / 2 : 0.3;
-    frameSpace.position.y = frameHeight / 2 + Math.max(0.3, wheelRadius) + 0.02;
+    const wheelRadius = Math.max(0.3, ...s.wheelSet.map((id) => {
+      const wheel = items.find((i) => i.id === id);
+      return wheel ? Math.max(wheel.size.y, wheel.size.z) / 2 : 0;
+    }));
+    frameSpace.position.y = frameHeight / 2 + wheelRadius + 0.02;
 
     if (!complete) {
       if (s.axle) {
@@ -502,14 +508,13 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
           extras.add(holder);
         }
       }
-      if (s.wheels) {
-        mounts.forEach((mount, index) => {
-          if (!mountFilled[index]) return;
-          const { holder } = makeVisual(s.wheels as PartId);
-          holder.position.copy(mount);
-          extras.add(holder);
-        });
-      }
+      mounts.forEach((mount, index) => {
+        const id = s.wheelSet[index];
+        if (!id) return;
+        const { holder } = makeVisual(id);
+        holder.position.copy(mount);
+        extras.add(holder);
+      });
     }
     if (pop) tweens.add(0.3, (k) => vehicleGroup.scale.setScalar(DISPLAY * (0.86 + 0.14 * easeOutBack(k))));
   }
@@ -517,7 +522,8 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   function showMountMarkers(show: boolean): void {
     mountMarkers.forEach((marker, index) => {
       const mount = mounts[index];
-      marker.visible = show && !!mount && !mountFilled[index];
+      marker.visible = show && !!mount;
+      marker.scale.setScalar(selection()?.wheelSet[index] ? 0.6 : 1);
       if (mount) marker.position.copy(mount);
     });
   }
@@ -660,14 +666,18 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     gesture = { type: 'none' };
   }
 
-  function nearestFreeMount(carry: Carry): number {
-    const position = carry.object.getWorldPosition(new THREE.Vector3());
+  /** The corner a carried wheel would go on: the nearest one, with empty corners winning near-ties. */
+  function nearestMount(carry: Carry): number {
+    // Judged on screen, because that is where the player sees the rings.
+    const held = toScreen(carry.object.getWorldPosition(new THREE.Vector3()));
+    const at = { x: held.x, y: held.y };
     frameSpace.updateWorldMatrix(true, false);
     let best = -1;
     let bestDistance = Infinity;
     mounts.forEach((mount, index) => {
-      if (mountFilled[index]) return;
-      const distance = mount.clone().applyMatrix4(frameSpace.matrixWorld).distanceTo(position);
+      const screen = toScreen(mount.clone().applyMatrix4(frameSpace.matrixWorld));
+      const filled = !!selection()?.wheelSet[index];
+      const distance = Math.hypot(screen.x - at.x, screen.y - at.y) + (filled ? 48 : 0);
       if (distance < bestDistance) {
         best = index;
         bestDistance = distance;
@@ -684,10 +694,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
 
     switch (item.kind) {
       case 'frame':
-        if (s.frame !== item.id) {
-          wheelsOn = s.wheels ? wheelsOn : 0;
-          game.pickPart(item.id);
-        }
+        if (s.frame !== item.id) game.pickPart(item.id);
         endCarry(carry, true);
         stow(item);
         break;
@@ -706,21 +713,11 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       case 'wheel': {
         if (!s.frame) return refuse(carry, 'Frame first!');
         if (!s.axle) return refuse(carry, 'Wheels need an axle first!');
-        const swapping = s.wheels !== null && s.wheels !== item.id;
-        if (!swapping && wheelsOn >= WHEEL_COUNT) return refuse(carry, 'All four wheels are on');
         estimateMounts();
-        const at = nearestFreeMount(carry);
-        if (at >= 0 && wheelsOn < WHEEL_COUNT) {
-          mountFilled[at] = true;
-          wheelsOn++;
-        }
+        const corner = nearestMount(carry);
+        if (corner < 0) return endCarry(carry, false);
         endCarry(carry, true);
-        if (swapping || s.wheels === null) game.pickPart(item.id);
-        else {
-          bus.emit('ui:click', {});
-          afterChange(true);
-        }
-        if (swapping) hint('Swapped every wheel to match', 'good');
+        game.mountWheel(item.id, corner as WheelCorner);
         break;
       }
       case 'junk': {
@@ -852,8 +849,6 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
 
   // ------------------------------------------------------------ game events
   bus.on('build:start', () => {
-    wheelsOn = 0;
-    mountFilled = [false, false, false, false];
     yaw = -0.55;
     elevation = 0.62;
     zoom = 0;
@@ -889,7 +884,6 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         callbacks.label(null, 0, 0);
         tweens.clear();
         clearPile();
-        wheelsOn = 0;
         refreshPreview();
         dumpster.object.position.copy(DUMPSTER_AT);
         dumpster.setTip(0);
