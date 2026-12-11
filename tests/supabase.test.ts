@@ -199,3 +199,11 @@ describe('name filter', () => {
     expect(toEntry(row)?.name).toBe('Player');
   });
 });
+
+describe('run time', () => {
+  it('goes with every score so the board can check the speed', () => {
+    expect(toRow({ name: 'Ann', build, distance: 500, trackSeed: 1, duration: 61.234 }).duration).toBe(61.2);
+    expect(toRow({ name: 'Ann', build, distance: 500, trackSeed: 1 }).duration).toBe(0);
+    expect(toRow({ name: 'Ann', build, distance: 500, trackSeed: 1, duration: Infinity }).duration).toBe(0);
+  });
+});

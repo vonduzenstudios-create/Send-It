@@ -34,6 +34,53 @@ $fn$;
 alter table public.scores drop constraint if exists scores_clean_name;
 alter table public.scores add constraint scores_clean_name check (public.is_clean_name(name));
 
+-- Fake scores, cheap checks (the game runs in the browser, so these stop
+-- casual faking, not a determined cheat):
+-- 1. Every score says how long the run took, and the average speed must be
+--    possible (MAX_AVERAGE_SPEED in src/leaderboard/backend.ts). Scores saved
+--    before this existed are left alone (not valid = only new rows are checked).
+alter table public.scores add column if not exists duration numeric(5,1);
+alter table public.scores drop constraint if exists scores_plausible;
+alter table public.scores add constraint scores_plausible
+  check (duration is not null and duration between 1 and 3600 and distance <= duration * 60) not valid;
+
+-- 2. One connection may post at most 5 scores a minute and 30 an hour.
+--    Kept in a schema the API cannot see; only the trigger reads it.
+create schema if not exists private;
+revoke all on schema private from public, anon, authenticated;
+create table if not exists private.score_posts (
+  client text        not null,
+  at     timestamptz not null default now()
+);
+create index if not exists score_posts_client on private.score_posts (client, at);
+
+create or replace function private.limit_score_posts() returns trigger
+language plpgsql security definer set search_path = '' as $fn$
+declare
+  headers json := nullif(current_setting('request.headers', true), '')::json;
+  who     text := md5(coalesce(
+    nullif(btrim(split_part(headers->>'x-forwarded-for', ',', 1)), ''),
+    headers->>'cf-connecting-ip',
+    headers->>'x-real-ip',
+    ''));
+begin
+  -- Posted from the dashboard or SQL Editor, not through the API: no limit.
+  if headers is null or who = md5('') then return new; end if;
+  delete from private.score_posts where at < now() - interval '1 hour';
+  if (select count(*) from private.score_posts p where p.client = who and p.at > now() - interval '1 minute') >= 5
+     or (select count(*) from private.score_posts p where p.client = who) >= 30 then
+    raise exception 'Too many scores from this connection. Try again later.' using errcode = '23514';
+  end if;
+  insert into private.score_posts (client) values (who);
+  return new;
+end
+$fn$;
+revoke all on function private.limit_score_posts() from public, anon, authenticated;
+
+drop trigger if exists scores_limit_posts on public.scores;
+create trigger scores_limit_posts before insert on public.scores
+  for each row execute function private.limit_score_posts();
+
 -- Players can read every score and add new ones. Nobody can change or delete
 -- one from the game; you can still do both in the dashboard.
 alter table public.scores enable row level security;
@@ -51,4 +98,4 @@ create policy "anyone can add a score" on public.scores
 -- (id and created_at are always set by the database).
 revoke all on public.scores from anon, authenticated;
 grant select on public.scores to anon, authenticated;
-grant insert (name, build_code, distance, track_seed, game_version) on public.scores to anon, authenticated;
+grant insert (name, build_code, distance, track_seed, game_version, duration) on public.scores to anon, authenticated;

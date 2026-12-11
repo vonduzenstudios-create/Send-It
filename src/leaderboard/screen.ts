@@ -274,7 +274,7 @@ export function mountLeaderboardUi(
         return;
       }
       try {
-        const { entry, rank } = await service.submit({ name, build: result.build, distance: result.distance, trackSeed: result.trackSeed });
+        const { entry, rank } = await service.submit({ name, build: result.build, distance: result.distance, trackSeed: result.trackSeed, duration: result.duration });
         if (name !== game.settings.playerName) game.updateSettings({ playerName: name });
         if (game.run?.result !== result) return; // the player has already moved on
         showCard(

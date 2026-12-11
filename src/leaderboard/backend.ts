@@ -23,6 +23,13 @@ export const MAX_NAME_LENGTH = 16;
 export const MAX_BUILD_CODE_LENGTH = 4096;
 /** Anything further than this is a bug or a cheat, not a run. */
 export const MAX_DISTANCE = 100_000;
+/** Longest run the board accepts, in seconds. */
+export const MAX_DURATION = 3600;
+/**
+ * Fastest average speed the board accepts, m/s. Real runs top out around
+ * 30 m/s and average far less; supabase/scores.sql checks the same number.
+ */
+export const MAX_AVERAGE_SPEED = 60;
 
 /** One stored score. Field names are the hosted table's column names. */
 export interface ScoreRow {
@@ -36,6 +43,8 @@ export interface ScoreRow {
   /** Unsigned 32-bit track seed. */
   track_seed: number;
   game_version: number;
+  /** Seconds the run took, to a tenth. Missing on scores saved before it was recorded. */
+  duration?: number | null;
   /** ISO 8601 timestamp, assigned by the backend. */
   created_at: string;
 }
@@ -72,6 +81,7 @@ export function toRow(input: NewLeaderboardEntry): NewScoreRow {
     distance: roundDistance(input.distance),
     track_seed: input.trackSeed >>> 0,
     game_version: GAME_VERSION,
+    duration: Math.round(Math.min(MAX_DURATION, Math.max(0, Number.isFinite(input.duration) ? input.duration! : 0)) * 10) / 10,
   };
 }
 
@@ -93,6 +103,7 @@ export function isScoreRow(value: unknown): value is ScoreRow {
     r.track_seed >= 0 &&
     r.track_seed <= 0xffffffff &&
     typeof r.game_version === 'number' &&
+    (r.duration === undefined || r.duration === null || (typeof r.duration === 'number' && Number.isFinite(r.duration))) &&
     typeof r.created_at === 'string' &&
     !Number.isNaN(Date.parse(r.created_at))
   );
