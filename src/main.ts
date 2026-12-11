@@ -16,6 +16,7 @@ import { loadSettings } from './core/settings';
 import { createLeaderboard } from './leaderboard';
 import { createNudgeController } from './nudge';
 import { createRiders } from './riders';
+import { createTiltControl } from './tilt';
 import { createTrackModule } from './track';
 import { createUi } from './ui';
 import { createVehicleModule } from './vehicle';
@@ -55,6 +56,8 @@ async function boot(): Promise<void> {
 
   // Looks only, so it sits outside the game's modules: it reads the run and changes nothing.
   const riders = createRiders(ctx);
+  // Tilt steering: reads the phone's tilt (or arrow keys) and leans the rider and the vehicle, gently.
+  const tilt = createTiltControl(ctx);
   // Sky, light, weather and the final picture. It draws the frame.
   const atmosphere = createAtmosphere(ctx);
 
@@ -63,6 +66,7 @@ async function boot(): Promise<void> {
 
   startLoop(physics.fixedDt, {
     fixed(dt) {
+      tilt.fixedUpdate?.(dt);
       game.fixedUpdate(dt);
       physics.step();
     },

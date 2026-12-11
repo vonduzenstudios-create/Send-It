@@ -59,6 +59,10 @@ export interface Settings {
   /** Silences everything without losing the two volume levels. */
   muted: boolean;
   cameraMode: CameraMode;
+  /** Tilt the phone (or hold arrow keys / A-D) to lean the rider and steer very gently. Default on. */
+  tiltSteer: boolean;
+  /** How little tilt gives a full lean: 1 is the default, 2 needs half the tilt. 0.25..3. */
+  tiltSensitivity: number;
   /** How much the graphics may cost. `auto` picks for the device and steps down if frames drop. */
   quality: GraphicsQuality;
 }
