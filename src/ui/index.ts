@@ -1,185 +1,510 @@
 /**
- * UI AREA (with src/camera and src/nudge): menu, build screen, HUD, results,
- * settings.
+ * UI AREA (with src/camera and src/nudge): menu, settings, the build screen,
+ * the start gate, the run HUD and the results screen.
  *
- * PLACEHOLDER implementation: plain DOM buttons, redrawn on state changes.
- * It walks the whole flow and calls every part of GameApi the real UI will
- * need. Junk is glued on at a random spot instead of being dragged.
- * Replace the insides freely; keep `createUi`.
+ * Screens are plain DOM layers over the 3D view (see ui.css); the build
+ * screen's 3D half lives in build/yard.ts. Everything the UI knows comes from
+ * `GameApi` and the event bus. The leaderboard screen and the save-score
+ * dialog belong to src/leaderboard: this only asks for them with the
+ * `leaderboard:open` event.
  */
-import type { GameContext, LeaderboardEntry, PartId, UiModule } from '../core/contracts';
-import { createRng, randomSeed } from '../core/rng';
+import type { CameraMode, GameContext, PartKind, UiModule } from '../core/contracts';
+import { createYard } from './build/yard';
+import type { BuildProgress } from './build/yard';
+import { $, createActions, createScreen, escapeHtml, ICONS, show } from './dom';
+import { createStartPins } from './gate';
 import './ui.css';
 
-const escapeHtml = (text: string): string =>
-  text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const CAMERA_NAMES: Record<CameraMode, string> = { follow: 'Follow', directed: 'Director', free: 'Free fly' };
+const GADGET_SHOUTS: Record<string, string> = { booster: 'BOOST!', ramp: 'RAMP!', dynamite: 'KABOOM!', conveyor: 'CONVEYOR!' };
+const BEST_KEY = 'send-it:ui:best';
+const COUNTDOWN_STEP = 0.28;
+
+const readBest = (): number => {
+  try {
+    return Number(localStorage.getItem(BEST_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+};
+const writeBest = (metres: number): void => {
+  try {
+    localStorage.setItem(BEST_KEY, String(metres));
+  } catch {
+    // Private browsing: the best just will not be remembered.
+  }
+};
 
 export function createUi(ctx: GameContext): UiModule {
   const { game, bus, uiRoot } = ctx;
   const root = document.createElement('div');
-  root.className = 'ui-screen';
+  root.className = 'ui';
   uiRoot.append(root);
+  const actions = createActions(root, () => bus.emit('ui:click', {}));
 
-  let scores: LeaderboardEntry[] = [];
-  let saved = false;
-  const scatter = createRng(randomSeed());
-  const name = (id: PartId | null): string => (id ? escapeHtml(game.catalogue.get(id)?.name ?? id) : 'none');
+  // ================================================================ menu
+  const menu = createScreen(
+    root,
+    'menu',
+    `<div class="logo" aria-label="Send-It"><span>SEND</span><i>-</i><span>IT</span></div>
+     <p class="tagline">Build it out of junk. Roll it down a hill.</p>
+     <div class="menu-buttons">
+       <button class="btn btn-go btn-huge" data-action="play">PLAY</button>
+       <div class="btn-row">
+         <button class="btn" data-action="leaderboard">${ICONS.trophy} Leaderboard</button>
+         <button class="btn" data-action="settings">${ICONS.gear} Settings</button>
+       </div>
+       <p class="best-line" data-best></p>
+     </div>`,
+  );
+  actions.on('play', () => game.startBuild());
+  actions.on('leaderboard', () => bus.emit('leaderboard:open', {}));
 
-  const refreshScores = (): void => {
-    void game.leaderboard.top(5).then((top) => {
-      scores = top;
-      if (game.state === 'menu' || game.state === 'results') render();
-    });
-  };
-
-  function partButtons(title: string, ids: readonly PartId[], chosen: PartId | null, action = 'pick'): string {
-    const buttons = ids
-      .map((id) => `<button data-action="${action}" data-id="${id}" class="${id === chosen ? 'on' : ''}">${name(id)}</button>`)
-      .join('');
-    return `<h3>${title}</h3><div class="row">${buttons}</div>`;
+  // ================================================================ settings
+  const settings = createScreen(
+    root,
+    'modal settings',
+    `<div class="sheet">
+       <h2>Settings</h2>
+       <label class="field"><span>Name</span><input type="text" data-setting="playerName" maxlength="16" autocomplete="off" spellcheck="false"></label>
+       <div class="field"><span>Flicks per run</span>
+         <div class="stepper"><button data-action="step" data-key="nudgeCount" data-delta="-1">−</button><b data-value="nudgeCount"></b><button data-action="step" data-key="nudgeCount" data-delta="1">+</button></div></div>
+       <div class="field"><span>Build timer</span>
+         <div class="stepper"><button data-action="step" data-key="buildSeconds" data-delta="-15">−</button><b data-value="buildSeconds"></b><button data-action="step" data-key="buildSeconds" data-delta="15">+</button></div></div>
+       <label class="field"><span>Music</span><input type="range" min="0" max="1" step="0.05" data-setting="musicVolume"></label>
+       <label class="field"><span>Sound effects</span><input type="range" min="0" max="1" step="0.05" data-setting="sfxVolume"></label>
+       <div class="field"><span>Starting camera</span>
+         <div class="segmented">${(Object.keys(CAMERA_NAMES) as CameraMode[])
+           .map((mode) => `<button data-action="set-camera" data-mode="${mode}">${CAMERA_NAMES[mode]}</button>`)
+           .join('')}</div></div>
+       <button class="btn btn-go" data-action="close-settings">Done</button>
+     </div>`,
+  );
+  function fillSettings(): void {
+    const s = game.settings;
+    const name = $<HTMLInputElement>(settings, '[data-setting="playerName"]');
+    if (document.activeElement !== name) name.value = s.playerName;
+    $(settings, '[data-value="nudgeCount"]').textContent = String(s.nudgeCount);
+    $(settings, '[data-value="buildSeconds"]').textContent = `${s.buildSeconds}s`;
+    $<HTMLInputElement>(settings, '[data-setting="musicVolume"]').value = String(s.musicVolume);
+    $<HTMLInputElement>(settings, '[data-setting="sfxVolume"]').value = String(s.sfxVolume);
+    for (const button of settings.querySelectorAll<HTMLElement>('[data-mode]')) button.classList.toggle('on', button.dataset.mode === s.cameraMode);
   }
-
-  function scoreList(): string {
-    if (!scores.length) return '<p class="dim">No runs yet.</p>';
-    return `<ol class="scores">${scores
-      .map(
-        (e) =>
-          `<li><span>${escapeHtml(e.name)} · ${name(e.build.frame)} on ${name(e.build.wheels)}</span>` +
-          `<b>${e.distance.toFixed(1)} m</b><button data-action="test" data-id="${e.id}">Try it</button></li>`,
-      )
-      .join('')}</ol>`;
-  }
-
-  function render(): void {
-    const { settings } = game;
-    if (game.state === 'menu') {
-      root.innerHTML = `
-        <div class="panel">
-          <h1>SEND-IT</h1>
-          <label>Name <input data-setting="playerName" maxlength="16" value="${escapeHtml(settings.playerName)}"></label>
-          <button class="big" data-action="build">Play</button>
-          <h3>Leaderboard</h3>${scoreList()}
-          <button data-action="board">Full leaderboard</button>
-          <h3>Settings</h3>
-          <label>Nudges <input type="number" data-setting="nudgeCount" min="0" max="9" value="${settings.nudgeCount}"></label>
-          <label>Build timer (s) <input type="number" data-setting="buildSeconds" min="10" max="300" value="${settings.buildSeconds}"></label>
-        </div>`;
-    } else if (game.state === 'build' && game.build) {
-      const { dump, selection, ready, remaining } = game.build;
-      root.innerHTML = `
-        <div class="panel">
-          <h2>Build! <span id="timer">${Math.ceil(remaining)}</span>s</h2>
-          ${partButtons('Frame', dump.frames, selection.frame)}
-          ${partButtons('Axles', dump.axles, selection.axle)}
-          ${partButtons('Wheels', dump.wheels, selection.wheels)}
-          ${partButtons('Seat', dump.seats, selection.seat)}
-          ${ready ? partButtons(`Glue on junk (${selection.attachments.length} stuck on)`, dump.junk, null, 'attach') : ''}
-          ${selection.attachments.length ? '<button data-action="detach">Pull last one off</button>' : ''}
-          <button class="big" data-action="finish" ${ready ? '' : 'disabled'}>Send it!</button>
-        </div>`;
-    } else if (game.state === 'run' && game.run) {
-      root.innerHTML = `
-        <div class="hud">
-          <div class="readout"><b id="distance">0.0</b> m<br><span id="speed">0</span> km/h</div>
-          <button data-action="camera">Cam: ${game.camera.mode}</button>
-        </div>
-        <div class="hud bottom">
-          ${game.run.launched
-            ? `<button class="big" data-action="nudge">Nudge ×<span id="nudges">${game.nudges.remaining}</span></button>`
-            : '<button class="big" data-action="launch">GO!</button>'}
-        </div>`;
-    } else if (game.state === 'results' && game.run?.result) {
-      const { result } = game.run;
-      root.innerHTML = `
-        <div class="panel">
-          <h2>${result.testRun ? 'Test run' : 'Stopped!'}</h2>
-          <p class="score">${result.distance.toFixed(1)} m</p>
-          <p class="dim">Top speed ${(result.topSpeed * 3.6).toFixed(0)} km/h · ${result.duration.toFixed(1)} s</p>
-          <button data-action="retry">Run it again</button>
-          <button class="big" data-action="build">New build</button>
-          <button data-action="menu">Menu</button>
-          <h3>Leaderboard</h3>${scoreList()}
-        </div>`;
-    } else {
-      root.innerHTML = '';
-    }
-  }
-
-  const actions: Record<string, (id: string) => void> = {
-    build: () => game.startBuild(),
-    pick: (id) => game.pickPart(id),
-    attach: (id) => {
-      // Stand-in for drag and drop: somewhere on top of the frame.
-      game.attachJunk(id, { x: scatter.range(-0.3, 0.3), y: 0.5, z: scatter.range(-0.6, 0.6) });
-    },
-    detach: () => game.removeAttachment(),
-    finish: () => game.finishBuild(),
-    launch: () => game.launch(),
-    nudge: () => void game.nudges.flick(),
-    camera: () => {
-      game.updateSettings({ cameraMode: game.camera.cycleMode() });
-      render();
-    },
-    retry: () => game.retry(),
-    menu: () => game.toMenu(),
-    // The leaderboard area owns its screen and the save-score dialog.
-    board: () => bus.emit('leaderboard:open', {}),
-    save: () => {
-      const result = game.run?.result;
-      if (!result || saved) return;
-      saved = true;
-      void game.leaderboard
-        .submit({ name: game.settings.playerName, build: result.build, distance: result.distance, trackSeed: result.trackSeed })
-        .then(refreshScores);
-      render();
-    },
-    test: (id) => {
-      void game.leaderboard.get(id).then((entry) => {
-        if (entry) game.startRun(entry.build, { trackSeed: entry.trackSeed, testRun: true });
-      });
-    },
-  };
-
-  root.addEventListener('click', (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLElement>('[data-action]');
-    const action = button?.dataset.action;
-    if (!button || !action || button.hasAttribute('disabled')) return;
-    bus.emit('ui:click', {});
-    actions[action]?.(button.dataset.id ?? '');
+  actions.on('settings', () => {
+    fillSettings();
+    show(settings, true);
   });
-  root.addEventListener('change', (event) => {
+  actions.on('close-settings', () => show(settings, false));
+  actions.on('step', (button) => {
+    const key = button.dataset.key as 'nudgeCount' | 'buildSeconds';
+    game.updateSettings({ [key]: game.settings[key] + Number(button.dataset.delta) });
+  });
+  actions.on('set-camera', (button) => {
+    const mode = button.dataset.mode as CameraMode;
+    game.camera.setMode(mode);
+    game.updateSettings({ cameraMode: mode });
+  });
+  const onSettingInput = (event: Event): void => {
     const input = event.target as HTMLInputElement;
     const key = input.dataset.setting;
-    if (key === 'playerName') game.updateSettings({ playerName: input.value });
-    else if (key === 'nudgeCount' || key === 'buildSeconds') game.updateSettings({ [key]: Number(input.value) });
+    if (key === 'playerName') {
+      if (event.type === 'change') game.updateSettings({ playerName: input.value });
+    } else if (key === 'musicVolume' || key === 'sfxVolume') {
+      game.updateSettings({ [key]: Number(input.value) });
+    }
+  };
+  settings.addEventListener('input', onSettingInput);
+  settings.addEventListener('change', onSettingInput);
+  bus.on('settings:change', fillSettings);
+
+  // ================================================================ build
+  const SLOTS: { kind: PartKind; label: string }[] = [
+    { kind: 'frame', label: 'Frame' },
+    { kind: 'axle', label: 'Axle' },
+    { kind: 'wheel', label: 'Wheels' },
+    { kind: 'seat', label: 'Seat' },
+    { kind: 'junk', label: 'Junk' },
+  ];
+  const build = createScreen(
+    root,
+    'build',
+    `<div class="build-top">
+       <div class="build-bar">
+         <button class="icon-btn" data-action="quit-build" aria-label="Quit to menu">${ICONS.close}</button>
+         <div class="timer"><b data-timer>60</b><div class="timer-track"><i data-timer-fill></i></div></div>
+         <button class="icon-btn" data-action="reset-view" aria-label="Reset view">${ICONS.view}</button>
+       </div>
+       <div class="slots">${SLOTS.map(
+         ({ kind, label }) => `<button class="slot slot-${kind}" data-action="slot" data-kind="${kind}"><small>${label}</small><b data-slot="${kind}">?</b></button>`,
+       ).join('')}</div>
+       <div class="hint" data-hint></div>
+     </div>
+     <div class="tag" data-tag></div>
+     <div class="build-bottom">
+       <button class="btn btn-small" data-action="undo" disabled>${ICONS.undo} Unstick</button>
+       <button class="btn btn-go btn-send" data-action="send" disabled>SEND IT!</button>
+     </div>`,
+  );
+  const hintBox = $(build, '[data-hint]');
+  const tag = $(build, '[data-tag]');
+  const timerText = $(build, '[data-timer]');
+  const timerFill = $(build, '[data-timer-fill]');
+  const timerBox = $(build, '.timer');
+  let hintTimer = 0;
+  let baseHint = '';
+  let progress: BuildProgress = { step: 'frame', wheelsOn: 0, canSend: false, junkCount: 0 };
+
+  const yard = createYard(ctx, {
+    hint(text, tone) {
+      window.clearTimeout(hintTimer);
+      if (tone === 'info') baseHint = text;
+      hintBox.textContent = text;
+      hintBox.dataset.tone = tone;
+      // Restart the pop animation.
+      hintBox.classList.remove('pop');
+      void hintBox.offsetWidth;
+      hintBox.classList.add('pop');
+      if (tone !== 'info') {
+        hintTimer = window.setTimeout(() => {
+          hintBox.textContent = baseHint;
+          hintBox.dataset.tone = 'info';
+        }, 1600);
+      }
+    },
+    label(text, x, y, kind) {
+      if (text === null) {
+        tag.classList.remove('is-on');
+        return;
+      }
+      const bounds = root.getBoundingClientRect();
+      tag.textContent = text;
+      tag.dataset.kind = kind ?? '';
+      tag.style.left = `${Math.min(bounds.width - 70, Math.max(70, x - bounds.left))}px`;
+      tag.style.top = `${Math.max(150, y - bounds.top)}px`;
+      tag.classList.add('is-on');
+    },
+    progress(next) {
+      progress = next;
+      renderSlots();
+    },
   });
 
-  bus.on('leaderboard:submit', refreshScores);
-  bus.on('state:change', ({ to }) => {
-    if (to === 'run') saved = false;
-    if (to === 'menu' || to === 'results') refreshScores();
-    render();
+  function renderSlots(): void {
+    const selection = game.build?.selection;
+    if (!selection) return;
+    const name = (id: string | null): string => (id ? (game.catalogue.get(id)?.name ?? id) : '?');
+    const current: PartKind = progress.step === 'wheels' ? 'wheel' : progress.step;
+    const values: Record<PartKind, { text: string; done: boolean }> = {
+      frame: { text: name(selection.frame), done: !!selection.frame },
+      axle: { text: name(selection.axle), done: !!selection.axle },
+      wheel: {
+        text: `${progress.wheelsOn}/4`,
+        done: progress.wheelsOn >= 4,
+      },
+      seat: { text: selection.seat ? name(selection.seat) : 'optional', done: !!selection.seat },
+      junk: { text: `×${selection.attachments.length}`, done: selection.attachments.length > 0 },
+    };
+    for (const { kind } of SLOTS) {
+      const value = $(build, `[data-slot="${kind}"]`);
+      const slot = value.parentElement as HTMLElement;
+      if (value.textContent !== values[kind].text) {
+        value.textContent = values[kind].text;
+        slot.classList.remove('bump');
+        void slot.offsetWidth;
+        slot.classList.add('bump');
+      }
+      slot.classList.toggle('done', values[kind].done);
+      slot.classList.toggle('current', kind === current);
+    }
+    $(build, '[data-action="send"]').toggleAttribute('disabled', !progress.canSend);
+    $(build, '[data-action="undo"]').toggleAttribute('disabled', selection.attachments.length === 0);
+  }
+
+  actions.on('slot', (button) => yard.highlight(button.dataset.kind as PartKind));
+  actions.on('undo', () => game.removeAttachment());
+  actions.on('send', () => game.finishBuild());
+  actions.on('reset-view', () => yard.resetView());
+  actions.on('quit-build', () => game.toMenu());
+  bus.on('build:start', ({ seconds }) => {
+    timerBox.dataset.total = String(seconds);
+    timerBox.classList.remove('low');
   });
-  for (const event of ['build:pick', 'build:attach', 'build:detach', 'run:ready', 'run:launch'] as const) bus.on(event, render);
   bus.on('build:tick', ({ remaining }) => {
-    const timer = root.querySelector('#timer');
-    if (timer) timer.textContent = String(remaining);
+    timerBox.classList.toggle('low', remaining <= 10);
+    if (remaining <= 10 && remaining > 0) {
+      timerBox.classList.remove('tick');
+      void timerBox.offsetWidth;
+      timerBox.classList.add('tick');
+    }
+  });
+
+  // ================================================================ run HUD
+  const hud = createScreen(
+    root,
+    'hud',
+    `<div class="hud-top">
+       <div class="readout">
+         <div class="distance"><b data-distance>0</b><small>m</small></div>
+         <div class="speed"><b data-speed>0</b> km/h</div>
+       </div>
+       <div class="hud-buttons">
+         <button class="pill-btn" data-action="camera"><span data-camera-icon></span><span data-camera-name></span></button>
+         <button class="icon-btn" data-action="pause" aria-label="Run menu">${ICONS.menu}</button>
+       </div>
+     </div>
+     <div class="banner" data-banner></div>
+     <div class="toasts" data-toasts></div>
+     <p class="camera-help" data-camera-help>Drag to look · two fingers to slide · pinch to fly</p>
+     <div class="gate" data-gate>
+       <p class="gate-note" data-gate-note></p>
+       <div class="lights"><i></i><i></i><i></i></div>
+       <button class="btn btn-go btn-huge" data-action="launch">PULL THE PIN!</button>
+     </div>
+     <div class="hud-bottom" data-live>
+       <p class="stall" data-stall></p>
+       <button class="flick" data-action="nudge">${ICONS.finger}<span>FLICK</span><span class="pips" data-pips></span></button>
+       <p class="swipe-tip">or swipe the screen to aim it</p>
+     </div>`,
+  );
+  const pause = createScreen(
+    root,
+    'modal pause',
+    `<div class="sheet">
+       <h2>Run menu</h2>
+       <button class="btn btn-go" data-action="resume">Keep going</button>
+       <button class="btn" data-action="restart">Start this run again</button>
+       <button class="btn" data-action="quit-run">Quit to menu</button>
+     </div>`,
+  );
+  const distanceText = $(hud, '[data-distance]');
+  const speedText = $(hud, '[data-speed]');
+  const toasts = $(hud, '[data-toasts]');
+  const pips = $(hud, '[data-pips]');
+  const gate = $(hud, '[data-gate]');
+  const live = $(hud, '[data-live]');
+  const flickButton = $(hud, '.flick');
+  const stall = $(hud, '[data-stall]');
+  const lights = [...hud.querySelectorAll<HTMLElement>('.lights i')];
+  let countdown = -1;
+  let lastHundred = 0;
+  let slowFor = 0;
+
+  function toast(text: string, tone = ''): void {
+    const element = document.createElement('div');
+    element.className = `toast ${tone}`;
+    element.textContent = text;
+    toasts.append(element);
+    element.addEventListener('animationend', () => element.remove());
+    while (toasts.children.length > 3) toasts.firstElementChild?.remove();
+  }
+
+  function renderCamera(): void {
+    const mode = game.camera.mode;
+    $(hud, '[data-camera-icon]').innerHTML = ICONS[mode];
+    $(hud, '[data-camera-name]').textContent = CAMERA_NAMES[mode];
+    hud.classList.toggle('free-camera', mode === 'free');
+  }
+  function renderPips(): void {
+    const total = game.settings.nudgeCount;
+    const left = game.nudges.remaining;
+    pips.innerHTML = Array.from({ length: total }, (_, i) => `<i class="${i < left ? 'on' : ''}"></i>`).join('');
+    flickButton.classList.toggle('empty', left <= 0);
+    hud.classList.toggle('no-flicks', total === 0);
+  }
+  function renderRunPhase(): void {
+    const run = game.run;
+    const launched = !!run?.launched;
+    show(gate, !!run && !launched);
+    show(live, launched);
+    hud.classList.toggle('waiting', !launched);
+  }
+
+  actions.on('camera', () => game.updateSettings({ cameraMode: game.camera.cycleMode() }));
+  actions.on('launch', (button) => {
+    if (countdown >= 0 || !game.run || game.run.launched) return;
+    countdown = 0;
+    button.setAttribute('disabled', '');
+    button.textContent = 'READY…';
+  });
+  actions.on('nudge', () => void game.nudges.flick());
+  actions.on('pause', () => show(pause, true));
+  actions.on('resume', () => show(pause, false));
+  actions.on('restart', () => {
+    show(pause, false);
+    game.retry();
+  });
+  actions.on('quit-run', () => {
+    show(pause, false);
+    game.toMenu();
+  });
+
+  bus.on('camera:mode', renderCamera);
+  bus.on('run:ready', ({ testRun }) => {
+    countdown = -1;
+    lastHundred = 0;
+    slowFor = 0;
+    toasts.innerHTML = '';
+    distanceText.textContent = '0';
+    speedText.textContent = '0';
+    for (const light of lights) light.className = '';
+    const launchButton = $(hud, '[data-action="launch"]');
+    launchButton.removeAttribute('disabled');
+    launchButton.textContent = 'PULL THE PIN!';
+    $(hud, '[data-gate-note]').textContent = testRun ? 'Test drive: this one does not count' : '';
+    hud.classList.remove('stalling');
+    show(pause, false);
+    renderCamera();
+    renderPips();
+    renderRunPhase();
+  });
+  bus.on('run:launch', () => {
+    renderRunPhase();
+    toast('SEND IT!', 'huge');
   });
   bus.on('run:progress', ({ distance, speed }) => {
-    const d = root.querySelector('#distance');
-    const s = root.querySelector('#speed');
-    if (d) d.textContent = distance.toFixed(1);
-    if (s) s.textContent = (speed * 3.6).toFixed(0);
+    distanceText.textContent = distance < 1000 ? distance.toFixed(distance < 100 ? 1 : 0) : Math.round(distance).toLocaleString('en');
+    speedText.textContent = (speed * 3.6).toFixed(0);
+    const hundred = Math.floor(distance / 100);
+    if (hundred > lastHundred) {
+      lastHundred = hundred;
+      toast(`${hundred * 100} m!`, 'gold');
+    }
   });
-  bus.on('nudge:used', ({ remaining }) => {
-    const n = root.querySelector('#nudges');
-    if (n) n.textContent = String(remaining);
+  bus.on('nudge:used', () => {
+    renderPips();
+    toast('FLICK!', 'gold');
+    flickButton.classList.remove('hit');
+    void flickButton.offsetWidth;
+    flickButton.classList.add('hit');
+  });
+  bus.on('nudge:denied', () => {
+    flickButton.classList.remove('denied');
+    void flickButton.offsetWidth;
+    flickButton.classList.add('denied');
+  });
+  bus.on('gadget:trigger', ({ kind }) => toast(GADGET_SHOUTS[kind] ?? `${kind.replace(/-/g, ' ').toUpperCase()}!`));
+  bus.on('vehicle:landed', ({ airTime }) => {
+    if (game.run?.launched && airTime >= 0.7) toast(`AIR ${airTime.toFixed(1)}s`, 'blue');
+  });
+
+  // ================================================================ results
+  const results = createScreen(
+    root,
+    'results',
+    `<div class="sheet">
+       <h2 data-results-title>STOPPED!</h2>
+       <div class="final"><b data-final>0</b><small>m</small></div>
+       <p class="new-best" data-new-best>NEW BEST!</p>
+       <div class="stats">
+         <div><b data-top-speed>0</b><small>km/h top speed</small></div>
+         <div><b data-duration>0</b><small>seconds rolling</small></div>
+         <div><b data-flicks>0</b><small>flicks used</small></div>
+       </div>
+       <div class="btn-row">
+         <button class="btn" data-action="retry">Run it again</button>
+         <button class="btn btn-go" data-action="play">New build</button>
+       </div>
+       <div class="btn-row">
+         <button class="btn btn-small" data-action="leaderboard">${ICONS.trophy} Leaderboard</button>
+         <button class="btn btn-small" data-action="menu">Menu</button>
+       </div>
+     </div>`,
+  );
+  const finalText = $(results, '[data-final]');
+  let countUp: { from: number; to: number; time: number } | null = null;
+  actions.on('retry', () => game.retry());
+  actions.on('menu', () => game.toMenu());
+  bus.on('run:end', (result) => {
+    const best = readBest();
+    const isBest = !result.testRun && result.distance > best && result.distance > 1;
+    if (isBest) writeBest(result.distance);
+    $(results, '[data-results-title]').textContent = result.testRun ? 'TEST DRIVE OVER' : 'STOPPED!';
+    $(results, '[data-new-best]').classList.toggle('is-on', isBest);
+    $(results, '[data-top-speed]').textContent = (result.topSpeed * 3.6).toFixed(0);
+    $(results, '[data-duration]').textContent = result.duration.toFixed(1);
+    $(results, '[data-flicks]').textContent = `${game.settings.nudgeCount - game.nudges.remaining}/${game.settings.nudgeCount}`;
+    countUp = { from: 0, to: result.distance, time: 0 };
+  });
+
+  // ================================================================ flow
+  const pins = createStartPins(ctx);
+
+  function showState(): void {
+    const { state } = game;
+    show(menu, state === 'menu');
+    show(build, state === 'build');
+    show(hud, state === 'run');
+    show(results, state === 'results');
+    if (state !== 'run') show(pause, false);
+    if (state !== 'menu') show(settings, false);
+    yard.setScene(state === 'menu' ? 'menu' : state === 'build' ? 'build' : 'hidden');
+    if (state === 'menu') {
+      const best = readBest();
+      $(menu, '[data-best]').innerHTML = best > 0 ? `Your best: <b>${escapeHtml(best.toFixed(1))} m</b>` : '';
+    }
+  }
+  bus.on('state:change', showState);
+
+  window.addEventListener('keydown', (event) => {
+    if (event.target instanceof HTMLInputElement || event.repeat) return;
+    if (game.state !== 'run' || !game.run) return;
+    if (event.code === 'Space') {
+      event.preventDefault();
+      if (game.run.launched) void game.nudges.flick();
+      else $(hud, '[data-action="launch"]').click();
+    } else if (event.key.toLowerCase() === 'c') {
+      game.updateSettings({ cameraMode: game.camera.cycleMode() });
+    }
   });
 
   return {
     start() {
-      refreshScores();
-      render();
+      showState();
+      renderCamera();
+    },
+    update(dt) {
+      yard.update(dt);
+      pins.update(dt);
+
+      const session = game.build;
+      if (game.state === 'build' && session) {
+        const total = Number(timerBox.dataset.total) || game.settings.buildSeconds;
+        const seconds = Math.ceil(session.remaining);
+        const text = seconds >= 60 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : String(seconds);
+        if (timerText.textContent !== text) timerText.textContent = text;
+        timerFill.style.transform = `scaleX(${Math.max(0, Math.min(1, session.remaining / total))})`;
+      }
+
+      const run = game.run;
+      if (game.state === 'run' && run) {
+        // Three lights, then the pins drop.
+        if (countdown >= 0 && !run.launched) {
+          countdown += dt;
+          const lit = Math.floor(countdown / COUNTDOWN_STEP);
+          lights.forEach((light, index) => light.classList.toggle('on', index < lit));
+          if (lit > lights.length) {
+            for (const light of lights) light.className = 'go';
+            countdown = -1;
+            game.launch();
+          }
+        }
+        if (run.launched && !run.result) {
+          slowFor = run.speed < 2 ? slowFor + dt : 0;
+          const stalling = slowFor > 0.35;
+          if (stalling !== hud.classList.contains('stalling')) {
+            hud.classList.toggle('stalling', stalling);
+            stall.textContent = game.nudges.remaining > 0 ? 'ALMOST STOPPED. FLICK IT!' : 'Rolling to a stop…';
+          }
+        }
+      }
+
+      if (countUp) {
+        countUp.time += dt;
+        const k = Math.min(1, countUp.time / 1.1);
+        const eased = 1 - (1 - k) ** 3;
+        finalText.textContent = (countUp.from + (countUp.to - countUp.from) * eased).toFixed(1);
+        if (k >= 1) countUp = null;
+      }
     },
   };
 }
