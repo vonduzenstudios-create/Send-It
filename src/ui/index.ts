@@ -173,7 +173,8 @@ export function createUi(ctx: GameContext): UiModule {
        <button class="chip chip-truck" data-action="truckload" aria-label="Call in another truckload">${ICONS.truck}<b>+1</b></button>
      </div>
      <div class="hint" data-hint></div>
-     <div class="tag" data-tag></div>`,
+     <div class="tag" data-tag></div>
+     <button class="undo-btn" data-action="undo" aria-label="Undo the last thing you put on" disabled>${ICONS.undo}</button>`,
   );
   const hintBox = $(build, '[data-hint]');
   const tag = $(build, '[data-tag]');
@@ -183,7 +184,8 @@ export function createUi(ctx: GameContext): UiModule {
   const truckButton = $(build, '[data-action="truckload"]');
   let hintTimer = 0;
   let lit: PartKind | null = null;
-  let progress: BuildProgress = { step: 'frame', wheelsOn: 0, junkCount: 0, wingCount: 0 };
+  let progress: BuildProgress = { step: 'frame', wheelsOn: 0, junkCount: 0, wingCount: 0, canUndo: false };
+  const undoButton = $(build, '[data-action="undo"]');
 
   const yard = createYard(ctx, {
     hint(text, tone) {
@@ -214,11 +216,12 @@ export function createUi(ctx: GameContext): UiModule {
       renderSlots();
     },
     insets() {
-      // Only the top row covers the yard.
+      // The top row and the small undo button in the bottom left cover the yard.
       const view = ctx.canvas.getBoundingClientRect();
       const top = $(build, '.build-top').getBoundingClientRect();
-      if (!top.height) return { top: 64, bottom: 0 };
-      return { top: Math.max(0, top.bottom - view.top), bottom: 0 };
+      const undo = undoButton.getBoundingClientRect();
+      if (!top.height) return { top: 64, bottom: 64 };
+      return { top: Math.max(0, top.bottom - view.top), bottom: Math.max(0, view.bottom - undo.top) };
     },
   });
 
@@ -249,6 +252,7 @@ export function createUi(ctx: GameContext): UiModule {
       chip.classList.toggle('lit', kind === lit);
       chip.setAttribute('aria-pressed', String(kind === lit));
     }
+    undoButton.toggleAttribute('disabled', !progress.canUndo);
     const left = game.build?.truckloadsLeft ?? 0;
     truckButton.toggleAttribute('disabled', left <= 0);
     truckButton.classList.toggle('used', left <= 0);
@@ -272,6 +276,7 @@ export function createUi(ctx: GameContext): UiModule {
     }
     renderSlots();
   });
+  actions.on('undo', () => yard.undo());
   actions.on('truckload', () => {
     if (!game.extraTruckload()) return;
     renderSlots();

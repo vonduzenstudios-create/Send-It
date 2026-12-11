@@ -121,3 +121,36 @@ describe('the extra truckload', () => {
     expect(game.mountWheel(added!.wheels[0]!, 0)).toBe(true);
   });
 });
+
+describe('locked frame and wheels', () => {
+  it('keeps the first frame and every placed wheel; undo can take a wheel back', async () => {
+    const bus = createEventBus();
+    const physics = await createPhysics();
+    const game = createGame(bus, { ...DEFAULT_SETTINGS });
+    const ctx = { bus, game, physics, assets: createNullAssets(), scene: new THREE.Scene() } as unknown as GameContext;
+    game.attach({
+      vehicles: createVehicleModule(ctx),
+      tracks: createTrackModule(ctx),
+      camera: { mode: 'follow', setMode: () => {}, cycleMode: () => 'follow' },
+      nudges: { remaining: 0, flick: () => false },
+      audio: { unlock: () => {} },
+      leaderboard: createLocalLeaderboard({ getItem: () => null, setItem: () => {} }),
+      ui: {},
+    });
+    game.startBuild();
+    const session = game.build!;
+    const [first, second] = session.dump.frames;
+    game.pickPart(first!);
+    game.pickPart(second!);
+    expect(session.selection.frame).toBe(first);
+    const [a, b] = session.dump.wheels;
+    expect(game.mountWheel(a!, 0)).toBe(true);
+    expect(game.mountWheel(b!, 0)).toBe(b === a);
+    expect(session.selection.wheelSet[0]).toBe(a);
+    game.unmountWheel(0);
+    expect(session.selection.wheelSet[0]).toBeNull();
+    expect(game.mountWheel(b!, 0)).toBe(true);
+    // No frames in a later truckload once the frame is chosen.
+    expect(game.extraTruckload()!.frames).toEqual([]);
+  });
+});

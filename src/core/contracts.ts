@@ -581,17 +581,20 @@ export interface GameApi {
   /** menu/results -> build: dumps fresh junk and starts the timer. */
   startBuild(): void;
   /**
-   * Put a part from the dump into its slot (replaces what was there). A
-   * wheel goes onto the first bare corner; use `mountWheel` to choose one.
+   * Put a part from the dump into its slot. The first frame picked is
+   * locked in: later frames are refused. A wheel goes onto the first bare corner; use `mountWheel` to choose one.
    * Each wheel, plank and piece of junk in the dump is used once: a second
    * copy only goes on if the dump holds a second copy.
    */
   pickPart(id: PartId): void;
   /**
-   * Put one wheel from the dump on one corner (replacing what was there).
-   * Corners may carry different wheel types. Returns false if refused.
+   * Put one wheel from the dump on a bare corner. Corners may carry
+   * different wheel types. A wheel stays on once it is on: a filled corner
+   * refuses another wheel. Returns false if refused.
    */
   mountWheel(id: PartId, corner: WheelCorner): boolean;
+  /** Take the wheel off one corner (the build screen's undo). Junk stays glued. */
+  unmountWheel(corner: WheelCorner): void;
   /**
    * Add a wheel beyond the four corners: on one side of the frame (`side`
    * -1 for -X, +1 for +X), `z` metres along it in the frame's local space.

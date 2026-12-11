@@ -82,6 +82,8 @@ export interface BuildProgress {
   junkCount: number;
   /** Plank wings. */
   wingCount: number;
+  /** Something placed can be taken back with `undo`. */
+  canUndo: boolean;
 }
 export type HintTone = 'info' | 'warn' | 'good';
 
@@ -98,6 +100,8 @@ export interface Yard {
   setScene(scene: 'hidden' | 'menu' | 'build'): void;
   /** Outline the pile items of one kind with a glow (from the category chips), or none. */
   highlight(kind: PartKind | null): void;
+  /** Take back the last thing put on the vehicle (never the frame: it is locked). */
+  undo(): void;
   /** Fling every loose item of one kind out of the yard. */
   blast(kind: PartKind): void;
   /** The second truckload is on its way (after `GameApi.extraTruckload`). */
@@ -108,6 +112,8 @@ export interface Yard {
 type Side = -1 | 1;
 /** Something stuck onto the vehicle after the corners, by its index in the build. */
 type Piece = { kind: 'junk' | 'wing' | 'wheel'; index: number; id: PartId };
+/** One thing put on the vehicle, newest last, for the undo button. The frame is locked, so never here. */
+type Placement = { kind: 'corner'; corner: WheelCorner } | { kind: 'extra' | 'wing' | 'junk' };
 /** What the camera is looking at. */
 type Focus = 'both' | 'pile' | 'vehicle';
 
@@ -288,6 +294,8 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   /** The dump in progress: seconds since it began, and what is still in the truck. */
   let show: { time: number; queue: Item[]; poured: number; glided: boolean; braked: boolean } | null = null;
   let lastHint = '';
+  /** What was put on, oldest first, for undo. */
+  let placed: Placement[] = [];
   /** The kind the category chips have lit up, if any. */
   let highlighted: PartKind | null = null;
   let focus: Focus = 'both';
@@ -384,11 +392,18 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     if (!s) return;
     const now = step();
     const stuckOn = s.attachments.length + wingCount();
+    // Pieces dragged off (or a stack that went with them) drop out of the undo list.
+    const counts = { extra: extraWheelCount(), wing: wingCount(), junk: s.attachments.length };
+    const seen = { extra: 0, wing: 0, junk: 0 };
+    placed = placed.filter((entry) =>
+      entry.kind === 'corner' ? s.wheelSet[entry.corner] !== null : ++seen[entry.kind] <= counts[entry.kind],
+    );
     callbacks.progress({
       step: now,
       wheelsOn: cornersOn() + extraWheelCount(),
       junkCount: s.attachments.length,
       wingCount: wingCount(),
+      canUndo: placed.length > 0,
     });
     const left = WHEEL_COUNT - cornersOn();
     hint(
@@ -606,6 +621,26 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     const frames = rng.shuffle(made.filter((item) => item.kind === 'frame'));
     const late = frames.slice(0, 2);
     startShow([...rng.shuffle(made.filter((item) => !late.includes(item))), ...late], true);
+  }
+
+  /** The frame is chosen and locked: every other frame is flung out, and any still in the truck never comes out. */
+  function lockFrame(): void {
+    const chosen = selection()?.frame;
+    let n = 0;
+    for (const item of items) {
+      if (item.kind !== 'frame' || item.id === chosen) continue;
+      if (item.state === 'truck') {
+        if (show) show.queue = show.queue.filter((queued) => queued !== item);
+        item.state = 'tossed';
+        continue;
+      }
+      if (item.state !== 'loose' && item.state !== 'flying') continue;
+      const side = Math.sign(item.holder.position.x) || (n % 2 ? 1 : -1);
+      window.setTimeout(() => {
+        if (!items.includes(item) || (item.state !== 'loose' && item.state !== 'flying')) return;
+        tossAway(item, new THREE.Vector3(side, 0, scatter.range(-0.2, 0.6)));
+      }, 250 + n++ * 70);
+    }
   }
 
   /** The second truckload: it tips onto the pile as it is, the camera stays put. */
@@ -873,11 +908,11 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       let node: THREE.Object3D | null = hit.object;
       while (node && node.parent !== preview) node = node.parent;
       if (!node) continue;
-      if (node.name !== 'junk' && node.name !== 'wing' && node.name !== 'wheel') return null;
+      // Wheels stay on once they are on; only junk and planks come off.
+      if (node.name !== 'junk' && node.name !== 'wing') return null;
       // The preview holds one child per piece, in build order; corner wheels come before the extras.
-      const index = preview.children.filter((child) => child.name === node.name).indexOf(node) - (node.name === 'wheel' ? WHEEL_COUNT : 0);
-      const id =
-        node.name === 'junk' ? s.attachments[index]?.part : node.name === 'wing' ? s.wings[index]?.part : s.extraWheels[index]?.part;
+      const index = preview.children.filter((child) => child.name === node.name).indexOf(node);
+      const id = node.name === 'junk' ? s.attachments[index]?.part : s.wings[index]?.part;
       if (index < 0 || !id) return null;
       return { piece: { kind: node.name, index, id }, at: hit.point.clone() };
     }
@@ -1090,6 +1125,11 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     showMountMarkers(false);
     callbacks.label(null, 0, 0);
     gesture = { type: 'none' };
+    if (outcome === 'stow') {
+      // Placed: back down to the pile for the next thing.
+      idle = 0;
+      setFocus('pile');
+    }
     if (item.state !== 'held') return;
     if (outcome === 'stow') stow(item);
     else if (outcome === 'back') flyTo(item, intoBay(item.grab, item.grab.y + 0.35));
@@ -1147,7 +1187,12 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
 
     switch (item.kind) {
       case 'frame':
-        if (s.frame !== item.id) game.pickPart(item.id);
+        // The first frame is locked in (the others have been flung out by then).
+        if (s.frame && s.frame !== item.id) {
+          hint('Your frame is locked in', 'warn');
+          return endCarry(carry, 'drop');
+        }
+        if (!s.frame) game.pickPart(item.id);
         endCarry(carry, 'stow');
         break;
       case 'wheel': {
@@ -1159,15 +1204,21 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         if (carry.side && f && Math.abs(Math.abs(carry.side.z) - f.z * 0.375) > f.z * 0.12) {
           const ok = game.mountExtraWheel(item.id, carry.side.side, carry.side.z);
           if (!ok) return refuse(carry, 'No room for another wheel!');
+          placed.push({ kind: 'extra' });
           endCarry(carry, 'stow');
           announce();
           break;
         }
         if (corner < 0) return endCarry(carry, 'drop');
-        // The wheel that was on that corner, if any, is thrown back on the pile (see syncPile).
-        game.mountWheel(item.id, corner as WheelCorner);
-        // Still in the hand: that corner already had one of these on.
-        endCarry(carry, 'back');
+        // Wheels stay on once they are on: no swapping.
+        if (s.wheelSet[corner]) {
+          hint('That wheel is on for good', 'warn');
+          return endCarry(carry, 'drop');
+        }
+        if (!game.mountWheel(item.id, corner as WheelCorner)) return endCarry(carry, 'drop');
+        placed.push({ kind: 'corner', corner: corner as WheelCorner });
+        // syncPile has already stowed the one in the hand.
+        endCarry(carry, 'stow');
         break;
       }
       case 'wing': {
@@ -1178,6 +1229,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         }
         const ok = game.mountWing(item.id, carry.side.side, carry.side.z);
         if (!ok) return refuse(carry, 'No room for another plank!');
+        placed.push({ kind: 'wing' });
         endCarry(carry, 'stow');
         announce();
         break;
@@ -1191,6 +1243,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         const { position, rotation, on } = carry.snap;
         const ok = game.attachJunk(item.id, position, rotation, on);
         if (!ok) return refuse(carry, 'Out of glue! That is the limit.');
+        placed.push({ kind: 'junk' });
         endCarry(carry, 'stow');
         announce();
         navigator.vibrate?.(18);
@@ -1364,6 +1417,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     focus = 'both';
     idle = 0;
     highlighted = null;
+    placed = [];
     turntable.spin.rotation.y = yaw;
     gesture = { type: 'none' };
     stopSweep();
@@ -1375,8 +1429,8 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   });
   bus.on('build:pick', ({ kind }) => {
     if (kind === 'frame') {
-      // A new frame keeps its running gear; glued junk is cleared by core.
       estimateMounts();
+      lockFrame();
     }
     afterChange(true);
     tweens.add(0.25, (k) => (turntable.spin.position.y = -0.08 * Math.sin(k * Math.PI)));
@@ -1434,6 +1488,18 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         if (item.kind !== kind || item.state !== 'loose' || !item.body) continue;
         item.body.applyImpulse({ x: 0, y: item.body.mass() * 2.2, z: 0 }, true);
       }
+    },
+    undo() {
+      const last = placed.pop();
+      if (!last) return;
+      if (last.kind === 'corner') game.unmountWheel(last.corner);
+      else if (last.kind === 'extra') game.removeExtraWheel();
+      else if (last.kind === 'wing') game.removeWing();
+      else game.removeAttachment();
+      // It goes back on the pile (syncPile); look there.
+      idle = 0;
+      setFocus('pile');
+      afterChange(false);
     },
     blast(kind) {
       const gone = items.filter((item) => item.kind === kind && (item.state === 'loose' || item.state === 'flying'));
