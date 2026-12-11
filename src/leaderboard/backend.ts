@@ -5,7 +5,7 @@
  * contracts). Behind it, `service.ts` talks to a `LeaderboardBackend`, which
  * only moves `ScoreRow`s around. A row is exactly one row of the future
  * hosted `scores` table (see docs/LEADERBOARD.md), so the hosted backend is a
- * thin wrapper over three queries and nothing else changes.
+ * thin wrapper over four queries and nothing else changes.
  */
 import { decodeBuild, encodeBuild } from '../core/build';
 import type { LeaderboardEntry, NewLeaderboardEntry } from '../core/contracts';
@@ -21,7 +21,7 @@ export const MAX_NAME_LENGTH = 16;
 /** Longest build code we accept: 64 attachments fit in well under this. */
 export const MAX_BUILD_CODE_LENGTH = 4096;
 /** Anything further than this is a bug or a cheat, not a run. */
-export const MAX_DISTANCE = 1_000_000;
+export const MAX_DISTANCE = 100_000;
 
 /** One stored score. Field names are the hosted table's column names. */
 export interface ScoreRow {
