@@ -109,7 +109,11 @@ export interface WheelStats {
    * drags and squirms. (About 7 kPa is 1 psi.)
    */
   pressure?: number;
-  /** Inflated tyres only: flat on its rim and hit with more than this many kg of load, it bursts and runs on the rim. */
+  /**
+   * Inflated tyres only: slammed down onto its rim with more than this much energy (joules: half
+   * its share of the vehicle's mass times the speed it hits at, squared), it bursts (a pinch flat)
+   * and runs on the rim. Heavy vehicles on soft tyres burst them in big landings; light ones never.
+   */
   popsAt?: number;
   /** Not round: [number of flat spots or lobes per turn, depth as a fraction of the radius]. */
   lumps?: [number, number];
@@ -321,7 +325,7 @@ export const LEGACY_AXLES: ReadonlyArray<LegacyAxle> = [
 
 export const WHEELS: ReadonlyArray<Part<'wheel', WheelStats>> = [
   wheel('bike-tire', 'Bike Tire', { material: 'rubber',
-    radius: 0.33, width: 0.05, mass: 5, grip: 1.0, bounce: 0.5, roll: 0.012, squish: 0.03, pressure: 300, firmness: 8000, popsAt: 600, hoop: 0.95,
+    radius: 0.33, width: 0.05, mass: 5, grip: 1.0, bounce: 0.5, roll: 0.012, squish: 0.03, pressure: 300, firmness: 8000, popsAt: 400, hoop: 0.95,
   }),
   wheel('pizza-pan', 'Pizza Pan', { material: 'metal',
     radius: 0.2, width: 0.02, mass: 3, grip: 0.3, bounce: 0.05, roll: 0.02, squish: 0, hoop: 0.5,
@@ -345,12 +349,12 @@ export const WHEELS: ReadonlyArray<Part<'wheel', WheelStats>> = [
     radius: 0.3, width: 0.02, mass: 5, grip: 0.45, bounce: 0.05, roll: 0.028, squish: 0, lumps: [8, 0.076], hoop: 0.5,
   }),
   wheel('inner-tube', 'Inner Tube', { material: 'rubber',
-    radius: 0.28, width: 0.14, mass: 3.5, grip: 1.2, bounce: 0.9, roll: 0.04, squish: 0.08, pressure: 8, popsAt: 170, hoop: 0.9,
+    radius: 0.28, width: 0.14, mass: 3.5, grip: 1.2, bounce: 0.9, roll: 0.04, squish: 0.08, pressure: 8, popsAt: 700, hoop: 0.9,
   }),
   // A big inflatable pool ring. Light as anything and bouncy under a cardboard box; squashed
   // flat and draggy under a fridge, where a hard landing can burst it. Eight of them cope.
   wheel('pool-donut', 'Inflatable Donut', { material: 'rubber',
-    radius: 0.42, width: 0.26, mass: 1.2, grip: 0.9, bounce: 0.95, roll: 0.03, squish: 0.2, pressure: 1.2, popsAt: 160, hoop: 0.95, breakAt: 20,
+    radius: 0.42, width: 0.26, mass: 1.2, grip: 0.9, bounce: 0.95, roll: 0.03, squish: 0.2, pressure: 1.2, popsAt: 600, hoop: 0.95, breakAt: 20,
   }),
   wheel('vinyl-record', 'Vinyl Record', { material: 'plastic', breakAt: 15,
     radius: 0.15, width: 0.012, mass: 1.5, grip: 0.35, bounce: 0.02, roll: 0.016, squish: 0, hoop: 0.5,

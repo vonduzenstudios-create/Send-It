@@ -253,6 +253,8 @@ interface WheelState {
   tyreSquash: number;
   /** On its bump stop this step. */
   bottomed: boolean;
+  /** How fast the wheel was being pressed into the road at the start of this step, m/s. */
+  closing: number;
   /** Moment of inertia around the spin axis. */
   inertia: number;
   /** Bearing drag plus the knock of a lumpy wheel, as a fraction of load (the tyre's own rolling resistance is in `feel`). */
@@ -480,6 +482,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       springSquash: 0,
       tyreSquash: 0,
       bottomed: false,
+      closing: 0,
       inertia: Math.max(1e-4, wheel.hoop * wheel.mass * wheel.radius * wheel.radius),
       drag: axle.drag + (wheel.lumps ? wheel.lumps[1] * 0.08 : 0),
       // Nothing home-made is perfectly straight, and bendy axles hold alignment worse.
@@ -732,6 +735,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       wheel.springSquash = squash.spring;
       wheel.tyreSquash = squash.tyre;
       wheel.bottomed = squash.springBottomed;
+      wheel.closing = closing;
       const flat = mount.wheel.squish > 0 ? squash.tyre / mount.wheel.squish : 0;
       wheel.feel = tyreFeel(mount.wheel, flat, wheel.popped);
       const stiffness = squash.rate;
@@ -808,8 +812,8 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       }
       const { contact } = wheel;
       wheel.load = contact.axes[0].impulse / dt;
-      // Flat on its rim and hit hard: an air tyre bursts, and runs on the rim from then on.
-      if (!wheel.popped && wheel.tyreSquash >= wheel.mount.wheel.squish * 0.98 && wheel.load > wheel.corner.burstLoad && sinceRelease > BREAK_GRACE) {
+      // Slammed onto its rim: an air tyre pinches and bursts, and runs on the rim from then on.
+      if (!wheel.popped && wheel.tyreSquash >= wheel.mount.wheel.squish * 0.98 && 0.5 * cornerMass * wheel.closing * wheel.closing > wheel.corner.pinchEnergy && sinceRelease > BREAK_GRACE) {
         wheel.popped = true;
         ctx.bus.emit('vehicle:impact', { strength: 0.9, position: { x: contact.patch.x, y: contact.patch.y, z: contact.patch.z }, material: 'rubber' });
       }

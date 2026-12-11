@@ -6,19 +6,19 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { createNullAssets } from '../src/core/assets';
-import { makeBuild } from '../src/core/build';
+import { makeAttachment, makeBuild } from '../src/core/build';
 import type { GameContext, PartId, SideMount, VehicleBuild } from '../src/core/contracts';
 import { createEventBus } from '../src/core/events';
 import type { GameEvents } from '../src/core/events';
 import { createPhysics } from '../src/core/physics';
 import { createVehicleModule } from '../src/vehicle';
-import { AXLES, wheelStats } from '../src/vehicle/catalogue';
+import { wheelStats } from '../src/vehicle/catalogue';
 import { createCorner, ratedLoad, tyreFeel } from '../src/vehicle/tyre';
 
 const donut = wheelStats('pool-donut')!;
 const bike = wheelStats('bike-tire')!;
 const mount = (part: PartId, side: -1 | 1, z: number): SideMount => ({ part, side, z });
-const build = (frame: PartId, wheels: PartId, extraWheels: SideMount[] = []): VehicleBuild => makeBuild(frame, AXLES[0]!.id, wheels, 3, [], undefined, { extraWheels });
+const build = (frame: PartId, wheels: PartId, extraWheels: SideMount[] = []): VehicleBuild => makeBuild(frame, wheels, 3, [], undefined, { extraWheels });
 
 const uprightOf = (r: { x: number; y: number; z: number; w: number }): number => new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w)).y;
 
@@ -41,11 +41,17 @@ async function settle(vehicleBuild: VehicleBuild, drop = 0, seconds = 3) {
   }
   // The looks squash each wheel from the bottom: scale.y = 1 - squash / (2 radius).
   const squashes: number[] = [];
+  const bySide = { left: 0, right: 0 };
   scene.traverse((object) => {
-    if (object.name === 'wheel') squashes.push(1 - object.scale.y);
+    if (object.name !== 'wheel') return;
+    squashes.push(1 - object.scale.y);
+    bySide[object.position.x < 0 ? 'left' : 'right'] += 1 - object.scale.y;
   });
+  const r = vehicle.chassis.rotation();
+  // Body roll: how far the frame's right-hand side has dipped, radians.
+  const roll = Math.asin(-new THREE.Vector3(1, 0, 0).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w)).y);
   const flat = (radius: number, squish: number): number => Math.max(...squashes) * 2 * radius / squish;
-  return { vehicle, impacts, flat, upright: uprightOf(vehicle.chassis.rotation()) };
+  return { vehicle, impacts, flat, bySide, roll, upright: uprightOf(vehicle.chassis.rotation()) };
 }
 
 describe('tyre model', () => {
@@ -93,6 +99,15 @@ describe('load on the tyres, in the physics', () => {
     expect(fridge.flat(r, s)).toBeGreaterThan(0.5);
     expect(eight.flat(r, s)).toBeLessThan(fridge.flat(r, s) * 0.8);
     for (const sim of [box, fridge, eight]) expect(sim.upright).toBeGreaterThan(0.95);
+  });
+
+  it('lopsided weight squashes that side harder, so soft tyres lean the vehicle over further than stiff ones', async () => {
+    const lopsided = (wheels: PartId): VehicleBuild => makeBuild('twin-bed-frame', wheels, 3, [makeAttachment('anvil', { x: 0.4, y: 0.3, z: 0 }), makeAttachment('cinder-block', { x: 0.4, y: 0.3, z: 0.4 })]);
+    const soft = await settle(lopsided('pool-donut'));
+    const stiff = await settle(lopsided('bike-tire'));
+    expect(soft.bySide.right).toBeGreaterThan(soft.bySide.left * 1.5);
+    expect(soft.roll).toBeGreaterThan(stiff.roll + 0.01);
+    expect(soft.roll).toBeGreaterThan(0.02);
   });
 
   it('bike tyres hardly notice the same fridge', async () => {

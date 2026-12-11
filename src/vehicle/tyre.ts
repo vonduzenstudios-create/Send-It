@@ -14,7 +14,9 @@
  *    2 pi p sqrt(R r), firming up a little near the bottom as the air inside is squeezed.
  *  - Carcass. Solid rubber (or cheese) is a plain spring, `firmness`.
  *  - Bottoming. Past `squish` the tyre is flat against its rim, which is hard and dead.
- *  - Bursting. A flat tyre hit harder than `popsAt` bursts, and runs on the rim for good.
+ *  - Bursting. A tyre slammed onto its rim with more than `popsAt` joules of its share of the
+ *    vehicle still moving (a pinch flat) bursts, and runs on the rim for good. More wheels means
+ *    a smaller share each, and a heavy vehicle carries far more energy into the rim.
  *
  * How flat the tyre is (0 round, 1 flat) then scales its grip, bounce, rolling resistance and
  * sideways stiffness. Everything here is a pure function of the stats and the deflection.
@@ -176,8 +178,8 @@ export function createCorner(spring: { stiffness: number; travel: number }, tyre
       }
       return (lo + hi) / 2;
     },
-    /** Bursts when flat on the rim and loaded past this, N. Infinity if it cannot burst. */
-    burstLoad: tyre.popsAt && tyre.pressure ? tyre.popsAt * GRAVITY : Infinity,
+    /** Bursts when its share of the vehicle hits the rim with more than this, joules. Infinity if it cannot burst. */
+    pinchEnergy: tyre.popsAt && tyre.pressure ? tyre.popsAt : Infinity,
   };
 }
 
