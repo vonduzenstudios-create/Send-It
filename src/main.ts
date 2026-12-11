@@ -14,6 +14,7 @@ import { createView } from './core/renderer';
 import { loadSettings } from './core/settings';
 import { createLeaderboard } from './leaderboard';
 import { createNudgeController } from './nudge';
+import { createRiders } from './riders';
 import { createTrackModule } from './track';
 import { createUi } from './ui';
 import { createVehicleModule } from './vehicle';
@@ -51,6 +52,9 @@ async function boot(): Promise<void> {
     ui: createUi(ctx),
   });
 
+  // Looks only, so it sits outside the game's modules: it reads the run and changes nothing.
+  const riders = createRiders(ctx);
+
   // Browsers keep audio locked until the first gesture.
   window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
 
@@ -61,6 +65,7 @@ async function boot(): Promise<void> {
     },
     frame(dt) {
       game.update(dt);
+      riders.update?.(dt);
       view.render();
     },
   });
