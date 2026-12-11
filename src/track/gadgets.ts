@@ -18,11 +18,13 @@ import type { Unsubscribe } from '../core/events';
 import { createRng } from '../core/rng';
 import type { Fx } from './fx';
 import type { GadgetType, Placement } from './layout';
+import { roadwork } from './construction';
 import { OBSTACLES } from './obstacles';
 import type { Profile } from './profile';
 import type { PropWorld } from './props';
 import { logShape } from './log';
 import { addSurface, samples } from './solid';
+import type { TapeWorld } from './tape';
 
 /** Every number that decides how hard the toys push. Speeds in m/s, accelerations in m/s². */
 export const GADGET_TUNING = {
@@ -68,6 +70,10 @@ export interface GadgetEnv {
   /** The loose props on this track (pins, cones ...). */
   props: PropWorld;
   halfWidth: number;
+  /** Caution tape (tape.ts). Absent in some tests. */
+  tape?: TapeWorld;
+  /** The theme's road stands on supports, with no verge beside it. */
+  raised?: boolean;
   /** A shared flat-shaded material. Do not dispose it. */
   mat(color: number, emissive?: number): THREE.MeshStandardMaterial;
 }
@@ -978,7 +984,8 @@ const BUILDERS: Record<GadgetType, Builder> = { booster, ramp, bump, dynamite, c
 export function buildGadget(env: GadgetEnv, placement: Placement): Gadget {
   const base = createBase(env, placement);
   // Looked up here, not when the file loads: obstacles.ts and this file import each other.
-  const builder = placement.kind in BUILDERS ? BUILDERS[placement.kind as GadgetType] : OBSTACLES[placement.kind as keyof typeof OBSTACLES];
+  const builder =
+    placement.kind === 'roadwork' ? roadwork : placement.kind in BUILDERS ? BUILDERS[placement.kind as GadgetType] : OBSTACLES[placement.kind as keyof typeof OBSTACLES];
   const behaviour = builder(base) ?? {};
   return { placement, ...behaviour, dispose: () => base.dispose() };
 }

@@ -24,6 +24,7 @@ import { createFx } from './fx';
 import { buildGadget } from './gadgets';
 import type { Gadget, GadgetEnv } from './gadgets';
 import { createLayout } from './layout';
+import { createTapeWorld, TAPE_TUNING } from './tape';
 import { createProfile, START_RUNUP } from './profile';
 import { createPropWorld } from './props';
 import { createRelief, RELIEF_MAX } from './relief';
@@ -217,7 +218,8 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
   const scenery = createScenery({ ctx, profile, seed, halfWidth: HALF_WIDTH, theme, mat });
   const barriers = createBarriers({ profile, layout, seed, halfWidth: HALF_WIDTH, theme });
   const props = createPropWorld(ctx, root);
-  const gadgetEnv: GadgetEnv = { ctx, profile, root, fx, props, halfWidth: HALF_WIDTH, mat };
+  const tape = createTapeWorld(root, props, { wind: () => windSpeed, ground: (x, z) => profile.heightAt(z) + ctx.physics.relief.heightAt(x, z) });
+  const gadgetEnv: GadgetEnv = { ctx, profile, root, fx, props, tape, raised: theme.raised, halfWidth: HALF_WIDTH, mat };
 
   /** A sign with the distance on it. Needs a browser; skipped in headless tests. */
   function distanceSign(metres: number, textures: THREE.Texture[]): THREE.Object3D | null {
@@ -457,15 +459,18 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
     fixedUpdate(dt, vehicles) {
       for (const chunk of chunks.values()) for (const gadget of chunk.gadgets) gadget.fixedUpdate?.(dt, vehicles);
       props.fixedUpdate(dt, vehicles);
+      tape.fixedUpdate(dt, vehicles);
     },
     update(dt, focusZ) {
       stream(focusZ);
       for (const chunk of chunks.values()) for (const gadget of chunk.gadgets) gadget.update?.(dt);
       props.update(dt, focusZ);
+      tape.update(dt, focusZ);
       fx.update(dt);
     },
     dispose() {
       for (const index of [...chunks.keys()]) dropChunk(index);
+      tape.dispose();
       props.dispose();
       for (const span of spans.values()) world.removeRigidBody(span.body);
       spans.clear();
@@ -484,6 +489,12 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
   };
 }
 
+/** The weather's wind across the road, m/s, for the caution tape. */
+let windSpeed = TAPE_TUNING.wind;
+
 export function createTrackModule(ctx: GameContext): TrackModule {
+  ctx.bus.on('weather:change', ({ wind }) => {
+    windSpeed = TAPE_TUNING.wind * Math.sign(wind || 1) + wind;
+  });
   return { create: (seed) => createTrack(ctx, seed, themeOverride() ?? themeFor(seed)) };
 }

@@ -101,7 +101,7 @@ describe('a built track', () => {
       seen.add(kind);
       expect(Number.isFinite(position.x + position.y + position.z)).toBe(true);
     });
-    for (let z = 0; z < 3000 && seen.size < Object.keys(GADGET_SPECS).length; z += 0.25) {
+    for (let z = 0; z < 5000 && seen.size < Object.keys(GADGET_SPECS).length; z += 0.25) {
       // Sweep side to side, quickly, so the narrow gadgets are met too (the cannon only takes a vehicle lined up with its mouth).
       body.setTranslation({ x: Math.sin(z / 0.7) * 3.5, y: track.heightAt(z) + 0.6, z }, true);
       body.setLinvel({ x: 0, y: 0, z: 15 }, true);
