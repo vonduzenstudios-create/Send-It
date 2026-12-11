@@ -266,6 +266,8 @@ interface Pet {
   /** The vehicle it is watching or chasing. */
   watching: Vehicle | null;
   decided: Set<Vehicle>;
+  /** Seconds it has been walking into something without getting anywhere. */
+  stuck: number;
   fade: number;
   rise: THREE.Quaternion;
 }
@@ -332,6 +334,7 @@ function makePet(b: Base, kind: PetKind, x: number, z: number, yaw: number, grou
     gait: rng.range(0, 6),
     watching: null,
     decided: new Set(),
+    stuck: 0,
     fade: 1,
     rise: new THREE.Quaternion(),
   };
@@ -472,6 +475,17 @@ export const pets: Builder = (b) => {
             bonk(pet);
             continue;
           }
+          // Walking into something (a parked vehicle, a wreck): give up and go another way, never shove it along.
+          const want = Math.hypot(pet.wanted.x, pet.wanted.z);
+          pet.stuck = want > 0.15 && Math.hypot(v.x, v.z) < want * 0.5 ? pet.stuck + dt : 0;
+          if (pet.stuck > 0.25) {
+            pet.stuck = 0;
+            pet.speed = 0;
+            pet.yaw += Math.PI;
+            pet.mood = pet.mood === 'flee' ? 'flee' : 'pause';
+            pet.timer = -0.5;
+            if (pet.mood === 'pause' && !pet.leader) nextTarget(pet);
+          }
         }
         const threat = pet.mood === 'tumble' || pet.mood === 'leap' ? null : nearestThreat(pet, vehicles);
         if (threat && threat.eta < T.noticeAt && Math.abs(threat.offset) < 3 && (pet.mood === 'wander' || pet.mood === 'pause')) {
@@ -553,7 +567,8 @@ export const pets: Builder = (b) => {
               pet.timer = 0;
               break;
             }
-            walk(pet, Math.atan2(Math.max(-edge, Math.min(edge, q.x)) - p.x, q.z - p.z), spec.run * 1.2, dt, 6);
+            const gap = Math.hypot(q.x - p.x, q.z - p.z);
+            walk(pet, Math.atan2(Math.max(-edge, Math.min(edge, q.x)) - p.x, q.z - p.z), gap < 3 ? 0 : spec.run * 1.2, dt, 6);
             break;
           }
           case 'leap': {

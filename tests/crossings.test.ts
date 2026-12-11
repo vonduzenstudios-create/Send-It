@@ -118,6 +118,29 @@ describe('pets on the track', () => {
   }, 60_000);
 });
 
+describe('pets and a parked vehicle', () => {
+  it('never shove a vehicle that has stopped among them', async () => {
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
+      const { step, send, pets } = await rig('pets', seed);
+      step(0.5);
+      const at = pets()[0]!.translation();
+      // Parked across the road right where the animals walk, sitting on the floor with some grip.
+      const body = send(at.x > 0 ? at.x - 1.6 : at.x + 1.6, 0, 100, 0.41, at.z);
+      body.collider(0).setFriction(0.3);
+      const moved: number[] = [];
+      let last = { ...body.translation() };
+      for (let t = 0; t < 30; t++) {
+        step(1);
+        const p = body.translation();
+        moved.push(Math.hypot(p.x - last.x, p.z - last.z));
+        last = { ...p };
+      }
+      // Once it has settled (it may have been dropped onto a duckling), any knock is brief: it is never pushed along.
+      expect(moved.slice(6).filter((m) => m > 0.03).length).toBeLessThan(3);
+    }
+  }, 60_000);
+});
+
 describe('troll kids with a trip line', () => {
   /** Where the rope is across the track, from the drawn segments. */
   const ropeX = (root: THREE.Object3D): number => {

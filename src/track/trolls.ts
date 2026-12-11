@@ -43,9 +43,9 @@ export const TROLL_TUNING = {
     /** Thrown up at this speed, m/s. */
     up: [2.2, 3.4] as const,
     /** Pitch over the nose: `flip` rad/s plus `flipPerSpeed` per m/s, at most `maxFlip`. */
-    flip: 2,
-    flipPerSpeed: 0.25,
-    maxFlip: 7.5,
+    flip: 3,
+    flipPerSpeed: 0.3,
+    maxFlip: 9,
     /** A twist when only one side caught it, and a random roll, rad/s. */
     twist: 2.2,
     roll: 1.6,
