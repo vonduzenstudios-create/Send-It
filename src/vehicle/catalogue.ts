@@ -360,8 +360,19 @@ export const junkStats = statsOf(JUNK);
 export const wingStats = statsOf(WINGS);
 export const kindOf = (id: PartId): PartKind | undefined => BY_ID.get(id)?.kind;
 
-/** How many of each kind land in the pile. Fewer than exist, so every dump forces different choices. */
-const DUMP_SIZE = { frames: 6, axles: 4, wheels: 6, junk: 8, silly: 5, wings: 3 };
+/**
+ * How many of each kind land in the pile. Fewer kinds than exist, so every
+ * dump forces different choices. Everything is used once, so wheels, junk
+ * and planks come as more things than kinds: some turn up two or three times.
+ */
+const DUMP_SIZE = {
+  frames: 6,
+  axles: 4,
+  wheels: { kinds: 5, count: 11 },
+  junk: { kinds: 7, count: 10 },
+  silly: { kinds: 5, count: 7 },
+  wings: { kinds: 2, count: 4 },
+};
 
 const kindIs = (kind: PartKind) => (id: unknown): boolean => typeof id === 'string' && BY_ID.get(id)?.kind === kind;
 const sideMountsAre = (kind: PartKind, list: readonly { part: PartId }[] | undefined): boolean =>
@@ -385,15 +396,23 @@ export const catalogue: PartCatalogue = {
         .map((part) => part.id);
     const take = (kind: PartKind, count: number, label: string): PartId[] =>
       takeFrom(ALL.filter((part) => part.kind === kind), count, label);
+    /** A few kinds, one of each, then extra copies at random until there are `count` things. */
+    const copies = (parts: readonly PartInfo[], size: { kinds: number; count: number }, label: string): PartId[] => {
+      const kinds = takeFrom(parts, size.kinds, label);
+      const more = rng.fork(`${label}-copies`);
+      const out = [...kinds];
+      while (kinds.length && out.length < size.count) out.push(more.pick(kinds));
+      return more.shuffle(out);
+    };
     // Useful ballast and plain rubbish are drawn separately, so every pile has both, then mixed up.
-    const ballast = takeFrom(JUNK.filter((part) => !part.stats.silly), DUMP_SIZE.junk, 'junk');
-    const rubbish = takeFrom(JUNK.filter((part) => part.stats.silly), DUMP_SIZE.silly, 'silly');
+    const ballast = copies(JUNK.filter((part) => !part.stats.silly), DUMP_SIZE.junk, 'junk');
+    const rubbish = copies(JUNK.filter((part) => part.stats.silly), DUMP_SIZE.silly, 'silly');
     return {
       frames: take('frame', DUMP_SIZE.frames, 'frames'),
       axles: take('axle', DUMP_SIZE.axles, 'axles'),
-      wheels: take('wheel', DUMP_SIZE.wheels, 'wheels'),
+      wheels: copies(ALL.filter((part) => part.kind === 'wheel'), DUMP_SIZE.wheels, 'wheels'),
       junk: rng.fork('junk-mix').shuffle([...ballast, ...rubbish]),
-      wings: take('wing', DUMP_SIZE.wings, 'wings'),
+      wings: copies(ALL.filter((part) => part.kind === 'wing'), DUMP_SIZE.wings, 'wings'),
     };
   },
   isValid: (build) =>

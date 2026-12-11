@@ -165,14 +165,20 @@ export interface Attachment {
   rotation: [number, number, number, number];
 }
 
-/** The random pile of parts offered in one build phase. */
+/**
+ * The random pile of parts offered in one build phase. Every entry is one
+ * physical thing that can be used once. Wheels, junk and wings often come as
+ * several copies of the same part (the same id more than once); frames and
+ * axles are all different.
+ */
 export interface JunkDump {
   frames: PartId[];
   axles: PartId[];
+  /** Always enough to fill the four corners. */
   wheels: PartId[];
-  /** Loose objects that can be glued on. Each can be used any number of times. */
+  /** Loose objects that can be glued on. */
   junk: PartId[];
-  /** Planks and the like that mount on the sides as stabilisers. Reusable, like junk. */
+  /** Planks and the like that mount on the sides as stabilisers. */
   wings: PartId[];
 }
 
@@ -481,7 +487,9 @@ export interface GameApi {
   startBuild(): void;
   /**
    * Put a part from the dump into its slot (replaces what was there). A
-   * wheel goes onto all four corners at once; use `mountWheel` for one.
+   * wheel goes onto the first bare corner; use `mountWheel` to choose one.
+   * Each wheel, plank and piece of junk in the dump is used once: a second
+   * copy only goes on if the dump holds a second copy.
    */
   pickPart(id: PartId): void;
   /**

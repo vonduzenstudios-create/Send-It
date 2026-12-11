@@ -100,26 +100,39 @@ describe('the build session', () => {
     });
     game.startBuild();
     const session = game.build!;
-    const wheel = session.dump.wheels[0]!;
-    const wing = session.dump.wings[0]!;
+    const wheels = [...session.dump.wheels];
+    const wheel = wheels[4]!;
+    const count = (ids: readonly string[], id: string): number => ids.filter((other) => other === id).length;
+    const wings = [...session.dump.wings].sort((p, q) => count(session.dump.wings, q) - count(session.dump.wings, p));
+    const wing = wings[0]!;
     expect(session.dump.wings.length).toBeGreaterThanOrEqual(3);
     expect(game.mountWing(wing, 1, 0)).toBe(false); // no frame yet
     game.pickPart(session.dump.frames[0]!);
     expect(game.mountExtraWheel(wheel, 1, 0)).toBe(false); // no axle yet
     game.pickPart(session.dump.axles[0]!);
-    game.pickPart(wheel);
+    for (const id of wheels.slice(0, 4)) game.pickPart(id);
+    expect(session.ready).toBe(true);
     expect(game.mountExtraWheel('not-a-wheel', 1, 0)).toBe(false);
-    expect(game.mountExtraWheel(wheel, 1, 0)).toBe(true);
-    expect(game.mountExtraWheel(wheel, -1, 0)).toBe(true);
-    expect(game.mountExtraWheel(wheel, -1, 0.2)).toBe(true);
+    expect(game.mountExtraWheel(wheels[4]!, 1, 0)).toBe(true);
+    expect(game.mountExtraWheel(wheels[5]!, -1, 0)).toBe(true);
+    expect(game.mountExtraWheel(wheels[6]!, -1, 0.2)).toBe(true);
     game.removeExtraWheel();
     expect(game.mountWing(wheel, 1, 0)).toBe(false);
-    expect(game.mountWing(wing, 1, 0.1)).toBe(true);
-    expect(game.mountWing(wing, -1, 0.1)).toBe(true);
-    expect(game.mountWing(wing, -1, -0.3)).toBe(true);
+    expect(game.mountWing(wings[0]!, 1, 0.1)).toBe(true);
+    expect(game.mountWing(wings[1]!, -1, 0.1)).toBe(true);
+    expect(game.mountWing(wings[2]!, -1, -0.3)).toBe(true);
     game.removeWing(0);
     expect(session.selection.extraWheels).toHaveLength(2);
-    expect(session.selection.wings).toEqual([mount(wing, -1, 0.1), mount(wing, -1, -0.3)]);
+    expect(session.selection.wings).toEqual([mount(wings[1]!, -1, 0.1), mount(wings[2]!, -1, -0.3)]);
+
+    // Everything in the pile is used once: with every copy on, another is refused until one comes off.
+    const copies = count(session.dump.wings, wing);
+    const on = (): number => session.selection.wings.filter((w) => w.part === wing).length;
+    while (on() < copies) expect(game.mountWing(wing, 1, 0.5)).toBe(true);
+    expect(game.mountWing(wing, 1, 0.6)).toBe(false);
+    game.removeWing(session.selection.wings.findIndex((w) => w.part === wing));
+    expect(game.mountWing(wing, 1, 0.6)).toBe(true);
+    while (session.selection.wings.length > 2) game.removeWing();
     game.finishBuild();
     expect(game.state).toBe('run');
     expect(game.run!.build.extraWheels).toHaveLength(2);
@@ -141,10 +154,14 @@ describe('the catalogue', () => {
     for (let seed = 1; seed <= 30; seed++) {
       const dump = catalogue.dump(createRng(seed));
       const silly = dump.junk.filter((id) => JUNK.find((j) => j.id === id)!.stats.silly).length;
-      expect(silly).toBe(5);
-      expect(dump.junk.length - silly).toBe(8);
-      expect(new Set(dump.junk).size).toBe(dump.junk.length);
-      expect(dump.wings).toHaveLength(3);
+      expect(silly).toBe(7);
+      expect(dump.junk.length - silly).toBe(10);
+      expect(dump.wings).toHaveLength(4);
+      // Enough wheels for a vehicle and spares, with at least one kind turning up more than once.
+      expect(dump.wheels).toHaveLength(11);
+      expect(new Set(dump.wheels).size).toBeLessThan(dump.wheels.length);
+      expect(new Set(dump.frames).size).toBe(dump.frames.length);
+      expect(new Set(dump.axles).size).toBe(dump.axles.length);
     }
   });
 
