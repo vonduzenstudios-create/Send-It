@@ -96,7 +96,7 @@ async function bumpRig(build: VehicleBuild, lumpy: boolean) {
 
 describe('the bump rig', () => {
   it('makes a vehicle work its suspension over the lumps without leaving the ground', async () => {
-    const build = makeBuild('fridge', 'baseball-bat', 'pizza-pan', 'lawn-chair', 2);
+    const build = makeBuild('fridge', 'baseball-bat', 'pizza-pan', 2);
     const smooth = await bumpRig(build, false);
     const lumpy = await bumpRig(build, true);
     expect(smooth.heave).toBeLessThan(0.02);
@@ -108,8 +108,8 @@ describe('the bump rig', () => {
   }, 60_000);
 
   it('rides softer on squishy tyres than on rigid wheels', async () => {
-    const rigid = await bumpRig(makeBuild('fridge', 'baseball-bat', 'pizza-pan', 'lawn-chair', 2), true);
-    const squishy = await bumpRig(makeBuild('fridge', 'baseball-bat', 'bike-tire', 'lawn-chair', 2), true);
+    const rigid = await bumpRig(makeBuild('fridge', 'baseball-bat', 'pizza-pan', 2), true);
+    const squishy = await bumpRig(makeBuild('fridge', 'baseball-bat', 'bike-tire', 2), true);
     expect(squishy.heave).toBeLessThan(rigid.heave * 0.9);
   }, 60_000);
 });
