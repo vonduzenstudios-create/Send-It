@@ -15,7 +15,8 @@ import { OBSTACLE_SPECS, type ObstacleType } from '../src/track/layout';
 import type { Profile } from '../src/track/profile';
 import { createPropWorld } from '../src/track/props';
 
-const KINDS = Object.keys(OBSTACLE_SPECS) as ObstacleType[];
+// Road works are a whole stretch of road with its own test (roadwork.test.ts).
+const KINDS = (Object.keys(OBSTACLE_SPECS) as ObstacleType[]).filter((kind) => kind !== 'roadwork');
 
 async function rig(kind: ObstacleType, seed = 3, grade = 0) {
   const bus = createEventBus();

@@ -54,7 +54,7 @@ const scratch = new THREE.Vector3();
 // ---------------------------------------------------------------- drawing
 
 /** Several shapes as one geometry, each in its own flat colour, so a prop is a single draw. */
-function painted(parts: Array<[THREE.BufferGeometry, number]>): THREE.BufferGeometry {
+export function painted(parts: Array<[THREE.BufferGeometry, number]>): THREE.BufferGeometry {
   const tint = new THREE.Color();
   const pieces = parts.map(([geometry, color]) => {
     const piece = geometry.index ? geometry.toNonIndexed() : geometry;
@@ -71,16 +71,16 @@ function painted(parts: Array<[THREE.BufferGeometry, number]>): THREE.BufferGeom
   return merged;
 }
 
-const lathe = (points: Array<[number, number]>, segments = 8): THREE.BufferGeometry =>
+export const lathe = (points: Array<[number, number]>, segments = 8): THREE.BufferGeometry =>
   new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), segments);
-const at = (geometry: THREE.BufferGeometry, x: number, y: number, z: number): THREE.BufferGeometry => geometry.translate(x, y, z);
+export const at = (geometry: THREE.BufferGeometry, x: number, y: number, z: number): THREE.BufferGeometry => geometry.translate(x, y, z);
 
 /** The one material every painted prop shares. */
-const paint = (env: GadgetEnv): THREE.Material =>
+export const paint = (env: GadgetEnv): THREE.Material =>
   env.props.material('paint', () => new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.8 }));
 
 /** A prop's look: a model if `PROP_MODELS` names one, otherwise the painted geometry. */
-function look(env: GadgetEnv, name: string, size: [number, number, number], make: () => THREE.BufferGeometry, material?: THREE.Material): THREE.Object3D {
+export function look(env: GadgetEnv, name: string, size: [number, number, number], make: () => THREE.BufferGeometry, material?: THREE.Material): THREE.Object3D {
   const P = env.props;
   return env.ctx.assets.visual(PROP_MODELS[name] ?? null, () => P.mesh(P.geometry(name, make), material ?? paint(env)), { size, anchor: 'bottom' });
 }
@@ -111,7 +111,7 @@ const pinSpec = (env: GadgetEnv): PropSpec => ({
     ),
 });
 
-const coneSpec = (env: GadgetEnv): PropSpec => ({
+export const coneSpec = (env: GadgetEnv): PropSpec => ({
   kind: 'cone',
   material: 'plastic',
   points: PTS.cone,
@@ -296,7 +296,7 @@ const ballSpec = (env: GadgetEnv): PropSpec => ({
 });
 
 /** A small loose bit: rubbish out of a can, a piece of gnome, a shard of glass. It scores nothing and shrinks away. */
-const bitSpec = (env: GadgetEnv, kind: PropSpec['kind'], material: string, color: number, half: [number, number, number], look3d?: THREE.Material): PropSpec => ({
+export const bitSpec = (env: GadgetEnv, kind: PropSpec['kind'], material: string, color: number, half: [number, number, number], look3d?: THREE.Material): PropSpec => ({
   kind,
   material,
   points: 0,
@@ -317,7 +317,7 @@ const bitSpec = (env: GadgetEnv, kind: PropSpec['kind'], material: string, color
 
 // ---------------------------------------------------------------- placing
 
-interface Stage {
+export interface Stage {
   owner: object;
   /** Where a prop stands at (x, world z), `lift` metres off the surface, turned `yaw` about its own upright. */
   stand(x: number, z: number, yaw?: number, lift?: number): { position: THREE.Vector3; rotation: THREE.Quaternion };
@@ -326,7 +326,7 @@ interface Stage {
   across(rng: Rng, half: number): number;
 }
 
-function stage(b: Base): Stage {
+export function stage(b: Base): Stage {
   const { profile, props, halfWidth } = b.env;
   const owner = {};
   b.offs.push(() => props.removeUntouched(owner));
@@ -350,7 +350,7 @@ function stage(b: Base): Stage {
 }
 
 /** Throw a handful of loose bits out from `from`, moving with `velocity`. */
-function scatter(b: Base, spec: PropSpec, count: number, from: THREE.Vector3 | { x: number; y: number; z: number }, velocity: { x: number; y: number; z: number }, spread: number, reach = 0.25): void {
+export function scatter(b: Base, spec: PropSpec, count: number, from: THREE.Vector3 | { x: number; y: number; z: number }, velocity: { x: number; y: number; z: number }, spread: number, reach = 0.25): void {
   for (let i = 0; i < count; i++) {
     const r = b.rng;
     b.env.props.add(
@@ -615,4 +615,5 @@ const glass: Builder = (b) => {
   };
 };
 
-export const OBSTACLES: Record<ObstacleType, Builder> = { pins, cones, cans, jello, boxes, gnomes, dominoes, balls, glass };
+/** Road works are built in construction.ts. */
+export const OBSTACLES: Record<Exclude<ObstacleType, 'roadwork'>, Builder> = { pins, cones, cans, jello, boxes, gnomes, dominoes, balls, glass };

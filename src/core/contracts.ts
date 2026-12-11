@@ -323,7 +323,26 @@ export type BodyTag =
   | { kind: 'prop'; prop: SmashKind };
 
 /** The loose things a vehicle can smash through. The track area may add more. */
-export type SmashKind = 'pin' | 'cone' | 'can' | 'jello' | 'box' | 'gnome' | 'domino' | 'ball' | 'glass' | 'pet' | 'tripline';
+export type SmashKind =
+  | 'pin'
+  | 'cone'
+  | 'can'
+  | 'jello'
+  | 'box'
+  | 'gnome'
+  | 'domino'
+  | 'ball'
+  | 'glass'
+  // Road works
+  | 'sign'
+  | 'barricade'
+  | 'post'
+  | 'barrow'
+  | 'potty'
+  | 'tape'
+  // Pets and troll kids
+  | 'pet'
+  | 'tripline';
 
 // ---------------------------------------------------------------- track  (src/track)
 
