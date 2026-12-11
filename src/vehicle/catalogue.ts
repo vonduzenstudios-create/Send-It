@@ -98,6 +98,11 @@ export interface WheelStats {
   lumps?: [number, number];
   /** Where the mass is: 0.5 for a solid disc, 1 for a hoop. Hoops take longer to spin up. */
   hoop: number;
+  /**
+   * How hard a knock it takes to break it off during a run, in g (see `breakStrength`), when it is
+   * an extra wheel; the four corner wheels never come off. Leave it out for the usual figure.
+   */
+  breakAt?: number;
 }
 
 export interface JunkStats {
@@ -113,6 +118,11 @@ export interface JunkStats {
   dragArea?: number;
   /** Rubbish that is only there to be dug through and laughed at: next to no weight, no use. Only changes how the pile is mixed. */
   silly?: boolean;
+  /**
+   * How hard a knock it takes to break it off the vehicle during a run, in g (see `breakStrength`).
+   * Leave it out for the usual figure for this kind of part.
+   */
+  breakAt?: number;
 }
 
 /**
@@ -136,6 +146,36 @@ export interface WingStats {
   restitution: number;
   /** How much of its area catches the air, 0 (a ladder, mostly holes) to 1 (a solid board). */
   solidity: number;
+  /**
+   * How hard a knock it takes to break it off the vehicle during a run, in g (see `breakStrength`).
+   * Leave it out for the usual figure for this kind of part.
+   */
+  breakAt?: number;
+}
+
+/**
+ * Break strength. Wings, extra wheels and glued junk can be knocked off during a run; the
+ * frame, the axles and the four corner wheels never are. The figure is the knock it takes,
+ * measured as the deceleration of the whole vehicle in g: a hit taken on the part itself
+ * counts in full, a jolt to the rest of the vehicle reaches it weakened (see vehicle.ts).
+ * Knocks are sharp: rolling over rough ground is a few g, an ordinary hard landing 10 to 20,
+ * a real crash 30 to 50. No two pieces are stuck on equally well, so each vehicle varies
+ * these a little, piece by piece.
+ * Every part can set its own `breakAt`; these are the figures for parts that do not.
+ */
+export const DEFAULT_BREAK_AT = {
+  /** Bolted through a stub of axle. */
+  wheel: 24,
+  /** A long lever nailed on at one end. */
+  wing: 26,
+  /** Glue. */
+  junk: 24,
+  /** Light rubbish, barely stuck on. */
+  silly: 13,
+} as const;
+
+export function breakStrength(kind: 'wheel' | 'wing' | 'junk', stats: { breakAt?: number; silly?: boolean }): number {
+  return stats.breakAt ?? (kind === 'junk' && stats.silly ? DEFAULT_BREAK_AT.silly : DEFAULT_BREAK_AT[kind]);
 }
 
 type Part<K extends PartKind, S> = PartInfo & { kind: K; stats: S };
@@ -278,10 +318,10 @@ export const WHEELS: ReadonlyArray<Part<'wheel', WheelStats>> = [
   wheel('inner-tube', 'Inner Tube', { material: 'rubber',
     radius: 0.28, width: 0.14, mass: 3.5, grip: 1.2, bounce: 0.9, roll: 0.04, squish: 0.08, firmness: 5000, hoop: 0.9,
   }),
-  wheel('vinyl-record', 'Vinyl Record', { material: 'plastic',
+  wheel('vinyl-record', 'Vinyl Record', { material: 'plastic', breakAt: 15,
     radius: 0.15, width: 0.012, mass: 1.5, grip: 0.35, bounce: 0.02, roll: 0.016, squish: 0, hoop: 0.5,
   }),
-  wheel('cheese-wheel', 'Wheel of Cheese', { material: 'soft',
+  wheel('cheese-wheel', 'Wheel of Cheese', { material: 'soft', breakAt: 17,
     radius: 0.21, width: 0.12, mass: 14, grip: 0.8, bounce: 0.15, roll: 0.045, squish: 0.01, firmness: 40000, hoop: 0.5,
   }),
 ];
@@ -291,7 +331,7 @@ export const WHEELS: ReadonlyArray<Part<'wheel', WheelStats>> = [
 // weight high tips over, weight to one side pulls the vehicle that way.
 
 export const JUNK: ReadonlyArray<Part<'junk', JunkStats>> = [
-  junk('anvil', 'Anvil', { material: 'metal', half: [0.12, 0.11, 0.24], mass: 45, friction: 0.5, restitution: 0.05 }),
+  junk('anvil', 'Anvil', { material: 'metal', breakAt: 18, half: [0.12, 0.11, 0.24], mass: 45, friction: 0.5, restitution: 0.05 }),
   junk('bowling-ball', 'Bowling Ball', { material: 'plastic', half: [0.11, 0.11, 0.11], shape: 'ball', mass: 7, friction: 0.3, restitution: 0.3 }),
   junk('cinder-block', 'Cinder Block', { material: 'ceramic', half: [0.1, 0.1, 0.2], mass: 14, friction: 0.9, restitution: 0.05 }),
   junk('traffic-cone', 'Traffic Cone', { material: 'plastic',
@@ -299,14 +339,14 @@ export const JUNK: ReadonlyArray<Part<'junk', JunkStats>> = [
     half: [0.14, 0.25, 0.14], mass: 2, friction: 0.7, restitution: 0.5,
   }),
   junk('microwave', 'Microwave', { material: 'metal', half: [0.24, 0.15, 0.18], mass: 13, friction: 0.5, restitution: 0.15 }),
-  junk('watermelon', 'Watermelon', { material: 'soft', half: [0.14, 0.14, 0.14], shape: 'ball', mass: 8, friction: 0.5, restitution: 0.2 }),
+  junk('watermelon', 'Watermelon', { material: 'soft', breakAt: 16, half: [0.14, 0.14, 0.14], shape: 'ball', mass: 8, friction: 0.5, restitution: 0.2 }),
   junk('garden-gnome', 'Garden Gnome', { material: 'ceramic', half: [0.1, 0.2, 0.1], mass: 4, friction: 0.6, restitution: 0.2 }),
   junk('car-battery', 'Car Battery', { material: 'plastic', half: [0.13, 0.1, 0.09], mass: 18, friction: 0.6, restitution: 0.05 }),
-  junk('crt-tv', 'Old TV', { material: 'plastic', half: [0.22, 0.2, 0.22], mass: 20, friction: 0.5, restitution: 0.1 }),
+  junk('crt-tv', 'Old TV', { material: 'plastic', breakAt: 19, half: [0.22, 0.2, 0.22], mass: 20, friction: 0.5, restitution: 0.1 }),
   junk('dumbbell', 'Dumbbell', { material: 'metal', half: [0.2, 0.07, 0.07], mass: 10, friction: 0.6, restitution: 0.1 }),
   junk('rubber-duck', 'Rubber Duck', { material: 'rubber', half: [0.1, 0.1, 0.12], mass: 0.3, friction: 0.9, restitution: 0.8 }),
   junk('toaster', 'Toaster', { material: 'metal', half: [0.13, 0.1, 0.08], mass: 1.5, friction: 0.4, restitution: 0.2 }),
-  junk('patio-umbrella', 'Patio Umbrella', { material: 'soft', half: [0.45, 0.4, 0.45], mass: 4, friction: 0.6, restitution: 0.3, dragArea: 0.75 }),
+  junk('patio-umbrella', 'Patio Umbrella', { material: 'soft', breakAt: 14, half: [0.45, 0.4, 0.45], mass: 4, friction: 0.6, restitution: 0.3, dragArea: 0.75 }),
   // These five were seats once. Nobody sits down any more, so they are ballast like the rest.
   junk('lawn-chair', 'Lawn Chair', { material: 'plastic', half: [0.25, 0.3, 0.25], mass: 2.5, friction: 0.6, restitution: 0.3 }),
   junk('bucket', 'Upturned Bucket', { material: 'plastic', half: [0.16, 0.18, 0.16], mass: 0.8, friction: 0.6, restitution: 0.5 }),
@@ -325,7 +365,7 @@ export const JUNK: ReadonlyArray<Part<'junk', JunkStats>> = [
   junk('teddy-bear', 'Soggy Teddy Bear', { material: 'soft', silly: true, half: [0.13, 0.17, 0.1], mass: 0.9, friction: 0.9, restitution: 0 }),
   junk('tin-can', 'Tin Can', { material: 'metal', silly: true, half: [0.04, 0.055, 0.04], mass: 0.05, friction: 0.4, restitution: 0.4 }),
   junk('plunger', 'Plunger', { material: 'rubber', silly: true, half: [0.07, 0.25, 0.07], mass: 0.5, friction: 1, restitution: 0.3 }),
-  junk('pool-flamingo', 'Pool Flamingo', { material: 'rubber', silly: true, half: [0.3, 0.3, 0.4], mass: 0.6, friction: 0.8, restitution: 0.85, dragArea: 0.3 }),
+  junk('pool-flamingo', 'Pool Flamingo', { material: 'rubber', breakAt: 9, silly: true, half: [0.3, 0.3, 0.4], mass: 0.6, friction: 0.8, restitution: 0.85, dragArea: 0.3 }),
   junk('toilet-roll', 'Toilet Roll', { material: 'soft', silly: true, half: [0.055, 0.05, 0.055], mass: 0.1, friction: 0.7, restitution: 0.1 }),
   junk('lampshade', 'Lampshade', { material: 'soft', silly: true, half: [0.17, 0.14, 0.17], mass: 0.3, friction: 0.5, restitution: 0.2, dragArea: 0.08 }),
 ];
@@ -337,12 +377,12 @@ export const JUNK: ReadonlyArray<Part<'junk', JunkStats>> = [
 
 export const WINGS: ReadonlyArray<Part<'wing', WingStats>> = [
   wing('wood-plank', 'Plank of Wood', { material: 'wood', span: 0.9, chord: 0.2, thickness: 0.04, mass: 5, friction: 0.5, restitution: 0.2, solidity: 1 }),
-  wing('scaffold-board', 'Scaffold Board', { material: 'wood', span: 1.5, chord: 0.23, thickness: 0.045, mass: 10, friction: 0.5, restitution: 0.15, solidity: 1 }),
+  wing('scaffold-board', 'Scaffold Board', { material: 'wood', breakAt: 32, span: 1.5, chord: 0.23, thickness: 0.045, mass: 10, friction: 0.5, restitution: 0.15, solidity: 1 }),
   wing('fence-panel', 'Picket Fence', { material: 'wood', span: 0.95, chord: 0.7, thickness: 0.04, mass: 8, friction: 0.6, restitution: 0.2, solidity: 0.7 }),
   wing('ironing-board', 'Ironing Board', { material: 'metal', span: 1.15, chord: 0.34, thickness: 0.03, mass: 4.5, friction: 0.4, restitution: 0.3, solidity: 1 }),
-  wing('surfboard', 'Surfboard', { material: 'plastic', span: 1.6, chord: 0.5, thickness: 0.06, mass: 4, friction: 0.3, restitution: 0.4, solidity: 1 }),
+  wing('surfboard', 'Surfboard', { material: 'plastic', breakAt: 20, span: 1.6, chord: 0.5, thickness: 0.06, mass: 4, friction: 0.3, restitution: 0.4, solidity: 1 }),
   wing('ladder', 'Ladder', { material: 'metal', span: 1.8, chord: 0.38, thickness: 0.05, mass: 9, friction: 0.4, restitution: 0.3, solidity: 0.2 }),
-  wing('canoe-paddle', 'Canoe Paddle', { material: 'wood', span: 1.3, chord: 0.16, thickness: 0.03, mass: 1.2, friction: 0.4, restitution: 0.3, solidity: 0.5 }),
+  wing('canoe-paddle', 'Canoe Paddle', { material: 'wood', breakAt: 18, span: 1.3, chord: 0.16, thickness: 0.03, mass: 1.2, friction: 0.4, restitution: 0.3, solidity: 0.5 }),
 ];
 
 const ALL: ReadonlyArray<PartInfo> = [...FRAMES, ...AXLES, ...WHEELS, ...JUNK, ...WINGS];

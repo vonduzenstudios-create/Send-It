@@ -286,6 +286,8 @@ export interface VehicleModule extends System {
 export type BodyTag =
   | { kind: 'vehicle'; vehicle: Vehicle }
   | { kind: 'track' }
+  /** A piece that broke off a vehicle and is rolling around on its own. */
+  | { kind: 'debris'; partId: PartId }
   | { kind: 'gadget'; gadget: GadgetKind };
 
 // ---------------------------------------------------------------- track  (src/track)
@@ -307,6 +309,9 @@ export type GadgetKind =
   | 'barrel'
   | (string & {});
 
+/** How a track is dressed. Looks only; picked from the track seed. */
+export type TrackThemeId = 'toy' | 'paved' | 'dirt' | 'desert' | 'snow';
+
 /**
  * One run's track. Infinite, straight, never uphill. It must be a pure
  * function of its seed: the same seed gives the same surface and gadgets, no
@@ -314,6 +319,8 @@ export type GadgetKind =
  */
 export interface Track {
   readonly seed: number;
+  /** The road this track is dressed as (for matching weather, music or a label to it). Never changes how it drives. */
+  readonly theme: { readonly id: TrackThemeId; readonly name: string };
   readonly start: SpawnPoint;
   /** Half the drivable width in metres. */
   readonly halfWidth: number;

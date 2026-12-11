@@ -38,11 +38,13 @@ export const GADGET_TUNING = {
   conveyor: { beltSpeed: 20, grip: 4, maxAccel: 30 },
   trampoline: { bounce: 5.5, rebound: 0.5, forward: 4 },
   fan: { push: 12, lift: 0 },
-  cannon: { hold: 0.7, speed: [20, 26] as const, elevation: 0.22 },
+  /** A pipe `radius` across and `length` long; `mouth` is how far off its centre line still counts as lined up, `travel` the seconds spent inside, `shove` the sideways speed given to a vehicle that misses. */
+  cannon: { radius: 1.9, length: 8, mouth: 1.3, travel: 0.6, speed: [20, 26] as const, elevation: 0.14, shove: 7 },
   geyser: { lift: 26, forward: 10, duration: 1.0 },
   bumper: { forward: 4, minSpeed: 9, side: 3, up: 1 },
   slick: { push: 3, spin: 1.5, glide: 2.9 },
-  slingshot: { stretch: 0.4, brake: 6, keep: 0.7, fling: [12, 16] as const, up: 1 },
+  /** Thrown back up the track at `back` + `keep` of the arrival speed, at most `max`. `width` is the gap between the posts. */
+  slingshot: { width: 4.6, stretch: 0.4, brake: 6, back: 7, keep: 0.4, max: 16, up: 1.5 },
   barrel: { forward: 6, up: 1.5, radius: 8, fuse: 0.2, spin: 2 },
   /** Turns a wanted spin (rad/s) into a torque impulse: a rough radius of gyration squared, m². */
   spinInertia: 0.35,
@@ -476,64 +478,104 @@ const fan: Builder = (b) => {
   };
 };
 
-/** A huge cannon: swallows the vehicle, holds it for a beat, then fires it downhill. */
+/**
+ * A cannon pipe lying along one side of the track. Roll into the open end and it
+ * carries the vehicle through and fires it out of the far end. Miss the mouth and
+ * the pipe shoulders the vehicle aside into the open lane, so it only works for a
+ * vehicle that is lined up. It senses rather than blocks: a solid pipe stops a
+ * heavy vehicle dead.
+ */
 const cannon: Builder = (b) => {
   const T = GADGET_TUNING.cannon;
   const hw = b.env.halfWidth;
-  const aim = b.dir(0, Math.sin(T.elevation), Math.cos(T.elevation));
-  const barrelLength = 9;
+  const R = T.radius;
+  const side = b.rng.chance() ? 1 : -1;
+  const x = side * (hw - R - 0.3);
+  const mouthZ = 3;
+  const sin = Math.sin(T.elevation);
+  const cos = Math.cos(T.elevation);
+  const exitZ = mouthZ + cos * T.length;
+  const aim = b.dir(0, sin, cos);
+  /** Height of the middle of the pipe at `z`. */
+  const axisY = (z: number): number => R + ((z - mouthZ) / cos) * sin;
+
   const iron = b.own(new THREE.MeshStandardMaterial({ color: 0x3d4451, flatShading: true, side: THREE.DoubleSide }));
   const barrel = new THREE.Group();
-  barrel.position.set(0, 1.2 + (Math.sin(T.elevation) * barrelLength) / 2, 0.8 + (Math.cos(T.elevation) * barrelLength) / 2);
+  barrel.position.set(x, axisY(mouthZ) + (sin * T.length) / 2, mouthZ + (cos * T.length) / 2);
   barrel.rotation.x = Math.PI / 2 - T.elevation;
   b.group.add(barrel);
-  b.mesh(new THREE.CylinderGeometry(2.7, 3.2, barrelLength, 10, 1, true), iron, 0, 0, 0, barrel);
-  for (const [y, r, color] of [[barrelLength / 2, 2.8, 0xffd23f], [0, 3.05, 0x57606f], [-barrelLength / 2, 3.3, 0xffd23f]] as const) {
-    b.mesh(new THREE.TorusGeometry(r, 0.28, 5, 10), b.env.mat(color), 0, y, 0, barrel).rotation.x = Math.PI / 2;
+  // In the barrel's space +y runs from the mouth to the muzzle.
+  b.mesh(new THREE.CylinderGeometry(R, R, T.length, 12, 1, true), iron, 0, 0, 0, barrel);
+  b.mesh(new THREE.CylinderGeometry(R, R + 0.7, 1.2, 12, 1, true), iron, 0, -T.length / 2 - 0.6, 0, barrel);
+  for (const [y, r, color] of [[T.length / 2, R + 0.05, 0xffd23f], [0, R + 0.05, 0x57606f], [-T.length / 2, R + 0.05, 0x57606f], [-T.length / 2 - 1.2, R + 0.75, 0xffd23f]] as const) {
+    b.mesh(new THREE.TorusGeometry(r, 0.22, 5, 12), b.env.mat(color), 0, y, 0, barrel).rotation.x = Math.PI / 2;
   }
-  for (const side of [-1, 1]) {
-    const wheel = b.mesh(new THREE.CylinderGeometry(2.2, 2.2, 0.6, 10), b.env.mat(0x8d5524), side * (hw - 0.1), 2.2, 2.6);
-    wheel.rotation.z = Math.PI / 2;
-    b.mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.8, 8), b.env.mat(0xffd23f), side * (hw - 0.1), 2.2, 2.6).rotation.z = Math.PI / 2;
+  // Trestles under the raised end, and arrows on the ground leading into the mouth.
+  for (const z of [mouthZ + T.length * 0.45, mouthZ + T.length * 0.9]) {
+    const h = axisY(z) - R;
+    if (h > 0.1) b.box(R * 1.6, h, 0.5, 0x8d5524, x, h / 2, z);
   }
-  const loading = new Map<Vehicle, number>();
+  const arrows = [0, 1].map((i) => chevron(b, T.mouth * 2, 0xffd23f, b.group, i * 1.3));
+  for (const arrow of arrows) arrow.position.x = x;
+
+  const loaded = new Map<Vehicle, number>();
   const cooling = new Map<Vehicle, number>();
+  const push = new THREE.Vector3();
   let recoil = 0;
+  let time = 0;
   return {
     fixedUpdate(dt, vehicles) {
       for (const vehicle of vehicles) {
         const cool = cooling.get(vehicle) ?? 0;
         if (cool > 0) cooling.set(vehicle, cool - dt);
-        const left = loading.get(vehicle);
-        if (left !== undefined) {
-          // Hold everything still inside the barrel.
-          for (const body of vehicle.bodies) {
-            body.setLinvel(ZERO, true);
-            body.setAngvel(ZERO, true);
-          }
-          if (left > dt) {
-            loading.set(vehicle, left - dt);
+        const p = b.local(vehicle.position(), scratch);
+        const dx = p.x - x;
+        const inside = loaded.get(vehicle);
+        if (inside !== undefined) {
+          if (p.z < exitZ && inside < T.travel * 2) {
+            // Carried up the middle of the pipe at a steady pace.
+            loaded.set(vehicle, inside + dt);
+            const pace = T.length / T.travel;
+            b.dir(-dx * 6, (axisY(p.z) - p.y) * 6 + sin * pace, cos * pace, push);
+            for (const body of vehicle.bodies) {
+              body.setLinvel({ x: push.x, y: push.y, z: push.z }, true);
+              body.setAngvel(ZERO, true);
+            }
             continue;
           }
-          loading.delete(vehicle);
+          loaded.delete(vehicle);
           cooling.set(vehicle, 2.5);
-          kick(vehicle, aim.clone().multiplyScalar(b.rng.range(...T.speed)));
-          spin(vehicle, b.dir(b.rng.range(-2, 2), b.rng.range(-1, 1), b.rng.range(-3, 3)));
+          const speed = b.rng.range(...T.speed);
+          for (const body of vehicle.bodies) body.setLinvel({ x: aim.x * speed, y: aim.y * speed, z: aim.z * speed }, true);
+          spin(vehicle, b.dir(b.rng.range(-1, 1), b.rng.range(-0.5, 0.5), b.rng.range(-1, 1)));
           b.emit(vehicle.position());
-          const muzzle = b.point(0, 1.2 + Math.sin(T.elevation) * barrelLength, 0.8 + Math.cos(T.elevation) * barrelLength);
+          const muzzle = b.point(x, axisY(exitZ), exitZ);
           b.env.fx.burst(muzzle, { color: 0xff7b00, count: 10, speed: 12, size: 0.9 });
           b.env.fx.burst(muzzle, { color: 0xdddddd, count: 10, speed: 6, size: 1.2, life: 1.4 });
           recoil = 1;
           continue;
         }
-        if (cool > 0) continue;
-        const p = b.local(vehicle.position(), scratch);
-        if (Math.abs(p.x) < hw && p.z > 0.5 && p.z < 4 && p.y > -1 && p.y < 3.5) loading.set(vehicle, T.hold);
+        if (cool > 0 || p.y < -1 || p.y > R * 2 + 0.3) continue;
+        const linedUp = Math.abs(dx) < T.mouth;
+        if (linedUp && p.z > mouthZ - 1 && p.z < mouthZ + 1.5 && b.along(vehicle) > 0.2) {
+          loaded.set(vehicle, 0);
+          continue;
+        }
+        // Not lined up: shouldered aside, towards the open lane.
+        const reach = R + 1;
+        if (p.z < 0 || p.z > exitZ + 0.6 || Math.abs(dx) > reach || (linedUp && p.z < mouthZ + 1.5)) continue;
+        const depth = Math.min(1, Math.max(0.3, (reach + side * dx) / reach));
+        const v = vehicle.velocity();
+        const sideways = -side * (v.x * b.dir(1, 0, 0, push).x + v.y * push.y + v.z * push.z);
+        const want = T.shove * depth - sideways;
+        if (want > 0) kick(vehicle, b.dir(-side * Math.min(want, 40 * dt), 0, 0, push));
       }
     },
     update(dt) {
+      time += dt;
       recoil = Math.max(0, recoil - dt * 2.5);
-      barrel.scale.setScalar(1 + Math.sin(recoil * Math.PI) * 0.12);
+      barrel.scale.setScalar(1 + Math.sin(recoil * Math.PI) * 0.1);
+      arrows.forEach((arrow, i) => (arrow.position.z = (time * 2 + i * 1.3) % 2.6));
     },
   };
 };
@@ -686,63 +728,81 @@ const slick: Builder = (b) => {
   };
 };
 
-/** A giant slingshot band across the track: catches the vehicle, stretches, and flings it. */
+/**
+ * A slingshot band strung between two posts over part of the track. A vehicle that
+ * runs into it is caught, the band stretches, and it is thrown back up the track
+ * the way it came. One shot: the band hangs slack afterwards, so the vehicle can
+ * roll back down through the posts and a run cannot loop here for ever.
+ */
 const slingshot: Builder = (b) => {
   const T = GADGET_TUNING.slingshot;
   const hw = b.env.halfWidth;
-  const postX = hw + 0.5;
+  const half = T.width / 2;
+  const x = b.rng.range(-(hw - half - 0.6), hw - half - 0.6);
   const bandY = 1;
   const bandZ = 1;
   for (const side of [-1, 1]) {
-    const post = b.mesh(new THREE.CylinderGeometry(0.35, 0.5, 3.4, 7), b.env.mat(0x8d5524), side * postX, 1.7, bandZ);
+    const post = b.mesh(new THREE.CylinderGeometry(0.3, 0.45, 3.2, 7), b.env.mat(0x8d5524), x + side * half, 1.6, bandZ);
     post.rotation.z = -side * 0.12;
-    b.mesh(new THREE.IcosahedronGeometry(0.55, 0), b.env.mat(0xffd23f), side * (postX + 0.2), 3.5, bandZ);
+    b.mesh(new THREE.IcosahedronGeometry(0.5, 0), b.env.mat(0xffd23f), x + side * (half + 0.2), 3.3, bandZ);
   }
   const rubber = b.env.mat(0xe84545);
   const bands = [-1, 1].map((side) => ({ side, mesh: b.mesh(new THREE.BoxGeometry(0.22, 0.4, 1), rubber) }));
-  const pouch = new THREE.Vector3(0, bandY, bandZ);
+  const pouch = new THREE.Vector3(x, bandY, bandZ);
   const rest = pouch.clone();
+  const from = new THREE.Vector3();
+  const span = new THREE.Vector3();
   const layBands = (): void => {
     for (const { side, mesh } of bands) {
-      const from = new THREE.Vector3(side * postX, bandY, bandZ);
-      const span = pouch.clone().sub(from);
+      from.set(x + side * half, bandY, bandZ);
+      span.copy(pouch).sub(from);
       mesh.position.copy(from).addScaledVector(span, 0.5);
       mesh.scale.z = Math.max(0.01, span.length());
       mesh.quaternion.setFromUnitVectors(Z_AXIS, span.normalize());
     }
   };
   layBands();
-  const held = new Map<Vehicle, { time: number; speed: number }>();
-  const cooling = new Map<Vehicle, number>();
+  let held: { vehicle: Vehicle; time: number; speed: number } | null = null;
+  let spent = false;
+  /** Seconds since the shot, for the band's whip back. */
+  let since = 0;
   return {
     fixedUpdate(dt, vehicles) {
+      if (spent) return;
       for (const vehicle of vehicles) {
-        const cool = cooling.get(vehicle) ?? 0;
-        if (cool > 0) cooling.set(vehicle, cool - dt);
         const p = b.local(vehicle.position(), scratch);
-        const state = held.get(vehicle);
-        if (!state) {
-          if (cool <= 0 && Math.abs(p.x) < hw && p.z > bandZ && p.z < bandZ + 2.5 && p.y > -1 && p.y < 3) {
-            held.set(vehicle, { time: 0, speed: Math.max(0, b.along(vehicle)) });
-          }
+        if (!held) {
+          const speed = b.along(vehicle);
+          if (speed > 0.5 && Math.abs(p.x - x) < half - 0.2 && p.z > bandZ && p.z < bandZ + 2.5 && p.y > -1 && p.y < 3) held = { vehicle, time: 0, speed };
           continue;
         }
-        state.time += dt;
+        if (held.vehicle !== vehicle) continue;
+        held.time += dt;
         pouch.set(p.x, Math.max(0.4, p.y), p.z + 1);
-        if (state.time < T.stretch) {
+        const speed = b.along(vehicle);
+        if (held.time < T.stretch && speed > 0.5) {
           // The band takes the speed away ...
-          kick(vehicle, b.dir(0, 0, -b.along(vehicle) * Math.min(1, T.brake * dt)));
+          kick(vehicle, b.dir(0, 0, -speed * Math.min(1, T.brake * dt)));
           continue;
         }
-        // ... and gives it back with interest.
-        held.delete(vehicle);
-        cooling.set(vehicle, 2);
-        kick(vehicle, b.dir(0, T.up, Math.min(GADGET_TUNING.topSpeed, state.speed * T.keep + b.rng.range(...T.fling))));
+        // ... and sends the vehicle back where it came from.
+        const back = Math.min(T.max, T.back + held.speed * T.keep);
+        kick(vehicle, b.dir(0, T.up, -speed - back));
         b.emit(vehicle.position());
+        held = null;
+        spent = true;
+        // Snapped: from now on it lies limp on the ground between the posts.
+        rest.set(x, 0.22, bandZ + 0.5);
+        return;
       }
     },
     update(dt) {
-      if (held.size === 0) pouch.lerp(rest, Math.min(1, dt * 14));
+      if (spent) {
+        since += dt;
+        // Whips back past the posts, then settles.
+        if (since < 0.25) pouch.lerp(scratch.set(x, bandY, bandZ - 2.5), Math.min(1, dt * 20));
+        else pouch.lerp(rest, Math.min(1, dt * 6));
+      } else if (!held) pouch.lerp(rest, Math.min(1, dt * 14));
       layBands();
     },
   };

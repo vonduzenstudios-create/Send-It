@@ -43,6 +43,13 @@ export interface GameEvents {
   /** vehicle: all wheels left the ground / touched down again. */
   'vehicle:airborne': { position: Vec3 };
   'vehicle:landed': { position: Vec3; airTime: number };
+  /**
+   * vehicle: a piece was knocked off and is now loose debris. Only wings
+   * (`kind: 'wing'`), extra wheels (`'wheel'`) and glued junk (`'junk'`)
+   * break off; the frame, axles and four corner wheels never do. `mass` is
+   * in kg; `material` picks the sound, as for `vehicle:impact`.
+   */
+  'vehicle:break': { kind: PartKind; partId: PartId; position: Vec3; mass: number; material?: string };
 
   /** track: a gadget acted on the vehicle. */
   'gadget:trigger': { kind: GadgetKind; position: Vec3 };
