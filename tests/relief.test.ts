@@ -23,11 +23,14 @@ describe('road lumps', () => {
     const again = createRelief(5, createLayout(5, createProfile(5)), 5);
     let tallest = 0;
     let steepest = 0;
+    // Logs are meant to be sharp (log.ts): the rest of the road is checked around them.
+    const logs = layout.between(0, 1600).filter((p) => p.kind === 'log');
     for (let z = -5; z < 1500; z += 0.37) {
       for (const x of [-4, -1.3, 0, 2.2, 4.5]) {
         const h = relief(x, z);
         expect(h).toBe(again(x, z));
         expect(h).toBeGreaterThanOrEqual(0);
+        if (logs.some((p) => Math.abs(z - (p.z + p.length / 2)) < 2.2)) continue;
         tallest = Math.max(tallest, h);
         steepest = Math.max(steepest, Math.abs(relief(x, z + 0.1) - h) / 0.1, Math.abs(relief(x + 0.1, z) - h) / 0.1);
       }
@@ -96,7 +99,7 @@ async function bumpRig(build: VehicleBuild, lumpy: boolean) {
 
 describe('the bump rig', () => {
   it('makes a vehicle work its suspension over the lumps without leaving the ground', async () => {
-    const build = makeBuild('fridge', 'baseball-bat', 'pizza-pan', 2);
+    const build = makeBuild('fridge', 'pizza-pan', 2);
     const smooth = await bumpRig(build, false);
     const lumpy = await bumpRig(build, true);
     expect(smooth.heave).toBeLessThan(0.02);
@@ -108,8 +111,8 @@ describe('the bump rig', () => {
   }, 60_000);
 
   it('rides softer on squishy tyres than on rigid wheels', async () => {
-    const rigid = await bumpRig(makeBuild('fridge', 'baseball-bat', 'pizza-pan', 2), true);
-    const squishy = await bumpRig(makeBuild('fridge', 'baseball-bat', 'bike-tire', 2), true);
+    const rigid = await bumpRig(makeBuild('fridge', 'pizza-pan', 2), true);
+    const squishy = await bumpRig(makeBuild('fridge', 'bike-tire', 2), true);
     expect(squishy.heave).toBeLessThan(rigid.heave * 0.9);
   }, 60_000);
 });

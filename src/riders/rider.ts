@@ -5,13 +5,14 @@
  */
 import * as THREE from 'three';
 import type { Mount, RiderSize } from './mount';
-import { RiderMotion } from './motion';
+import { MOTION_TUNING, RiderMotion } from './motion';
 import type { ChassisSample } from './motion';
 import { aimBone, middleJoint, twistBone } from './rig';
 import type { Rig } from './rig';
 
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
+const Z = new THREE.Vector3(0, 0, 1);
 
 const _hips = new THREE.Vector3();
 const _spine0 = new THREE.Vector3();
@@ -115,6 +116,9 @@ export class Rider {
     _q.setFromUnitVectors(_spine0, _spine).multiply(_q0);
     // Slid to one side: the body swings round the hands.
     _turn.setFromAxisAngle(_spine, (-1.6 * motion.offset.x) / size.height);
+    _q.premultiply(_turn);
+    // The player's lean: roll the body that way about the vehicle's long axis, a few degrees at most.
+    _turn.setFromAxisAngle(Z, motion.lean * MOTION_TUNING.leanRoll);
     _q.premultiply(_turn);
     this.body.quaternion.copy(_q);
     this.body.position.copy(rig.hips).multiplyScalar(this.scale).applyQuaternion(_q).negate().add(_hips);

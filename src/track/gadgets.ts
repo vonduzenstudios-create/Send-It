@@ -18,7 +18,10 @@ import type { Unsubscribe } from '../core/events';
 import { createRng } from '../core/rng';
 import type { Fx } from './fx';
 import type { GadgetType, Placement } from './layout';
+import { OBSTACLES } from './obstacles';
 import type { Profile } from './profile';
+import type { PropWorld } from './props';
+import { logShape } from './log';
 import { addSurface, samples } from './solid';
 
 /** Every number that decides how hard the toys push. Speeds in m/s, accelerations in m/s². */
@@ -35,13 +38,20 @@ export const GADGET_TUNING = {
   ramp: { height: [0.6, 1.0] as const, assist: 4, minSpeed: 11 },
   bump: { height: [0.45, 0.7] as const, minSpeed: 7 },
   dynamite: { forward: [10, 15] as const, up: [2.5, 4] as const, spin: 4 },
-  conveyor: { beltSpeed: 20, grip: 4, maxAccel: 30 },
+  /** A belt `width` wide in one lane. Drags you up to `beltSpeed`, holds you to the belt sideways and turns you to face down the track at `turn` rad/s per radian off. */
+  conveyor: { width: 3.4, beltSpeed: 30, grip: 4, maxAccel: 40, sideGrip: 5, turn: 5 },
   trampoline: { bounce: 5.5, rebound: 0.5, forward: 4 },
   fan: { push: 12, lift: 0 },
   /** A pipe `radius` across and `length` long; `mouth` is how far off its centre line still counts as lined up, `travel` the seconds spent inside, `shove` the sideways speed given to a vehicle that misses. */
   cannon: { radius: 1.9, length: 8, mouth: 1.3, travel: 0.6, speed: [20, 26] as const, elevation: 0.14, shove: 7 },
-  geyser: { lift: 26, forward: 10, duration: 1.0 },
+  /**
+   * Erupts for `duration` s. Over the vent (within `direct` m of its middle) the vehicle is thrown
+   * up at `launch` m/s; on the edge of the column (out to `reach` m) at `graze` m/s. `lift` holds it up while inside.
+   */
+  geyser: { launch: 19, graze: 7, direct: 1.5, reach: 3, lift: 10, forward: 8, duration: 1.6, wobble: 0.6 },
   bumper: { forward: 4, minSpeed: 9, side: 3, up: 1 },
+  /** How hard a straightening gadget turns a vehicle to face down the track: rad/s per radian off, and at most. */
+  straighten: { maxTurn: 7 },
   slick: { push: 3, spin: 1.5, glide: 2.9 },
   /** Thrown back up the track at `back` + `keep` of the arrival speed, at most `max`. `width` is the gap between the posts. */
   slingshot: { width: 4.6, stretch: 0.4, brake: 6, back: 7, keep: 0.4, max: 16, up: 1.5 },
@@ -55,6 +65,8 @@ export interface GadgetEnv {
   profile: Profile;
   root: THREE.Group;
   fx: Fx;
+  /** The loose props on this track (pins, cones ...). */
+  props: PropWorld;
   halfWidth: number;
   /** A shared flat-shaded material. Do not dispose it. */
   mat(color: number, emissive?: number): THREE.MeshStandardMaterial;
@@ -92,6 +104,30 @@ function spin(vehicle: Vehicle, w: THREE.Vector3): void {
   vehicle.applyTorqueImpulse({ x: w.x * k, y: w.y * k, z: w.z * k });
 }
 
+const _q = new THREE.Quaternion();
+const _f = new THREE.Vector3();
+const _c = new THREE.Vector3();
+
+/**
+ * Turn the vehicle about the track's "up" so its nose points down the track,
+ * at `rate` rad/s for every radian it is off (a vehicle going backwards is
+ * spun right round). Only the yaw is touched; pitch and roll are left alone.
+ */
+function straighten(b: Base, vehicle: Vehicle, rate: number): void {
+  const body = vehicle.chassis;
+  const r = body.rotation();
+  const nose = _f.set(0, 0, 1).applyQuaternion(_q.set(r.x, r.y, r.z, r.w));
+  nose.addScaledVector(b.up, -nose.dot(b.up));
+  if (nose.lengthSq() < 1e-4) return;
+  nose.normalize();
+  const off = Math.atan2(_c.crossVectors(nose, b.forward).dot(b.up), nose.dot(b.forward));
+  const { maxTurn } = GADGET_TUNING.straighten;
+  const want = Math.max(-maxTurn, Math.min(maxTurn, off * rate));
+  const w = body.angvel();
+  const change = want - (w.x * b.up.x + w.y * b.up.y + w.z * b.up.z);
+  body.setAngvel({ x: w.x + b.up.x * change, y: w.y + b.up.y * change, z: w.z + b.up.z * change }, true);
+}
+
 /** A solid whose side view is the polygon `points` ([z, y] pairs), `width` wide, centred on x = 0. */
 function prismGeometry(points: Array<[number, number]>, width: number): THREE.BufferGeometry {
   const shape = new THREE.Shape(points.map(([z, y]) => new THREE.Vector2(z, y)));
@@ -102,7 +138,7 @@ function prismGeometry(points: Array<[number, number]>, width: number): THREE.Bu
 }
 
 /** A gadget's tilted space, its fixed body and the helpers every toy uses. */
-function createBase(env: GadgetEnv, placement: Placement) {
+export function createBase(env: GadgetEnv, placement: Placement) {
   const { world } = env.ctx.physics;
   const y0 = env.profile.heightAt(placement.z);
   const y1 = env.profile.heightAt(placement.z + placement.length);
@@ -113,7 +149,7 @@ function createBase(env: GadgetEnv, placement: Placement) {
   const up = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
 
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(origin.x, origin.y, origin.z).setRotation(quat));
-  body.userData = { kind: 'gadget', gadget: placement.kind } satisfies BodyTag;
+  body.userData = { kind: 'gadget', gadget: placement.kind as GadgetType } satisfies BodyTag;
   const group = new THREE.Group();
   group.name = `gadget-${placement.kind}`;
   group.position.copy(origin);
@@ -148,7 +184,7 @@ function createBase(env: GadgetEnv, placement: Placement) {
       const { easeFrom, topSpeed } = GADGET_TUNING;
       return push * Math.min(1, Math.max(0, (topSpeed - this.along(vehicle)) / (topSpeed - easeFrom)));
     },
-    emit: (position: Vec3): void => env.ctx.bus.emit('gadget:trigger', { kind: placement.kind, position }),
+    emit: (position: Vec3): void => env.ctx.bus.emit('gadget:trigger', { kind: placement.kind as GadgetType, position }),
     mesh(geometry: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0, parent: THREE.Object3D = group): THREE.Mesh {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(x, y, z);
@@ -175,8 +211,8 @@ function createBase(env: GadgetEnv, placement: Placement) {
   };
 }
 
-type Base = ReturnType<typeof createBase>;
-type Builder = (b: Base) => Omit<Gadget, 'placement' | 'dispose'> | void;
+export type Base = ReturnType<typeof createBase>;
+export type Builder = (b: Base) => Omit<Gadget, 'placement' | 'dispose'> | void;
 
 /** True the first step a vehicle is inside; false while it stays or is out. */
 function entering(): (vehicle: Vehicle, inside: boolean) => boolean {
@@ -358,33 +394,49 @@ const dynamite: Builder = (b) => {
   };
 };
 
-/** A fast conveyor belt: drags anything touching it up to belt speed. */
+/**
+ * A fast conveyor belt down one lane. Only a vehicle lucky enough to roll onto
+ * it gets the ride: it is dragged up to belt speed, held to the belt and
+ * turned to face straight down the track, however it arrived.
+ */
 const conveyor: Builder = (b) => {
   const T = GADGET_TUNING.conveyor;
   const length = b.placement.length;
-  const width = b.env.halfWidth * 2 - 1.2;
-  b.box(width, 0.08, length, 0x2f3542, 0, 0.04, length / 2);
-  for (const side of [-1, 1]) b.box(0.35, 0.4, length + 0.6, 0xe84545, (side * (width + 0.35)) / 2, 0.2, length / 2);
+  const width = T.width;
+  const x = b.rng.range(-1, 1) * (b.env.halfWidth - width / 2 - 0.5);
+  const belt = new THREE.Group();
+  belt.position.x = x;
+  b.group.add(belt);
+  b.box(width, 0.08, length, 0x2f3542, 0, 0.04, length / 2, belt);
+  for (const side of [-1, 1]) b.box(0.3, 0.3, length + 0.6, 0xe84545, (side * (width + 0.3)) / 2, 0.15, length / 2, belt);
   for (const z of [0, length]) {
-    const roller = b.mesh(new THREE.CylinderGeometry(0.3, 0.3, width, 8), b.env.mat(0x9aa5b1), 0, 0, z);
+    const roller = b.mesh(new THREE.CylinderGeometry(0.25, 0.25, width, 8), b.env.mat(0x9aa5b1), 0, 0, z, belt);
     roller.rotation.z = Math.PI / 2;
   }
-  const stripes = Array.from({ length: 9 }, (_, i) => chevron(b, width * 0.8, 0xf9f871, b.group, i * 2));
+  const stripes = Array.from({ length: 9 }, (_, i) => chevron(b, width * 0.8, 0xf9f871, belt, i * 2));
   const enter = entering();
+  const across = new THREE.Vector3();
   let travel = 0;
   return {
     fixedUpdate(dt, vehicles) {
       for (const vehicle of vehicles) {
         const p = b.local(vehicle.position(), scratch);
-        const inside = Math.abs(p.x) < width / 2 + 0.5 && p.z > 0 && p.z < length && p.y > -1 && p.y < 1.5;
+        const dx = p.x - x;
+        const inside = Math.abs(dx) < width / 2 + 0.3 && p.z > 0 && p.z < length && p.y > -1 && p.y < 1.5;
         if (enter(vehicle, inside)) b.emit(vehicle.position());
         if (!inside) continue;
         const accel = Math.min(T.maxAccel, (T.beltSpeed - b.along(vehicle)) * T.grip);
-        if (accel > 0) kick(vehicle, b.dir(0, 0, accel * dt));
+        const v = vehicle.velocity();
+        b.dir(1, 0, 0, across);
+        const sideways = v.x * across.x + v.y * across.y + v.z * across.z;
+        // Held to the belt: sideways drift dies away, and a vehicle near an edge is drawn back to the middle.
+        const side = Math.max(-20, Math.min(20, (-sideways - dx * 2) * T.sideGrip)) * dt;
+        kick(vehicle, b.dir(side, 0, Math.max(0, accel) * dt));
+        straighten(b, vehicle, T.turn);
       }
     },
     update(dt) {
-      travel += dt * 9;
+      travel += dt * 12;
       stripes.forEach((stripe, i) => (stripe.position.z = 0.4 + ((travel + i * 2) % (length - 0.8))));
     },
   };
@@ -496,6 +548,9 @@ const cannon: Builder = (b) => {
   const cos = Math.cos(T.elevation);
   const exitZ = mouthZ + cos * T.length;
   const aim = b.dir(0, sin, cos);
+  /** Nose along the barrel, wheels down: how every vehicle leaves the pipe. */
+  const facing = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(b.dir(1, 0, 0), b.dir(0, cos, -sin), aim));
+  const turning = new THREE.Quaternion();
   /** Height of the middle of the pipe at `z`. */
   const axisY = (z: number): number => R + ((z - mouthZ) / cos) * sin;
 
@@ -541,13 +596,21 @@ const cannon: Builder = (b) => {
               body.setLinvel({ x: push.x, y: push.y, z: push.z }, true);
               body.setAngvel(ZERO, true);
             }
+            // Swung round to face out of the muzzle while it travels, whichever way it went in.
+            const r = vehicle.chassis.rotation();
+            turning.set(r.x, r.y, r.z, r.w).slerp(facing, Math.min(1, dt * 10));
+            vehicle.chassis.setRotation(turning, true);
             continue;
           }
           loaded.delete(vehicle);
           cooling.set(vehicle, 2.5);
           const speed = b.rng.range(...T.speed);
-          for (const body of vehicle.bodies) body.setLinvel({ x: aim.x * speed, y: aim.y * speed, z: aim.z * speed }, true);
-          spin(vehicle, b.dir(b.rng.range(-1, 1), b.rng.range(-0.5, 0.5), b.rng.range(-1, 1)));
+          // Fired straight: nose first, wheels down, no tumble.
+          vehicle.chassis.setRotation(facing, true);
+          for (const body of vehicle.bodies) {
+            body.setLinvel({ x: aim.x * speed, y: aim.y * speed, z: aim.z * speed }, true);
+            body.setAngvel(ZERO, true);
+          }
           b.emit(vehicle.position());
           const muzzle = b.point(x, axisY(exitZ), exitZ);
           b.env.fx.burst(muzzle, { color: 0xff7b00, count: 10, speed: 12, size: 0.9 });
@@ -580,7 +643,10 @@ const cannon: Builder = (b) => {
   };
 };
 
-/** A geyser: erupts as the vehicle arrives and carries it up and along on a column of water. */
+/**
+ * A geyser: erupts as the vehicle arrives. Roll right over the vent and the
+ * column throws it high into the air; clip the edge and it only gets a lift.
+ */
 const geyser: Builder = (b) => {
   const T = GADGET_TUNING.geyser;
   const x = b.rng.range(-2.5, 2.5);
@@ -606,18 +672,25 @@ const geyser: Builder = (b) => {
       for (const vehicle of vehicles) {
         const p = b.local(vehicle.position(), scratch);
         const dx = Math.abs(p.x - x);
-        if (erupting <= 0 && cooldown <= 0 && dx < 3.4 && p.z > ventZ - 7 && p.z < ventZ + 2 && p.y < 4) {
+        if (erupting <= 0 && cooldown <= 0 && dx < T.reach + 0.4 && p.z > ventZ - 5 && p.z < ventZ + 2 && p.y < 4) {
           erupting = T.duration;
           cooldown = T.duration + 2.5;
           pushed.clear();
         }
-        if (erupting > 0 && dx < 3 && Math.abs(p.z - ventZ) < 3 && p.y > -1 && p.y < 16) {
-          kick(vehicle, b.dir(0, T.lift * dt, b.ease(vehicle, T.forward) * dt));
+        if (erupting > 0 && dx < T.reach && Math.abs(p.z - ventZ) < 2.5 && p.y > -1 && p.y < 20) {
           if (!pushed.has(vehicle)) {
             pushed.add(vehicle);
-            spin(vehicle, b.dir(b.rng.range(-2, 2), b.rng.range(-2, 2), b.rng.range(-2, 2)));
+            // One big throw on the way in: full height over the vent, fading to a lift at the edge.
+            const centred = dx < T.direct ? 1 : 1 - (dx - T.direct) / (T.reach - T.direct);
+            const want = T.graze + (T.launch - T.graze) * (dx < T.direct ? 1 : centred * 0.4);
+            const v = vehicle.velocity();
+            const rising = v.x * b.up.x + v.y * b.up.y + v.z * b.up.z;
+            kick(vehicle, b.dir(0, Math.max(0, want - rising), 0));
+            spin(vehicle, b.dir(b.rng.range(-1, 1) * T.wobble, 0, b.rng.range(-1, 1) * T.wobble));
             b.emit(vehicle.position());
+            b.env.fx.burst(b.point(x, 0.5, ventZ), { color: 0xe6fbff, count: 14, speed: 10, size: 0.7, life: 1.2, up: 1 });
           }
+          kick(vehicle, b.dir(0, T.lift * dt, b.ease(vehicle, T.forward) * dt));
         }
       }
     },
@@ -625,31 +698,35 @@ const geyser: Builder = (b) => {
       column.visible = erupting > 0;
       if (erupting <= 0) return;
       const rise = Math.min(1, (T.duration - erupting) * 5) * Math.min(1, erupting * 4);
-      column.scale.set(1, 13 * rise + 0.01, 1);
-      column.position.y = (13 * rise) / 2;
+      column.scale.set(1, 18 * rise + 0.01, 1);
+      column.position.y = (18 * rise) / 2;
       spray -= dt;
       if (spray <= 0) {
         spray = 0.07;
-        b.env.fx.burst(b.point(x, 12 * rise + 0.5, ventZ), { color: 0xe6fbff, count: 3, speed: 6, size: 0.5, life: 0.8, up: 0.8 });
+        b.env.fx.burst(b.point(x, 17 * rise + 0.5, ventZ), { color: 0xe6fbff, count: 3, speed: 6, size: 0.5, life: 0.8, up: 0.8 });
       }
     },
   };
 };
 
 /**
- * Pinball bumpers: posts that punch whatever comes within reach sideways and onward. They sense
- * rather than block: a solid post stops a heavy vehicle dead, or pins it on a slope for good.
+ * A pinball bumper: one post standing somewhere on the track (now and then a
+ * pair) that punches whatever comes within reach sideways and onward. It
+ * senses rather than blocks: a solid post stops a heavy vehicle dead, or pins
+ * it on a slope for good.
  */
 const bumper: Builder = (b) => {
   const T = GADGET_TUNING.bumper;
   const hw = b.env.halfWidth;
-  const count = b.rng.int(3, 5);
+  const count = b.rng.chance(0.3) ? 2 : 1;
+  const first = b.rng.range(-1, 1) * (hw - 1.3);
   let clock = 0;
   const caps: Array<{ cap: THREE.Mesh; pulse: number }> = [];
   for (let i = 0; i < count; i++) {
     const z = b.placement.z + 1.5 + i * 2.6;
-    const side = i % 2 ? 1 : -1;
-    const at = b.local({ x: side * b.rng.range(1, hw - 1.3), y: b.env.profile.heightAt(z), z }, new THREE.Vector3());
+    // A second post stands off to one side of the first, leaving the rest of the track open.
+    const px = i === 0 ? first : first + (first > 0 ? -1 : 1) * b.rng.range(2.4, 3.2);
+    const at = b.local({ x: px, y: b.env.profile.heightAt(z), z }, new THREE.Vector3());
     const collider = b.env.ctx.physics.world.createCollider(
       RAPIER.ColliderDesc.cylinder(1, 1.5).setTranslation(at.x, at.y + 1, at.z).setSensor(true),
       b.body,
@@ -683,6 +760,36 @@ const bumper: Builder = (b) => {
       for (const entry of caps) {
         entry.pulse = Math.max(0, entry.pulse - dt * 4);
         entry.cap.scale.setScalar(1 + entry.pulse * 0.5);
+      }
+    },
+  };
+};
+
+/**
+ * A log lying half sunk across one lane. It is really there for the wheels
+ * (a tall, sharp lump in the road, see log.ts) but has no collider: a vehicle
+ * that hits it with one side thumps over, trips and twists, and rolls on.
+ */
+const log: Builder = (b) => {
+  const shape = logShape(b.placement, b.env.halfWidth);
+  const at = b.local({ x: shape.x, y: b.env.profile.heightAt(shape.z), z: shape.z }, new THREE.Vector3());
+  const radius = shape.height * 1.25;
+  const wood = new THREE.Group();
+  // Drawn standing a little proud of the lump the wheels feel, so it reads as a log from the camera.
+  wood.position.set(at.x, at.y + shape.height * 0.55, at.z);
+  wood.rotation.y = shape.yaw;
+  b.group.add(wood);
+  const lie = (mesh: THREE.Mesh): THREE.Mesh => ((mesh.rotation.z = Math.PI / 2), mesh);
+  lie(b.mesh(new THREE.CylinderGeometry(radius, radius * 1.08, shape.length, 7), b.env.mat(0x7a4a24), 0, 0, 0, wood));
+  for (const end of [-1, 1]) lie(b.mesh(new THREE.CylinderGeometry(radius * 0.92, radius * 0.92, 0.04, 7), b.env.mat(0xd9a066), (end * shape.length) / 2, 0, 0, wood));
+  // A broken-off branch stub, for character.
+  b.mesh(new THREE.CylinderGeometry(radius * 0.3, radius * 0.22, 0.45, 5), b.env.mat(0x6b3f1d), shape.length * 0.2, radius * 0.9, 0, wood);
+  const enter = entering();
+  return {
+    fixedUpdate(_dt, vehicles) {
+      for (const vehicle of vehicles) {
+        const p = b.local(vehicle.position(), scratch);
+        if (enter(vehicle, Math.abs(p.x - at.x) < shape.length / 2 + 0.8 && Math.abs(p.z - at.z) < 1 && p.y < 2.5)) b.emit(vehicle.position());
       }
     },
   };
@@ -866,10 +973,12 @@ const barrel: Builder = (b) => {
   };
 };
 
-const BUILDERS: Record<GadgetType, Builder> = { booster, ramp, bump, dynamite, conveyor, trampoline, fan, cannon, geyser, bumper, slick, slingshot, barrel };
+const BUILDERS: Record<GadgetType, Builder> = { booster, ramp, bump, dynamite, conveyor, trampoline, fan, cannon, geyser, bumper, log, slick, slingshot, barrel };
 
 export function buildGadget(env: GadgetEnv, placement: Placement): Gadget {
   const base = createBase(env, placement);
-  const behaviour = BUILDERS[placement.kind](base) ?? {};
+  // Looked up here, not when the file loads: obstacles.ts and this file import each other.
+  const builder = placement.kind in BUILDERS ? BUILDERS[placement.kind as GadgetType] : OBSTACLES[placement.kind as keyof typeof OBSTACLES];
+  const behaviour = builder(base) ?? {};
   return { placement, ...behaviour, dispose: () => base.dispose() };
 }

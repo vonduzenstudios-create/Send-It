@@ -167,11 +167,11 @@ function harness() {
 
 function playEverything(bus: EventBus): void {
   const position = { x: 0, y: 0, z: 0 };
-  const build = makeBuild('fridge', 'broom', 'toy-wheel', 1);
+  const build = makeBuild('fridge', 'toy-wheel', 1);
   bus.emit('ui:click', {});
   bus.emit('state:change', { from: 'menu', to: 'build' });
   bus.emit('build:start', { seconds: 20 });
-  for (const kind of ['frame', 'axle', 'wheel'] as const) bus.emit('build:pick', { kind, partId: 'x' });
+  for (const kind of ['frame', 'wheel'] as const) bus.emit('build:pick', { kind, partId: 'x' });
   bus.emit('build:attach', { partId: 'x', count: 1 });
   bus.emit('build:detach', { count: 0 });
   for (let remaining = 19; remaining >= 0; remaining--) bus.emit('build:tick', { remaining });
@@ -195,7 +195,7 @@ function playEverything(bus: EventBus): void {
   bus.emit('nudge:used', { remaining: 2, position });
   bus.emit('nudge:denied', {});
   bus.emit('camera:mode', { mode: 'free' });
-  bus.emit('run:end', { build, trackSeed: 1, distance: 400, duration: 30, topSpeed: 30, testRun: false });
+  bus.emit('run:end', { build, trackSeed: 1, distance: 400, duration: 30, topSpeed: 30, smash: 0, testRun: false });
   bus.emit('state:change', { from: 'run', to: 'results' });
   bus.emit('leaderboard:submit', { entryId: 'a', distance: 400, rank: 1 });
   bus.emit('state:change', { from: 'results', to: 'menu' });

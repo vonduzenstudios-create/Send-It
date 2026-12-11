@@ -38,6 +38,7 @@ export function createAudio(ctx: GameContext): AudioModule {
   let buildSeconds = game.settings.buildSeconds;
   let frameMaterial: Material = 'ground';
   let lastImpact = 0;
+  let lastSmash = 0;
   let nextBreak = 0;
   let resultsTimer: ReturnType<typeof setTimeout> | null = null;
   const gadgetLast = new Map<GadgetSound, number>();
@@ -195,6 +196,14 @@ export function createAudio(ctx: GameContext): AudioModule {
         lastImpact = now;
         const known = MATERIALS.includes(material as Material) ? (material as Material) : frameMaterial;
         s.impact(known, strength);
+      });
+    }),
+    bus.on('smash:score', ({ material, multiplier, shout }) => {
+      fx((s, e) => {
+        const now = e.now();
+        if (!shout && now - lastSmash < 0.045) return;
+        lastSmash = now;
+        s.smash(material, multiplier, Boolean(shout));
       });
     }),
     bus.on('vehicle:break', ({ material, mass }) => {

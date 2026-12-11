@@ -17,13 +17,17 @@ export type GadgetType =
   | 'cannon'
   | 'geyser'
   | 'bumper'
+  | 'log'
   | 'slick'
   | 'slingshot'
   | 'barrel';
 
+/** Loose things to smash through: see obstacles.ts. */
+export type ObstacleType = 'pins' | 'cones' | 'cans' | 'jello' | 'boxes' | 'gnomes' | 'dominoes' | 'balls' | 'glass';
+
 export interface Placement {
   index: number;
-  kind: GadgetType;
+  kind: GadgetType | ObstacleType;
   /** Where the gadget starts. */
   z: number;
   /** How much track it occupies. */
@@ -51,13 +55,39 @@ export const GADGET_SPECS: Record<GadgetType, Spec> = {
   fan: { flat: 3, steep: 1, length: 24, planar: false },
   cannon: { flat: 2.5, steep: 0, length: 13, planar: true },
   geyser: { flat: 2.5, steep: 0, length: 6, planar: true },
-  bumper: { flat: 2, steep: 2.5, length: 12, planar: false },
+  bumper: { flat: 2, steep: 2.5, length: 6, planar: false },
+  log: { flat: 2, steep: 2, length: 4, planar: true },
   slick: { flat: 1.5, steep: 2.5, length: 14, planar: true },
   slingshot: { flat: 1.5, steep: 0, length: 5, planar: true },
   barrel: { flat: 2, steep: 1.5, length: 30, planar: false },
 };
 
+/**
+ * Obstacles are extra: they are slotted in between the gadgets, from their
+ * own random stream, and never take a gadget's place.
+ */
+export const OBSTACLE_SPECS: Record<ObstacleType, Spec> = {
+  pins: { flat: 3, steep: 1, length: 5, planar: false },
+  cones: { flat: 2.5, steep: 2.5, length: 9, planar: false },
+  cans: { flat: 2, steep: 1.5, length: 4, planar: false },
+  jello: { flat: 1.6, steep: 0, length: 6, planar: true },
+  boxes: { flat: 2, steep: 1, length: 3, planar: false },
+  gnomes: { flat: 1.6, steep: 1, length: 3, planar: false },
+  dominoes: { flat: 1.6, steep: 0, length: 9, planar: true },
+  balls: { flat: 1.5, steep: 1.5, length: 4, planar: false },
+  glass: { flat: 1.2, steep: 0.8, length: 3, planar: false },
+};
+
+export const isObstacle = (kind: string): kind is ObstacleType => kind in OBSTACLE_SPECS;
+export const specOf = (kind: GadgetType | ObstacleType): Spec => (isObstacle(kind) ? OBSTACLE_SPECS[kind] : GADGET_SPECS[kind]);
+
 export const LAYOUT_TUNING = {
+  /** No obstacles before this (metres): the first drop is for getting going. */
+  obstaclesFrom: 60,
+  /** How likely an obstacle follows a gadget. */
+  obstacleChance: 0.6,
+  /** Clear track before and after an obstacle, in metres. */
+  obstacleGap: [3, 6] as const,
   /** First gadget (always a booster) sits here. */
   firstZ: 26,
   /** Clear track between gadgets, in metres ... */
@@ -76,6 +106,7 @@ export interface Layout {
 }
 
 const KINDS = Object.keys(GADGET_SPECS) as GadgetType[];
+const OBSTACLES = Object.keys(OBSTACLE_SPECS) as ObstacleType[];
 
 export function createLayout(seed: number, profile: Profile): Layout {
   const root = createRng(seed).fork('gadgets');
@@ -83,16 +114,49 @@ export function createLayout(seed: number, profile: Profile): Layout {
   const placements: Placement[] = [];
   let cursor = T.firstZ;
   let previous: GadgetType | null = null;
+  let previousObstacle: ObstacleType | null = null;
+  let gadgets = 0;
+
+  /** Slide forward off the curved blends, so it sits flush on the surface. */
+  const settle = (z: number, length: number): number => {
+    for (let tries = 0; tries < 12 && Math.abs(profile.gradeAt(z + length) - profile.gradeAt(z)) > T.maxBend; tries++) z += 4;
+    return z;
+  };
+
+  /** Maybe something to smash through, after the gadget that ends at `from`. Returns where the track is clear again. */
+  const addObstacle = (from: number, slot: number): number => {
+    const rng = root.fork(`obstacle-${slot}`);
+    if (from < T.obstaclesFrom || !rng.chance(T.obstacleChance)) return from;
+    let z = from + rng.range(...T.obstacleGap);
+    const steep = profile.gradeAt(z) > T.steepGrade;
+    const weight = (kind: ObstacleType): number => (steep ? OBSTACLE_SPECS[kind].steep : OBSTACLE_SPECS[kind].flat);
+    const choices = OBSTACLES.filter((kind) => kind !== previousObstacle && weight(kind) > 0);
+    let roll = rng.next() * choices.reduce((sum, kind) => sum + weight(kind), 0);
+    let kind = choices[choices.length - 1]!;
+    for (const choice of choices) {
+      roll -= weight(choice);
+      if (roll < 0) {
+        kind = choice;
+        break;
+      }
+    }
+    const spec = OBSTACLE_SPECS[kind];
+    if (spec.planar) z = settle(z, spec.length);
+    placements.push({ index: placements.length, kind, z, length: spec.length, seed: rng.int(0, 0x7fffffff) });
+    previousObstacle = kind;
+    return z + spec.length;
+  };
 
   const addNext = (): void => {
     const index = placements.length;
-    const rng = root.fork(`gadget-${index}`);
+    const slot = gadgets++;
+    const rng = root.fork(`gadget-${slot}`);
     const steep = profile.gradeAt(cursor) > T.steepGrade;
     const choices = KINDS.filter((kind) => kind !== previous && (steep ? GADGET_SPECS[kind].steep : GADGET_SPECS[kind].flat) > 0);
     const weights = choices.map((kind) => (steep ? GADGET_SPECS[kind].steep : GADGET_SPECS[kind].flat));
     let roll = rng.next() * weights.reduce((a, b) => a + b, 0);
-    let kind: GadgetType = index === 0 ? 'booster' : choices[choices.length - 1]!;
-    if (index > 0) {
+    let kind: GadgetType = slot === 0 ? 'booster' : choices[choices.length - 1]!;
+    if (slot > 0) {
       for (let i = 0; i < choices.length; i++) {
         roll -= weights[i]!;
         if (roll < 0) {
@@ -103,13 +167,14 @@ export function createLayout(seed: number, profile: Profile): Layout {
     }
     const spec = GADGET_SPECS[kind];
     let z = cursor;
-    if (spec.planar) {
-      // Slide forward off the curved blends, so it sits flush on the surface.
-      for (let tries = 0; tries < 12 && Math.abs(profile.gradeAt(z + spec.length) - profile.gradeAt(z)) > T.maxBend; tries++) z += 4;
-    }
+    if (spec.planar) z = settle(z, spec.length);
     placements.push({ index, kind, z, length: spec.length, seed: rng.int(0, 0x7fffffff) });
     previous = kind;
-    cursor = z + spec.length + rng.range(...T.gap) * (1 + z / T.gapGrowth);
+    // An obstacle goes into the gap after the gadget where it fits, so the gadgets stay as close together as they were.
+    const end = z + spec.length;
+    const next = end + rng.range(...T.gap) * (1 + z / T.gapGrowth);
+    const clear = addObstacle(end, slot);
+    cursor = clear > end ? Math.max(next, clear + T.obstacleGap[0]) : next;
   };
 
   return {

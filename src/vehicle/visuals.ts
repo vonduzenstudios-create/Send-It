@@ -7,8 +7,8 @@ import * as THREE from 'three';
 import { disposeObject, fitModel } from '../core/assets';
 import type { Assets } from '../core/assets';
 import type { Attachment, PartId } from '../core/contracts';
-import { axleStats, frameStats, junkStats, wheelStats, wingStats } from './catalogue';
-import type { AxleStats, PartModel, WheelStats, WingStats } from './catalogue';
+import { frameStats, junkStats, wheelStats, wingStats } from './catalogue';
+import type { AxleStats, JunkStats, PartModel, WheelStats, WingStats } from './catalogue';
 import { drawAxle, drawBoxed, drawSpring, drawWheel } from './draw';
 import type { Layout } from './layout';
 
@@ -25,6 +25,27 @@ export function wheelVisual(assets: Assets, id: PartId, wheel: WheelStats): THRE
   return assets.visual(wheel.model?.name ?? null, () => drawWheel(id, wheel), {
     size: [wheel.width, wheel.radius * 2, wheel.radius * 2],
     rotation: wheel.model?.rotation,
+  });
+}
+
+/** A piece of junk, centred on its box. The old axles are drawn as the sticks they are. */
+export function junkVisual(assets: Assets, id: PartId, junk: JunkStats): THREE.Group {
+  const radius = junk.rod;
+  if (radius === undefined) return boxedVisual(assets, id, junk.half, junk.model);
+  const draw = (): THREE.Object3D => {
+    const mesh = drawAxle(id, { radius }, junk.half[0] * 2);
+    // Some sticks hang off-centre (a broom's head): centre the drawing on the box the piece fills.
+    mesh.geometry.computeBoundingBox();
+    const middle = mesh.geometry.boundingBox!.getCenter(new THREE.Vector3());
+    mesh.position.sub(middle);
+    const holder = new THREE.Group();
+    holder.add(mesh);
+    return holder;
+  };
+  return assets.visual(junk.model?.name ?? null, draw, {
+    size: [junk.half[0] * 2, junk.half[1] * 2, junk.half[2] * 2],
+    rotation: junk.model?.rotation,
+    fit: junk.model?.fit,
   });
 }
 
@@ -63,16 +84,14 @@ export function partVisual(assets: Assets, id: PartId): THREE.Object3D {
   if (frame) return boxedVisual(assets, id, frame.half, frame.model);
   const wheel = wheelStats(id);
   if (wheel) return wheelVisual(assets, id, wheel);
-  const axle = axleStats(id);
-  if (axle) return axleVisual(assets, id, axle, 1.2);
   const junk = junkStats(id);
-  if (junk) return boxedVisual(assets, id, junk.half, junk.model);
+  if (junk) return junkVisual(assets, id, junk);
   const wing = wingStats(id);
   if (wing) return wingVisual(assets, id, wing);
   return new THREE.Group();
 }
 
-/** Frame and glued junk, in frame-local space. */
+/** Frame, glued junk and wings, in frame-local space. */
 export function bodyVisual(assets: Assets, layout: Layout, attachments: readonly Attachment[]): THREE.Group {
   const group = new THREE.Group();
   const frame = boxedVisual(assets, layout.frameId, layout.frame.half, layout.frame.model);
@@ -81,7 +100,7 @@ export function bodyVisual(assets: Assets, layout: Layout, attachments: readonly
   for (const attachment of attachments) {
     const junk = junkStats(attachment.part);
     if (!junk) continue;
-    const visual = boxedVisual(assets, attachment.part, junk.half, junk.model);
+    const visual = junkVisual(assets, attachment.part, junk);
     visual.name = 'junk';
     visual.position.fromArray(attachment.position);
     visual.quaternion.fromArray(attachment.rotation).normalize();
@@ -102,13 +121,13 @@ export function bodyVisual(assets: Assets, layout: Layout, attachments: readonly
 }
 
 export interface RunningGear {
-  /** Front and rear axle, children of the body group. Empty without an axle. */
+  /** An old build's front and rear axle, children of the body group. Empty for new builds. */
   axles: THREE.Group[];
   /** One per entry of `layout.wheels`, in the same order. */
   wheels: THREE.Group[];
   /** The coil spring above each wheel, in the same order as `wheels`. */
   springs: THREE.Object3D[];
-  /** The stub of axle an extra wheel sits on, in the same order as `wheels`; null for the corner wheels. */
+  /** The stub each wheel sits on, in the same order as `wheels`; null for an old build's corner wheels, which sit on its axles. */
   stubs: (THREE.Object3D | null)[];
 }
 
@@ -145,12 +164,13 @@ export function addRunningGear(assets: Assets, group: THREE.Group, layout: Layou
     group.add(spring);
     gear.springs.push(spring);
 
-    // An extra wheel gets its own short piece of the axle, from under the frame out to the wheel.
+    // Each wheel has its own short stub, from under the frame out to the wheel: a piece of an
+    // old build's axle for its extra wheels, plain steel on every new vehicle.
     let stub: THREE.Object3D | null = null;
-    if (mount.axleIndex < 0 && layout.axle && layout.axleId) {
+    if (mount.axleIndex < 0 || !layout.axleId) {
       const inner = Math.max(0, layout.frame.half[0] - 0.15);
       const outer = Math.abs(mount.x) + mount.wheel.width / 2 + 0.02;
-      stub = axleVisual(assets, layout.axleId, layout.axle, outer - inner);
+      stub = layout.axleId ? axleVisual(assets, layout.axleId, layout.axle, outer - inner) : new THREE.Group().add(drawAxle('stub', layout.axle, outer - inner));
       stub.name = 'axle';
       stub.position.set((mount.side * (inner + outer)) / 2, mount.y, mount.z);
       if (mount.side < 0) stub.rotation.y = Math.PI;
@@ -167,7 +187,7 @@ export function addRunningGear(assets: Assets, group: THREE.Group, layout: Layou
  * wheel is pushed up from full extension, by mount index.
  */
 export function poseRunningGear(gear: RunningGear, layout: Layout, lifts: readonly number[]): void {
-  const axleRadius = layout.axle?.radius ?? 0.03;
+  const axleRadius = layout.axle.radius;
   gear.axles.forEach((axle, axleIndex) => {
     // A solid axle: it sits on the line between its two wheel centres, so it tilts when one side rises.
     let left: number | null = null;
@@ -193,9 +213,9 @@ export function poseRunningGear(gear: RunningGear, layout: Layout, lifts: readon
       spring.scale.y = Math.max(0.01, spring.position.y - axleTop);
     });
   });
-  // Extra wheels: each stub simply rides up and down with its own wheel.
+  // Wheels on their own stubs: each simply rides up and down with its own wheel.
   layout.wheels.forEach((mount, i) => {
-    if (mount.axleIndex >= 0) return;
+    if (mount.axleIndex >= 0 && gear.axles.length) return;
     const y = mount.y + (lifts[mount.index] ?? 0);
     const stub = gear.stubs[i];
     if (stub) stub.position.y = y;

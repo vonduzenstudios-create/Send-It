@@ -1,4 +1,4 @@
-import type { CameraMode, GadgetKind, GameState, PartId, PartKind, RunResult, Settings, Vec3, VehicleBuild, WeatherKind } from './contracts';
+import type { CameraMode, GadgetKind, GameState, PartId, PartKind, RunResult, Settings, SmashKind, Vec3, VehicleBuild, WeatherKind } from './contracts';
 
 /**
  * Every event that crosses a module boundary. Modules react to each other
@@ -46,13 +46,21 @@ export interface GameEvents {
   /**
    * vehicle: a piece was knocked off and is now loose debris. Only wings
    * (`kind: 'wing'`), extra wheels (`'wheel'`) and glued junk (`'junk'`)
-   * break off; the frame, axles and four corner wheels never do. `mass` is
+   * break off; the frame and four corner wheels never do. `mass` is
    * in kg; `material` picks the sound, as for `vehicle:impact`.
    */
   'vehicle:break': { kind: PartKind; partId: PartId; position: Vec3; mass: number; material?: string };
 
   /** track: a gadget acted on the vehicle. */
   'gadget:trigger': { kind: GadgetKind; position: Vec3 };
+
+  /**
+   * track: something loose was smashed (a pin went down, a gnome shattered).
+   * `points` already includes the combo `multiplier`; core adds them up into
+   * `run.smash`. `material` picks the sound. `shout` is set for a special
+   * moment worth a banner ("STRIKE!").
+   */
+  'smash:score': { kind: SmashKind; points: number; multiplier: number; position: Vec3; material: string; shout?: string };
 
   /** nudge: a god-finger flick was spent. */
   'nudge:used': { remaining: number; position: Vec3 };
@@ -71,6 +79,11 @@ export interface GameEvents {
   'intro:end': { skipped: boolean };
   /** ui (or anyone): cut the intro short. */
   'intro:skip': Record<string, never>;
+  /**
+   * tilt: the player's lean changed (tilting the phone, or arrow keys / A-D).
+   * -1 full left .. +1 full right, as the player sees the screen. Smoothed; 0 outside a run.
+   */
+  'steer:lean': { lean: number };
 
   /** camera: mode switched. */
   'camera:mode': { mode: CameraMode };

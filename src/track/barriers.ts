@@ -23,7 +23,7 @@ const STRETCH = 22;
 /** Clear ground between the kerb and the barriers. */
 const KERB_GAP = 0.15;
 /** Gadgets with towers, posts or wheels at the side of the track: the barriers leave a gap for them. */
-const NEEDS_ROOM: ReadonlySet<GadgetType> = new Set<GadgetType>(['fan', 'slingshot', 'cannon', 'barrel', 'ramp', 'bump', 'conveyor', 'bumper']);
+const NEEDS_ROOM: ReadonlySet<GadgetType> = new Set<GadgetType>(['fan', 'slingshot', 'cannon', 'barrel', 'ramp', 'bump', 'bumper']);
 
 interface Prop {
   geometry: THREE.BufferGeometry;
@@ -182,7 +182,7 @@ export function createBarriers(env: BarrierEnv): Barriers {
     }
     const z0 = index * STRETCH;
     const z1 = z0 + STRETCH;
-    const busy = env.layout.between(z0 - 40, z1).filter((p) => NEEDS_ROOM.has(p.kind));
+    const busy = env.layout.between(z0 - 40, z1).filter((p) => NEEDS_ROOM.has(p.kind as GadgetType));
     const { geometry, height, halfX } = prop(run.prop);
     const tints = run.tints ?? [0xffffff];
     const wobble = run.wobble ?? 0;

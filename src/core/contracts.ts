@@ -59,6 +59,10 @@ export interface Settings {
   /** Silences everything without losing the two volume levels. */
   muted: boolean;
   cameraMode: CameraMode;
+  /** Tilt the phone (or hold arrow keys / A-D) to lean the rider and steer very gently. Default on. */
+  tiltSteer: boolean;
+  /** How little tilt gives a full lean: 1 is the default, 2 needs half the tilt. 0.25..3. */
+  tiltSensitivity: number;
   /** How much the graphics may cost. `auto` picks for the device and steps down if frames drop. */
   quality: GraphicsQuality;
 }
@@ -71,12 +75,13 @@ export type WeatherKind = 'clear' | 'sunset' | 'overcast' | 'rain' | 'storm' | '
 // ---------------------------------------------------------------- parts and builds
 
 /**
- * `axle` is what the wheels are mounted on (a rolling pin, a hockey stick):
- * it sets things like track width, flex and weight. `junk` is loose stuff
- * glued onto the frame for weight distribution. `wing` is a plank (or
- * something plank-like) sticking out of the side as a stabiliser.
+ * `junk` is loose stuff glued onto the vehicle for weight distribution
+ * (including the sticks that used to be axles: a rolling pin, a hockey
+ * stick). `wing` is a plank (or something plank-like) sticking out of the
+ * side as a stabiliser. There is no axle slot any more: wheels bolt
+ * straight onto the frame.
  */
-export type PartKind = 'frame' | 'axle' | 'wheel' | 'junk' | 'wing';
+export type PartKind = 'frame' | 'wheel' | 'junk' | 'wing';
 
 /** Stable, lowercase, `[a-z0-9-]+`. Stored in leaderboards: never rename one. */
 export type PartId = string;
@@ -102,8 +107,13 @@ export interface VehicleBuild {
   /** Format version. Bump only with a migration in core/build.ts. */
   v: 1;
   frame: PartId;
-  /** One axle type, used front and back. */
-  axle: PartId;
+  /**
+   * Old builds only. Vehicles once had an axle slot (rolling pin, broom...)
+   * that the wheels hung from; builds saved then keep it and still drive on
+   * it, so their scores replay. New builds never have it: their wheels bolt
+   * onto the frame, and the old axle parts are junk.
+   */
+  axle?: PartId;
   /**
    * The wheel type. With `wheelSet` absent it is used at all four corners;
    * otherwise it equals `wheelSet[0]` (kept so older readers still work).
@@ -115,13 +125,13 @@ export interface VehicleBuild {
    */
   wheelSet?: WheelSet;
   /**
-   * Wheels beyond the four corners, each on its own stub of the axle with
-   * its own suspension. Absent when there are none.
+   * Wheels beyond the four corners, each on its own stub with its own
+   * suspension. Absent when there are none.
    */
   extraWheels?: ExtraWheel[];
   /** Planks sticking out of the sides as stabilisers. Absent when there are none. */
   wings?: Wing[];
-  /** Junk glued onto the frame, in the order it was stuck on. May be empty. */
+  /** Junk glued onto the vehicle, in the order it was stuck on. May be empty. */
   attachments: Attachment[];
   /** Seeds per-vehicle variation (cosmetics, small tolerances). */
   seed: number;
@@ -156,7 +166,7 @@ export type ExtraWheel = SideMount;
 export type Wing = SideMount;
 
 /**
- * One piece of junk glued to the frame. The pose is in the frame's local
+ * One piece of junk glued to the vehicle. The pose is in the frame's local
  * space (origin at the frame's centre, axes as the world axes when the
  * vehicle sits level and points down the track).
  *
@@ -170,17 +180,22 @@ export interface Attachment {
   position: [number, number, number];
   /** Quaternion [x, y, z, w]. */
   rotation: [number, number, number, number];
+  /**
+   * Index of the earlier attachment this one is glued onto, when it was
+   * stuck on another piece of junk rather than the frame. Absent means the
+   * frame. Knock the piece underneath off and everything on it goes too.
+   */
+  on?: number;
 }
 
 /**
  * The random pile of parts offered in one build phase. Every entry is one
  * physical thing that can be used once. Wheels, junk and wings often come as
- * several copies of the same part (the same id more than once); frames and
- * axles are all different.
+ * several copies of the same part (the same id more than once); frames are
+ * all different.
  */
 export interface JunkDump {
   frames: PartId[];
-  axles: PartId[];
   /** Always enough to fill the four corners. */
   wheels: PartId[];
   /** Loose objects that can be glued on. */
@@ -196,7 +211,6 @@ export interface BuildSession {
   readonly seed: number;
   readonly selection: {
     frame: PartId | null;
-    axle: PartId | null;
     /** The wheel on the first filled corner, or null with no wheels on yet. */
     wheels: PartId | null;
     /** What is on each corner so far (see WheelSet for the order). */
@@ -209,7 +223,7 @@ export interface BuildSession {
   };
   /** Seconds left on the build timer. */
   readonly remaining: number;
-  /** True once a frame, an axle and all four wheels are on. */
+  /** True once a frame and all four wheels are on. */
   readonly ready: boolean;
 }
 
@@ -283,11 +297,12 @@ export interface VehicleModule extends System {
    */
   createBuildPreview(parts: {
     frame: PartId;
-    axle: PartId | null;
+    /** Old builds only (see VehicleBuild.axle). */
+    axle?: PartId | null;
     wheels: PartId | null;
     /** Per-corner wheels, when they differ. Wins over `wheels`. */
     wheelSet?: WheelSet;
-    /** Wheels beyond the four corners. Drawn once there is an axle. */
+    /** Wheels beyond the four corners. */
     extraWheels?: readonly ExtraWheel[];
     wings?: readonly Wing[];
     attachments: readonly Attachment[];
@@ -303,7 +318,12 @@ export type BodyTag =
   | { kind: 'track' }
   /** A piece that broke off a vehicle and is rolling around on its own. */
   | { kind: 'debris'; partId: PartId }
-  | { kind: 'gadget'; gadget: GadgetKind };
+  | { kind: 'gadget'; gadget: GadgetKind }
+  /** A loose thing on the track that is there to be smashed through (bowling pin, cone ...). */
+  | { kind: 'prop'; prop: SmashKind };
+
+/** The loose things a vehicle can smash through. The track area may add more. */
+export type SmashKind = 'pin' | 'cone' | 'can' | 'jello' | 'box' | 'gnome' | 'domino' | 'ball' | 'glass';
 
 // ---------------------------------------------------------------- track  (src/track)
 
@@ -319,6 +339,7 @@ export type GadgetKind =
   | 'cannon'
   | 'geyser'
   | 'bumper'
+  | 'log'
   | 'slick'
   | 'slingshot'
   | 'barrel'
@@ -452,6 +473,8 @@ export interface RunResult {
   duration: number;
   /** m/s */
   topSpeed: number;
+  /** Smash points: knocked-over pins, cones and the like. Just for fun; never saved or ranked. */
+  smash: number;
   /** True when this was someone's leaderboard vehicle taken for a spin. */
   testRun: boolean;
 }
@@ -467,6 +490,8 @@ export interface RunInfo {
   readonly launched: boolean;
   readonly distance: number;
   readonly speed: number;
+  /** Smash points so far. */
+  readonly smash: number;
   /** Set once the vehicle has stopped. */
   readonly result: RunResult | null;
 }
@@ -540,8 +565,8 @@ export interface GameApi {
   /**
    * Add a wheel beyond the four corners: on one side of the frame (`side`
    * -1 for -X, +1 for +X), `z` metres along it in the frame's local space.
-   * It gets its own stub of the chosen axle and its own suspension. Needs a
-   * frame and an axle; the four corners still decide `build.ready`. Returns
+   * It gets its own stub and its own suspension. Needs a frame; the four
+   * corners still decide `build.ready`. Returns
    * false if refused (wrong phase, not in the dump, or `MAX_EXTRA_WHEELS`).
    */
   mountExtraWheel(id: PartId, side: -1 | 1, z: number): boolean;
@@ -555,12 +580,14 @@ export interface GameApi {
   /** Take off the wing at `index` (omit for the most recent one). */
   removeWing(index?: number): void;
   /**
-   * Glue a piece of junk from the dump onto the frame, at a pose in the
-   * frame's local space. Needs a frame, an axle and all four wheels first. Returns false if
-   * refused (wrong phase, not in the dump, or the build is full).
+   * Glue a piece of junk from the dump onto the vehicle, at a pose in the
+   * frame's local space. `on` is the index of an attachment it is stuck to
+   * (stacking), omitted for the frame. Needs a frame and all four wheels
+   * first. Returns false if refused (wrong phase, not in the dump, the
+   * build is full, or `on` is not an attachment).
    */
-  attachJunk(id: PartId, position: Vec3, rotation?: { x: number; y: number; z: number; w: number }): boolean;
-  /** Unstick the attachment at `index` (omit for the most recent one). */
+  attachJunk(id: PartId, position: Vec3, rotation?: { x: number; y: number; z: number; w: number }, on?: number): boolean;
+  /** Unstick the attachment at `index` (omit for the most recent one), and everything glued onto it. */
   removeAttachment(index?: number): void;
   /** Lock the build in now and go to the start line. Needs `build.ready`. */
   finishBuild(): void;

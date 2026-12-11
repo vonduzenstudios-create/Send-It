@@ -10,11 +10,12 @@
  *   - while it is held over the bay it is down in the heap, shoving the rest
  *     about (rummaging); let go and it stays there,
  *   - a swipe on bare floor in the bay pushes stuff around too,
- *   - a frame goes on the turntable, then an axle, then wheels one at a time
- *     (any mix of types; drop on a wheel to swap it),
+ *   - a frame goes on the turntable, then wheels one at a time, bolted
+ *     straight onto it (any mix of types; drop on a wheel to swap it),
  *   - once the four corners are on, more wheels can go anywhere along either
  *     side, plank wings stick out of the sides,
- *   - loose junk glues exactly where it touches the vehicle.
+ *   - loose junk (sticks too: the rolling pin, the broom...) glues exactly
+ *     where it touches the vehicle, including on top of other junk.
  * Dragging anywhere else turns the vehicle; pinch or the mouse wheel zooms.
  *
  * Core owns the build itself; this only shows it and calls GameApi. Nothing
@@ -42,8 +43,8 @@ const BAY = { halfWidth: 2.45, back: -0.35, front: 4.7 };
 /** Where the truck sits behind the menu. */
 const TRUCK_PARKED = { x: 2.6, z: -6.4, yaw: -2.2 };
 /** Longest side of an item as it lies in the pile, by kind (metres). Real sizes return on the vehicle. */
-const PILE_SIZE: Record<string, number> = { frame: 1.6, axle: 1.3, wheel: 0.85, junk: 0.75, wing: 1.35 };
-export const KIND_COLOR: Record<string, number> = { frame: 0x3fa7d6, axle: 0x8b6cf0, wheel: 0xff7a1a, junk: 0x39d98a, wing: 0xffd23f };
+const PILE_SIZE: Record<string, number> = { frame: 1.6, wheel: 0.85, junk: 0.75, wing: 1.35 };
+export const KIND_COLOR: Record<string, number> = { frame: 0x3fa7d6, wheel: 0xff7a1a, junk: 0x39d98a, wing: 0xffd23f };
 const pileSize = (kind: string): number => PILE_SIZE[kind] ?? 0.75;
 const kindColor = (kind: string): number => KIND_COLOR[kind] ?? 0x39d98a;
 const CARRY_HEIGHT = 2.1;
@@ -57,7 +58,7 @@ const WHEEL_COUNT = 4;
 /** The dump show, in seconds from the start of the build. */
 const SHOW = { arrive: 1.5, tip: 1.35, tipTime: 0.7, pour: 1.85, pourTime: 1.9, glide: 2.9 };
 
-export type BuildStep = 'frame' | 'axle' | 'wheels' | 'junk';
+export type BuildStep = 'frame' | 'wheels' | 'junk';
 export interface BuildProgress {
   step: BuildStep;
   /** Wheels on, the four corners and any extras together. */
@@ -119,7 +120,8 @@ interface Carry {
   spin: number;
   over: boolean;
   /** Junk: the exact spot it would glue to. */
-  snap: { position: THREE.Vector3; rotation: THREE.Quaternion } | null;
+  /** Where it would glue, and the attachment it would be stuck to (none: the frame). */
+  snap: { position: THREE.Vector3; rotation: THREE.Quaternion; on?: number } | null;
   /** Extra wheels and wings: which side of the frame, and how far along it. */
   side: { side: Side; z: number } | null;
   /** True while it is down in the heap as a solid thing, pushing the rest about. */
@@ -333,7 +335,6 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   function step(): BuildStep {
     const s = selection();
     if (!s?.frame) return 'frame';
-    if (!s.axle) return 'axle';
     if (cornersOn() < WHEEL_COUNT) return 'wheels';
     return 'junk';
   }
@@ -355,15 +356,13 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     hint(
       now === 'frame'
         ? 'Dig out a FRAME and drag it to the turntable'
-        : now === 'axle'
-          ? 'Now dig out an AXLE'
-          : now === 'wheels'
-            ? left === WHEEL_COUNT
-              ? 'Drag on WHEELS, one at a time'
-              : `${left} more wheel${left === 1 ? '' : 's'} to go`
-            : stuckOn + extraWheelCount()
-              ? 'Keep sticking stuff on, or SEND IT!'
-              : 'Glue on junk, planks, even more wheels',
+        : now === 'wheels'
+          ? left === WHEEL_COUNT
+            ? 'Drag on WHEELS, one at a time'
+            : `${left} more wheel${left === 1 ? '' : 's'} to go`
+          : stuckOn + extraWheelCount()
+            ? 'Keep sticking stuff on, or SEND IT!'
+            : 'Glue on junk, planks, sticks, even more wheels',
     );
   }
 
@@ -544,7 +543,6 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       }
     };
     add('frame', dump.frames);
-    add('axle', dump.axles);
     add('wheel', dump.wheels);
     add('wing', dump.wings);
     add('junk', dump.junk);
@@ -658,12 +656,11 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     }
     estimateMounts();
     const frame = items.find((i) => i.id === s.frame);
-    const complete = !!s.axle && cornersOn() >= WHEEL_COUNT;
+    const complete = cornersOn() >= WHEEL_COUNT;
     // Until all four corners are on, the running gear is shown piece by piece
     // from the loose part models; after that the vehicle area draws the real thing.
     const parts = {
       frame: s.frame,
-      axle: complete ? s.axle : null,
       wheels: complete ? s.wheels : null,
       ...(complete ? { wheelSet: [...s.wheelSet] as WheelSet } : {}),
       attachments: s.attachments,
@@ -680,16 +677,6 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     frameSpace.position.y = frameHeight / 2 + wheelRadius + 0.02;
 
     if (!complete) {
-      if (s.axle) {
-        for (const sz of [1, -1]) {
-          const { holder, size } = makeVisual(s.axle);
-          // Lay the long side across the vehicle.
-          if (size.z > size.x && size.z >= size.y) holder.rotation.y = Math.PI / 2;
-          else if (size.y > size.x && size.y > size.z) holder.rotation.z = Math.PI / 2;
-          holder.position.set(0, -frameHeight / 2, sz * (frame?.size.z ?? 1) * 0.375);
-          extras.add(holder);
-        }
-      }
       mounts.forEach((mount, index) => {
         const id = s.wheelSet[index];
         if (!id) return;
@@ -725,8 +712,8 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     if (!s) return;
     const standLocal = STAND.clone().setY(1.4);
     for (const item of items) {
-      if (item.kind !== 'frame' && item.kind !== 'axle') continue;
-      const chosen = item.id === s.frame || item.id === s.axle;
+      if (item.kind !== 'frame') continue;
+      const chosen = item.id === s.frame;
       if (chosen && item.state !== 'stowed' && item.state !== 'held') stow(item);
       else if (!chosen && item.state === 'stowed') flyTo(item, onTop(), standLocal);
     }
@@ -737,7 +724,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       if (id) used.set(id, (used.get(id) ?? 0) + 1);
     }
     const held = gesture.type === 'carry' ? gesture.carry.item : null;
-    for (const id of new Set(items.filter((item) => item.kind !== 'frame' && item.kind !== 'axle').map((item) => item.id))) {
+    for (const id of new Set(items.filter((item) => item.kind !== 'frame').map((item) => item.id))) {
       const copies = items.filter((item) => item.id === id);
       const on = copies.filter((item) => item.state === 'stowed');
       const need = used.get(id) ?? 0;
@@ -802,6 +789,17 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     return { side: x < 0 ? -1 : 1, z: Math.round(THREE.MathUtils.clamp(z, -f.z / 2, f.z / 2) * 1000) / 1000 };
   }
 
+  /** Which glued-on piece a raycast hit belongs to, by its index in the build's attachments; undefined for anything else. */
+  function attachmentHit(object: THREE.Object3D): number | undefined {
+    if (!preview) return undefined;
+    let node: THREE.Object3D | null = object;
+    while (node && node.parent !== preview) node = node.parent;
+    if (!node || node.name !== 'junk') return undefined;
+    // The preview holds one 'junk' child per attachment, in build order.
+    const index = preview.children.filter((child) => child.name === 'junk').indexOf(node);
+    return index >= 0 ? index : undefined;
+  }
+
   function moveCarry(carry: Carry, clientX: number, clientY: number, touch: boolean): void {
     // Hold the piece a little above a fingertip so the finger does not hide it.
     const y = clientY - (touch ? 46 : 0);
@@ -824,7 +822,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         // Sit on the surface, sunk slightly into the glue.
         const rotation = new THREE.Quaternion().setFromUnitVectors(UP, normal).multiply(new THREE.Quaternion().setFromAxisAngle(UP, carry.spin));
         const position = point.addScaledVector(normal, (item.size.y / 2) * 0.9);
-        carry.snap = { position, rotation };
+        carry.snap = { position, rotation, on: attachmentHit(hit.object) };
         carry.over = true;
       }
     } else if (f && item.kind === 'wing') {
@@ -961,14 +959,8 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         if (s.frame !== item.id) game.pickPart(item.id);
         endCarry(carry, 'stow');
         break;
-      case 'axle':
-        if (!s.frame) return refuse(carry, 'Frame first!');
-        game.pickPart(item.id);
-        endCarry(carry, 'stow');
-        break;
       case 'wheel': {
         if (!s.frame) return refuse(carry, 'Frame first!');
-        if (!s.axle) return refuse(carry, 'Wheels need an axle first!');
         estimateMounts();
         const corner = nearestMount(carry);
         // With the corners full, a wheel dropped along a side, clear of the corner wheels, goes on as an extra.
@@ -1007,8 +999,8 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
           hint('Drop it right on the vehicle to glue it', 'warn');
           return endCarry(carry, 'back');
         }
-        const { position, rotation } = carry.snap;
-        const ok = game.attachJunk(item.id, position, rotation);
+        const { position, rotation, on } = carry.snap;
+        const ok = game.attachJunk(item.id, position, rotation, on);
         if (!ok) return refuse(carry, 'Out of glue! That is the limit.');
         stuck.push('junk');
         endCarry(carry, 'stow');

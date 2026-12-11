@@ -74,6 +74,9 @@ export function createUi(ctx: GameContext): UiModule {
          <div class="stepper"><button data-action="step" data-key="buildSeconds" data-delta="-15">−</button><b data-value="buildSeconds"></b><button data-action="step" data-key="buildSeconds" data-delta="15">+</button></div></div>
        <label class="field"><span>Music</span><input type="range" min="0" max="1" step="0.05" data-setting="musicVolume"></label>
        <label class="field"><span>Sound effects</span><input type="range" min="0" max="1" step="0.05" data-setting="sfxVolume"></label>
+       <div class="field"><span>Tilt to lean</span>
+         <div class="segmented"><button data-action="set-tilt" data-tilt="on">On</button><button data-action="set-tilt" data-tilt="off">Off</button></div></div>
+       <label class="field" data-tilt-only><span>Tilt sensitivity</span><input type="range" min="0.25" max="3" step="0.25" data-setting="tiltSensitivity"></label>
        <div class="field"><span>Starting camera</span>
          <div class="segmented">${(Object.keys(CAMERA_NAMES) as CameraMode[])
            .map((mode) => `<button data-action="set-camera" data-mode="${mode}">${CAMERA_NAMES[mode]}</button>`)
@@ -94,6 +97,9 @@ export function createUi(ctx: GameContext): UiModule {
     $<HTMLInputElement>(settings, '[data-setting="musicVolume"]').value = String(s.musicVolume);
     $<HTMLInputElement>(settings, '[data-setting="sfxVolume"]').value = String(s.sfxVolume);
     for (const button of settings.querySelectorAll<HTMLElement>('[data-mode]')) button.classList.toggle('on', button.dataset.mode === s.cameraMode);
+    for (const button of settings.querySelectorAll<HTMLElement>('[data-tilt]')) button.classList.toggle('on', (button.dataset.tilt === 'on') === s.tiltSteer);
+    $<HTMLInputElement>(settings, '[data-setting="tiltSensitivity"]').value = String(s.tiltSensitivity);
+    $(settings, '[data-tilt-only]').style.opacity = s.tiltSteer ? '' : '0.4';
     for (const button of settings.querySelectorAll<HTMLElement>('[data-quality]')) button.classList.toggle('on', button.dataset.quality === s.quality);
   }
   actions.on('settings', () => {
@@ -110,13 +116,15 @@ export function createUi(ctx: GameContext): UiModule {
     game.camera.setMode(mode);
     game.updateSettings({ cameraMode: mode });
   });
+  // A tap, so turning it on here is also when iOS gets asked for the phone's tilt.
+  actions.on('set-tilt', (button) => game.updateSettings({ tiltSteer: button.dataset.tilt === 'on' }));
   actions.on('set-quality', (button) => game.updateSettings({ quality: button.dataset.quality as GraphicsQuality }));
   const onSettingInput = (event: Event): void => {
     const input = event.target as HTMLInputElement;
     const key = input.dataset.setting;
     if (key === 'playerName') {
       if (event.type === 'change') game.updateSettings({ playerName: input.value });
-    } else if (key === 'musicVolume' || key === 'sfxVolume') {
+    } else if (key === 'musicVolume' || key === 'sfxVolume' || key === 'tiltSensitivity') {
       game.updateSettings({ [key]: Number(input.value) });
     }
   };
@@ -127,7 +135,6 @@ export function createUi(ctx: GameContext): UiModule {
   // ================================================================ build
   const SLOTS: { kind: PartKind; label: string }[] = [
     { kind: 'frame', label: 'Frame' },
-    { kind: 'axle', label: 'Axle' },
     { kind: 'wheel', label: 'Wheels' },
     { kind: 'junk', label: 'Junk' },
   ];
@@ -210,7 +217,6 @@ export function createUi(ctx: GameContext): UiModule {
     const current: PartKind = progress.step === 'wheels' ? 'wheel' : progress.step;
     const values: Record<PartKind, { text: string; done: boolean }> = {
       frame: { text: name(selection.frame), done: !!selection.frame },
-      axle: { text: name(selection.axle), done: !!selection.axle },
       wheel: {
         text: progress.wheelsOn > 4 ? `×${progress.wheelsOn}` : `${progress.wheelsOn}/4`,
         done: progress.wheelsOn >= 4,
@@ -260,6 +266,7 @@ export function createUi(ctx: GameContext): UiModule {
        <div class="readout">
          <div class="distance"><b data-distance>0</b><small>m</small></div>
          <div class="speed"><b data-speed>0</b> km/h</div>
+         <div class="smash" data-smash-box><b data-smash>0</b> smash<span data-combo></span></div>
        </div>
        <div class="hud-buttons">
          <button class="pill-btn" data-action="camera"><span data-camera-icon></span><span data-camera-name></span></button>
@@ -296,6 +303,9 @@ export function createUi(ctx: GameContext): UiModule {
   );
   const distanceText = $(hud, '[data-distance]');
   const speedText = $(hud, '[data-speed]');
+  const smashBox = $(hud, '[data-smash-box]');
+  const smashText = $(hud, '[data-smash]');
+  const comboText = $(hud, '[data-combo]');
   const toasts = $(hud, '[data-toasts]');
   const pips = $(hud, '[data-pips]');
   const gate = $(hud, '[data-gate]');
@@ -386,6 +396,9 @@ export function createUi(ctx: GameContext): UiModule {
     toasts.innerHTML = '';
     distanceText.textContent = '0';
     speedText.textContent = '0';
+    smashText.textContent = '0';
+    comboText.textContent = '';
+    smashBox.classList.remove('is-on', 'pop');
     for (const light of lights) light.className = '';
     const launchButton = $(hud, '[data-action="launch"]');
     launchButton.removeAttribute('disabled');
@@ -423,6 +436,18 @@ export function createUi(ctx: GameContext): UiModule {
     flickButton.classList.add('denied');
   });
   bus.on('gadget:trigger', ({ kind }) => toast(GADGET_SHOUTS[kind] ?? `${kind.replace(/-/g, ' ').toUpperCase()}!`));
+  // Smash points: the counter by the speed ticks up and bumps; only the big moments get a banner.
+  bus.on('smash:score', ({ multiplier, shout, points }) => {
+    const run = game.run;
+    if (!run?.launched || run.result) return;
+    smashText.textContent = run.smash.toLocaleString('en');
+    comboText.textContent = multiplier > 1 ? ` x${multiplier}` : '';
+    smashBox.classList.add('is-on');
+    smashBox.classList.remove('pop');
+    void smashBox.offsetWidth;
+    smashBox.classList.add('pop');
+    if (shout) toast(`${shout} +${points}`, 'gold');
+  });
   bus.on('vehicle:landed', ({ airTime }) => {
     if (game.run?.launched && airTime >= 0.7) toast(`AIR ${airTime.toFixed(1)}s`, 'blue');
   });
@@ -439,6 +464,7 @@ export function createUi(ctx: GameContext): UiModule {
          <div><b data-top-speed>0</b><small>km/h top speed</small></div>
          <div><b data-duration>0</b><small>seconds rolling</small></div>
          <div><b data-flicks>0</b><small>flicks used</small></div>
+         <div><b data-smashed>0</b><small>smash points</small></div>
        </div>
        <div class="btn-row">
          <button class="btn" data-action="retry">Run it again</button>
@@ -462,6 +488,7 @@ export function createUi(ctx: GameContext): UiModule {
     $(results, '[data-new-best]').classList.toggle('is-on', isBest);
     $(results, '[data-top-speed]').textContent = (result.topSpeed * 3.6).toFixed(0);
     $(results, '[data-duration]').textContent = result.duration.toFixed(1);
+    $(results, '[data-smashed]').textContent = result.smash.toLocaleString('en');
     $(results, '[data-flicks]').textContent = `${game.settings.nudgeCount - game.nudges.remaining}/${game.settings.nudgeCount}`;
     countUp = { from: 0, to: result.distance, time: 0 };
   });

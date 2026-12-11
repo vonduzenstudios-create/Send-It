@@ -374,9 +374,6 @@
   background: color-mix(in srgb, var(--c) 30%, var(--paper));
   opacity: 0.8;
 }
-.slot-axle {
-  --c: var(--purple);
-}
 .slot-wheel {
   --c: var(--orange);
 }
@@ -508,6 +505,27 @@
   font-size: 18px;
   color: var(--yellow);
   -webkit-text-stroke: 4px var(--ink);
+}
+.smash {
+  font-size: 18px;
+  color: #ff9ecb;
+  -webkit-text-stroke: 4px var(--ink);
+  transform-origin: left center;
+  visibility: hidden;
+}
+.smash.is-on {
+  visibility: visible;
+}
+.smash.pop {
+  animation: smash-pop 0.22s ease-out;
+}
+@keyframes smash-pop {
+  0% {
+    transform: scale(1.45);
+  }
+  100% {
+    transform: scale(1);
+  }
 }
 .hud.waiting .readout {
   opacity: 0;
@@ -811,8 +829,8 @@
 }
 .stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
   text-align: center;
 }
 .stats div {
