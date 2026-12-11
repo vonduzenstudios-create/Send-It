@@ -66,7 +66,7 @@ The yard measures parts from `createPartPreview` and finds glue spots by raycast
 Areas react to each other through `ctx.bus`. The full typed list, with who emits what, is `GameEvents` in `src/core/events.ts`. In short:
 
 - Core: `state:change`, `build:start`, `build:tick`, `build:pick`, `build:attach`, `build:detach`, `build:complete`, `run:ready`, `run:launch`, `run:progress`, `run:end`, `settings:change`
-- Vehicle: `vehicle:impact`, `vehicle:airborne`, `vehicle:landed`
+- Vehicle: `vehicle:impact`, `vehicle:airborne`, `vehicle:landed`, `vehicle:break`
 - Track: `gadget:trigger`
 - Nudge: `nudge:used`, `nudge:denied`
 - Camera: `camera:mode`
@@ -81,6 +81,7 @@ Audio and the HUD should need nothing but these.
 Audio needs no calls from other areas: emit the events and the sound follows.
 
 - `gadget:trigger` picks a sound from the gadget's `kind` by keyword, so `propane-barrel` or `conveyor_belt` work. Known sounds: ramp, booster, dynamite, conveyor, trampoline, fan, cannon, geyser, bumper, slick, slingshot, propane. Anything else gets a generic zap; add a line to `GADGET_PATTERNS` in `src/audio/sfx.ts` for a new one. It is safe to emit every frame while a gadget is acting; audio rate-limits.
+- `vehicle:break` (a piece was knocked off) plays a snap in the piece's `material`, lower and louder the heavier its `mass`. Several in one crash are fanned out so each is heard.
 - `vehicle:impact` may carry an optional `material` (`metal`, `wood`, `plastic`, `rubber`, `cardboard`, `soft`, `ceramic`). Without it, audio guesses from the frame's part id.
 - Volumes and mute are `settings.musicVolume`, `settings.sfxVolume` and `settings.muted`. Audio adds its own small speaker button at the top right of `ctx.uiRoot`; the UI may hide `#audio-controls` and drive those settings itself.
 - Music follows `state:change`. The build tune speeds up through the second half of the timer, and the run tune holds its melody back until `run:launch`.
@@ -152,7 +153,8 @@ The whole Kenney Toy Car Kit is not in the repository, only the pieces listed in
 
 ## Not built yet, on purpose
 
-- **Breakable vehicles** are for a later durability minigame. Nothing breaks today. A vehicle is one rigid body whose frame, seat, axles, wheels and glued junk are separate colliders with their own mass, so a piece can later be taken off the body and respawned as a loose body; `Vehicle.bodies` is already a list, so that does not change the contract.
+- **Breaking off.** During a run, side planks, extra wheels (beyond the four corners) and glued junk can be knocked off; the frame, the axles and the four corner wheels never are. Each of those parts has a break strength in the catalogue (`breakAt`, in g of the whole vehicle's deceleration; `DEFAULT_BREAK_AT` gives the figure per kind for parts that do not set one), varied a little per piece from the build seed. A hit on the piece itself counts in full, a knock anywhere else on the vehicle at `JOLT_SHARE` (`src/vehicle/vehicle.ts`). A piece that lets go is removed from the vehicle's body, so mass, centre of mass, inertia and drag change at once, and becomes a loose body tagged `{ kind: 'debris' }` with its own visual; the vehicle emits `vehicle:break`. Debris is on its own collision group and never touches the vehicle or its wheel sweeps again, so it cannot trip it or keep a run from ending; it is cleared once far behind. `Vehicle.bodies` stays the chassis alone, so gadget kicks and nudges act on the vehicle only. Breaking is decided by physics alone, so a build and track seed still replay exactly. Tuned over simulated full runs so that a heavily loaded vehicle loses nothing in about a third of runs, a few pieces in most, and everything in the odd big crash.
+- **Durability minigame (later).** The break-off code is the start of it: every breakable thing is a `Piece` (collider, mass, strength, visual). To make the whole vehicle break, register the frame, axles and corner wheels as pieces too and scale the strengths down for that mode.
 - **Several vehicles at once.** `Track.fixedUpdate` already takes a list of vehicles; core runs one for now.
 - **Hosted leaderboard.** `LeaderboardService` is async, and behind it `src/leaderboard` talks to a four-call `LeaderboardBackend`. The hosted one (Supabase) replaces `local.ts` there without touching anything else; the table is sketched in `docs/LEADERBOARD.md`.
 - **Which track a score counts on.** Each run currently gets a random track seed, stored with the score so a test run replays the same hill. Whether everyone should share one track is undecided.

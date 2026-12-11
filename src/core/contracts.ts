@@ -283,6 +283,8 @@ export interface VehicleModule extends System {
 export type BodyTag =
   | { kind: 'vehicle'; vehicle: Vehicle }
   | { kind: 'track' }
+  /** A piece that broke off a vehicle and is rolling around on its own. */
+  | { kind: 'debris'; partId: PartId }
   | { kind: 'gadget'; gadget: GadgetKind };
 
 // ---------------------------------------------------------------- track  (src/track)

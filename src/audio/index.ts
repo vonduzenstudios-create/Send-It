@@ -38,6 +38,7 @@ export function createAudio(ctx: GameContext): AudioModule {
   let buildSeconds = game.settings.buildSeconds;
   let frameMaterial: Material = 'ground';
   let lastImpact = 0;
+  let nextBreak = 0;
   let resultsTimer: ReturnType<typeof setTimeout> | null = null;
   const gadgetLast = new Map<GadgetSound, number>();
 
@@ -194,6 +195,16 @@ export function createAudio(ctx: GameContext): AudioModule {
         lastImpact = now;
         const known = MATERIALS.includes(material as Material) ? (material as Material) : frameMaterial;
         s.impact(known, strength);
+      });
+    }),
+    bus.on('vehicle:break', ({ material, mass }) => {
+      fx((s, e) => {
+        // A crash can shed several pieces in one step: fan them out so each is heard.
+        const now = e.now();
+        nextBreak = Math.max(nextBreak + 0.07, now);
+        if (nextBreak - now > 0.5) return;
+        const known = MATERIALS.includes(material as Material) ? (material as Material) : frameMaterial;
+        s.breakOff(known, mass, nextBreak - now);
       });
     }),
     bus.on('vehicle:airborne', () => {
