@@ -25,9 +25,12 @@ export type GadgetType =
 /** Loose things to smash through: see obstacles.ts. */
 export type ObstacleType = 'pins' | 'cones' | 'cans' | 'jello' | 'boxes' | 'gnomes' | 'dominoes' | 'balls' | 'glass' | 'roadwork';
 
+/** Things that move about on the track: see critters.ts and trolls.ts. They take an obstacle's slot. */
+export type CrossingType = 'pets' | 'trolls';
+
 export interface Placement {
   index: number;
-  kind: GadgetType | ObstacleType;
+  kind: GadgetType | ObstacleType | CrossingType;
   /** Where the gadget starts. */
   z: number;
   /** How much track it occupies. */
@@ -80,8 +83,21 @@ export const OBSTACLE_SPECS: Record<ObstacleType, Spec> = {
   roadwork: { flat: 0.8, steep: 0.6, length: 40, planar: false },
 };
 
-export const isObstacle = (kind: string): kind is ObstacleType => kind in OBSTACLE_SPECS;
-export const specOf = (kind: GadgetType | ObstacleType): Spec => (isObstacle(kind) ? OBSTACLE_SPECS[kind] : GADGET_SPECS[kind]);
+/**
+ * Pets wandering across and troll kids with a trip line. They are dealt from
+ * the same hand as the obstacles (one of them, or an obstacle, in the gap
+ * after a gadget), so they never crowd the smashables or the gadgets.
+ */
+export const CROSSING_SPECS: Record<CrossingType, Spec> = {
+  pets: { flat: 1.8, steep: 1.1, length: 10, planar: false },
+  trolls: { flat: 1.3, steep: 0.9, length: 6, planar: true },
+};
+
+export const isCrossing = (kind: string): kind is CrossingType => kind in CROSSING_SPECS;
+/** Anything dealt into the gap after a gadget: a smashable obstacle or a crossing. */
+export const isObstacle = (kind: string): kind is ObstacleType | CrossingType => kind in OBSTACLE_SPECS || kind in CROSSING_SPECS;
+export const specOf = (kind: GadgetType | ObstacleType | CrossingType): Spec =>
+  kind in OBSTACLE_SPECS ? OBSTACLE_SPECS[kind as ObstacleType] : kind in CROSSING_SPECS ? CROSSING_SPECS[kind as CrossingType] : GADGET_SPECS[kind as GadgetType];
 
 export const LAYOUT_TUNING = {
   /** No obstacles before this (metres): the first drop is for getting going. */
@@ -108,7 +124,9 @@ export interface Layout {
 }
 
 const KINDS = Object.keys(GADGET_SPECS) as GadgetType[];
-const OBSTACLES = Object.keys(OBSTACLE_SPECS) as ObstacleType[];
+type Extra = ObstacleType | CrossingType;
+const EXTRA_SPECS: Record<Extra, Spec> = { ...OBSTACLE_SPECS, ...CROSSING_SPECS };
+const OBSTACLES = Object.keys(EXTRA_SPECS) as Extra[];
 
 export function createLayout(seed: number, profile: Profile): Layout {
   const root = createRng(seed).fork('gadgets');
@@ -116,7 +134,7 @@ export function createLayout(seed: number, profile: Profile): Layout {
   const placements: Placement[] = [];
   let cursor = T.firstZ;
   let previous: GadgetType | null = null;
-  let previousObstacle: ObstacleType | null = null;
+  let previousObstacle: Extra | null = null;
   let gadgets = 0;
 
   /** Slide forward off the curved blends, so it sits flush on the surface. */
@@ -131,7 +149,7 @@ export function createLayout(seed: number, profile: Profile): Layout {
     if (from < T.obstaclesFrom || !rng.chance(T.obstacleChance)) return from;
     let z = from + rng.range(...T.obstacleGap);
     const steep = profile.gradeAt(z) > T.steepGrade;
-    const weight = (kind: ObstacleType): number => (steep ? OBSTACLE_SPECS[kind].steep : OBSTACLE_SPECS[kind].flat);
+    const weight = (kind: Extra): number => (steep ? EXTRA_SPECS[kind].steep : EXTRA_SPECS[kind].flat);
     const choices = OBSTACLES.filter((kind) => kind !== previousObstacle && weight(kind) > 0);
     let roll = rng.next() * choices.reduce((sum, kind) => sum + weight(kind), 0);
     let kind = choices[choices.length - 1]!;
@@ -142,7 +160,7 @@ export function createLayout(seed: number, profile: Profile): Layout {
         break;
       }
     }
-    const spec = OBSTACLE_SPECS[kind];
+    const spec = EXTRA_SPECS[kind];
     if (spec.planar) z = settle(z, spec.length);
     placements.push({ index: placements.length, kind, z, length: spec.length, seed: rng.int(0, 0x7fffffff) });
     previousObstacle = kind;

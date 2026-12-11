@@ -339,7 +339,10 @@ export type SmashKind =
   | 'post'
   | 'barrow'
   | 'potty'
-  | 'tape';
+  | 'tape'
+  // Pets and troll kids
+  | 'pet'
+  | 'tripline';
 
 // ---------------------------------------------------------------- track  (src/track)
 

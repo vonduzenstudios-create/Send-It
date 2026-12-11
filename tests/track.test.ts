@@ -12,7 +12,7 @@ import { createEventBus } from '../src/core/events';
 import { createPhysics } from '../src/core/physics';
 import { createTrackModule } from '../src/track';
 import { buildGadget, type GadgetEnv } from '../src/track/gadgets';
-import { createLayout, GADGET_SPECS, OBSTACLE_SPECS, type GadgetType } from '../src/track/layout';
+import { createLayout, CROSSING_SPECS, GADGET_SPECS, OBSTACLE_SPECS, type GadgetType } from '../src/track/layout';
 import { createPropWorld } from '../src/track/props';
 import { logHeight, logShape } from '../src/track/log';
 import { createProfile, type Profile } from '../src/track/profile';
@@ -63,7 +63,7 @@ describe('gadget layout', () => {
       expect(a[i]!.z).toBeGreaterThan(a[i - 1]!.z + a[i - 1]!.length);
       expect(a[i]!.kind).not.toBe(a[i - 1]!.kind);
     }
-    expect(new Set(a.map((p) => p.kind))).toEqual(new Set([...Object.keys(GADGET_SPECS), ...Object.keys(OBSTACLE_SPECS)]));
+    expect(new Set(a.map((p) => p.kind))).toEqual(new Set([...Object.keys(GADGET_SPECS), ...Object.keys(OBSTACLE_SPECS), ...Object.keys(CROSSING_SPECS)]));
   });
 
   it('thins out with distance', () => {
@@ -99,7 +99,8 @@ describe('a built track', () => {
 
     const seen = new Set<string>();
     bus.on('gadget:trigger', ({ kind, position }) => {
-      seen.add(kind);
+      // The troll kids' trip line reports itself too; this test is about the gadgets.
+      if (kind in GADGET_SPECS) seen.add(kind);
       expect(Number.isFinite(position.x + position.y + position.z)).toBe(true);
     });
     for (let z = 0; z < 5000 && seen.size < Object.keys(GADGET_SPECS).length; z += 0.25) {
