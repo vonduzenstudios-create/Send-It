@@ -20,6 +20,25 @@ const CAMERA_NAMES: Record<CameraMode, string> = { follow: 'Follow', directed: '
 const GADGET_SHOUTS: Record<string, string> = { booster: 'BOOST!', ramp: 'RAMP!', dynamite: 'KABOOM!', conveyor: 'CONVEYOR!' };
 const BEST_KEY = 'send-it:ui:best';
 const COUNTDOWN_STEP = 0.28;
+/** Set once the player has flicked: after that the "tap to flick" hint stays away. */
+const FLICKED_KEY = 'send-it:ui:flicked';
+/** How long the first-time flick hint stays up after launch, in seconds. */
+const FLICK_HINT_SECONDS = 7;
+
+const hasFlicked = (): boolean => {
+  try {
+    return localStorage.getItem(FLICKED_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+const rememberFlicked = (): void => {
+  try {
+    localStorage.setItem(FLICKED_KEY, '1');
+  } catch {
+    // Private browsing: the hint just shows again next time.
+  }
+};
 
 const readBest = (): number => {
   try {
@@ -290,9 +309,9 @@ export function createUi(ctx: GameContext): UiModule {
      </div>
      <div class="hud-bottom" data-live>
        <p class="stall" data-stall></p>
-       <button class="flick" data-action="nudge">${ICONS.finger}<span>FLICK</span><span class="pips" data-pips></span></button>
-       <p class="swipe-tip">or swipe the screen to aim it · hold the car and drag to look around</p>
-     </div>`,
+       <p class="swipe-tip" data-flick-hint><b>Tap the screen to flick!</b> Swipe to aim it · hold the car and drag to look around</p>
+     </div>
+     <div class="flicks-left" data-finger-row role="img" aria-label="Flicks left"></div>`,
   );
   const pause = createScreen(
     root,
@@ -310,10 +329,12 @@ export function createUi(ctx: GameContext): UiModule {
   const smashText = $(hud, '[data-smash]');
   const comboText = $(hud, '[data-combo]');
   const toasts = $(hud, '[data-toasts]');
-  const pips = $(hud, '[data-pips]');
+  const fingerRow = $(hud, '[data-finger-row]');
+  const flickHint = $(hud, '[data-flick-hint]');
+  /** Seconds the first-time hint has left; 0 when hidden. */
+  let hintFor = 0;
   const gate = $(hud, '[data-gate]');
   const live = $(hud, '[data-live]');
-  const flickButton = $(hud, '.flick');
   const stall = $(hud, '[data-stall]');
   const lights = [...hud.querySelectorAll<HTMLElement>('.lights i')];
   let countdown = -1;
@@ -355,12 +376,22 @@ export function createUi(ctx: GameContext): UiModule {
     }
     game.updateSettings({ cameraMode: game.camera.cycleMode() });
   }
-  function renderPips(): void {
+  /** One tiny finger per flick; spent ones stay as faded outlines. */
+  function renderFingers(): void {
     const total = game.settings.nudgeCount;
     const left = game.nudges.remaining;
-    pips.innerHTML = Array.from({ length: total }, (_, i) => `<i class="${i < left ? 'on' : ''}"></i>`).join('');
-    flickButton.classList.toggle('empty', left <= 0);
+    if (fingerRow.children.length !== total) {
+      fingerRow.innerHTML = Array.from({ length: total }, () => `<i>${ICONS.finger}</i>`).join('');
+    }
+    // Fingers are spent from the left, so the ones still there stay put on the right.
+    [...fingerRow.children].forEach((finger, index) => finger.classList.toggle('on', index >= total - left));
+    fingerRow.setAttribute('aria-label', `${left} of ${total} flicks left`);
+    fingerRow.classList.toggle('empty', left <= 0);
     hud.classList.toggle('no-flicks', total === 0);
+  }
+  function showFlickHint(on: boolean): void {
+    hintFor = on ? FLICK_HINT_SECONDS : 0;
+    flickHint.classList.toggle('is-on', on);
   }
   function renderRunPhase(): void {
     const run = game.run;
@@ -379,7 +410,6 @@ export function createUi(ctx: GameContext): UiModule {
     button.textContent = 'READY…';
   });
   actions.on('skip-intro', () => bus.emit('intro:skip', {}));
-  actions.on('nudge', () => void game.nudges.flick());
   actions.on('pause', () => show(pause, true));
   actions.on('resume', () => show(pause, false));
   actions.on('restart', () => {
@@ -428,11 +458,14 @@ export function createUi(ctx: GameContext): UiModule {
     hud.classList.remove('stalling');
     show(pause, false);
     renderCamera();
-    renderPips();
+    renderFingers();
+    showFlickHint(false);
     renderRunPhase();
   });
   bus.on('run:launch', () => {
     renderRunPhase();
+    // First runs only: say how flicking works, since there is no button to find.
+    if (!hasFlicked() && game.settings.nudgeCount > 0) showFlickHint(true);
     toast('SEND IT!', 'huge');
   });
   bus.on('run:progress', ({ distance, speed }) => {
@@ -444,17 +477,21 @@ export function createUi(ctx: GameContext): UiModule {
       toast(`${hundred * 100} m!`, 'gold');
     }
   });
-  bus.on('nudge:used', () => {
-    renderPips();
+  bus.on('nudge:used', ({ remaining }) => {
+    renderFingers();
     toast('FLICK!', 'gold');
-    flickButton.classList.remove('hit');
-    void flickButton.offsetWidth;
-    flickButton.classList.add('hit');
+    rememberFlicked();
+    showFlickHint(false);
+    // The finger just spent pops away.
+    const spent = fingerRow.children[game.settings.nudgeCount - remaining - 1];
+    spent?.classList.remove('spent');
+    void (spent as HTMLElement | undefined)?.offsetWidth;
+    spent?.classList.add('spent');
   });
   bus.on('nudge:denied', () => {
-    flickButton.classList.remove('denied');
-    void flickButton.offsetWidth;
-    flickButton.classList.add('denied');
+    fingerRow.classList.remove('denied');
+    void fingerRow.offsetWidth;
+    fingerRow.classList.add('denied');
   });
   bus.on('gadget:trigger', ({ kind }) => toast(GADGET_SHOUTS[kind] ?? `${kind.replace(/-/g, ' ').toUpperCase()}!`));
   // Smash points: the counter by the speed ticks up and bumps; only the big moments get a banner.
@@ -586,8 +623,12 @@ export function createUi(ctx: GameContext): UiModule {
           const stalling = slowFor > 0.35;
           if (stalling !== hud.classList.contains('stalling')) {
             hud.classList.toggle('stalling', stalling);
-            stall.textContent = game.nudges.remaining > 0 ? 'ALMOST STOPPED. FLICK IT!' : 'Rolling to a stop…';
+            stall.textContent = game.nudges.remaining > 0 ? 'ALMOST STOPPED. TAP TO FLICK IT!' : 'Rolling to a stop…';
           }
+        }
+        if (hintFor > 0) {
+          hintFor -= dt;
+          if (hintFor <= 0) showFlickHint(false);
         }
       }
 
