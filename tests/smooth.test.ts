@@ -49,7 +49,7 @@ async function drive(mode: CameraMode, frameDt: number, seconds: number) {
     leaderboard: createLocalLeaderboard({ getItem: () => null, setItem: () => {} }),
     ui: {},
   });
-  game.startRun(makeBuild('twin-bed-frame', 'rolling-pin', 'toy-wheel-large', 1), { trackSeed: 1 });
+  game.startRun(makeBuild('twin-bed-frame', 'toy-wheel-large', 1), { trackSeed: 1 });
   game.launch();
 
   const screenX: number[] = [];
