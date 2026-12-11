@@ -134,7 +134,7 @@ describe('the catalogue', () => {
       expect(catalogue.get(id), id).toBeDefined();
     }
     expect(catalogue.parts('wing').length).toBe(WINGS.length);
-    expect(FRAMES.length).toBeGreaterThanOrEqual(15);
+    expect(FRAMES.length).toBeGreaterThanOrEqual(17);
   });
 
   it('puts both useful ballast and useless rubbish in every pile', () => {
@@ -177,7 +177,7 @@ describe('layout', () => {
 
 describe('physics', () => {
   it('every new frame rolls and stays upright', async () => {
-    for (const id of ['picnic-table', 'ping-pong-table', 'vending-machine', 'upright-piano', 'porta-potty', 'filing-cabinet', 'hay-bale']) {
+    for (const id of ['picnic-table', 'ping-pong-table', 'vending-machine', 'upright-piano', 'porta-potty', 'filing-cabinet', 'hay-bale', 'coffin', 'canoe']) {
       const sim = await onSlope(makeBuild(id, 'baseball-bat', 'toy-wheel-large', null, 7), 0.2);
       sim.run(6);
       expect(sim.travelled(), id).toBeGreaterThan(15);
@@ -259,6 +259,31 @@ describe('physics', () => {
     const winged = await fall([mount('surfboard', -1, 0), mount('surfboard', 1, 0)]);
     expect(winged.spin).toBeLessThan(bare.spin * 0.8);
     expect(winged.dropped).toBeCloseTo(bare.dropped, 2); // its centre of mass falls as fast (a hair of extra drag aside): no lift
+  });
+
+  it('every attached piece adds its own mass where it sits', async () => {
+    const com = async (extras: { extraWheels?: SideMount[]; wings?: SideMount[] }, junk: [string, number, number][] = []) => {
+      const glued = junk.map(([part, x, z]) => makeAttachment(part, { x, y: 0.2, z }));
+      const sim = await onSlope(makeBuild('pallet', 'rolling-pin', 'toy-wheel-large', null, 7, glued, undefined, extras), 0);
+      const c = sim.vehicle.chassis.localCom();
+      return { x: c.x, z: c.z, mass: sim.vehicle.chassis.mass() };
+    };
+    const bare = await com({});
+    expect(Math.abs(bare.x)).toBeLessThan(0.001);
+    // One scaffold board (10 kg) on the right pulls the balance right; a matching one on the left restores it.
+    const oneWing = await com({ wings: [mount('scaffold-board', 1, 0)] });
+    expect(oneWing.mass).toBeCloseTo(bare.mass + 10, 3);
+    expect(oneWing.x).toBeGreaterThan(0.1);
+    expect(Math.abs((await com({ wings: [mount('scaffold-board', 1, 0), mount('scaffold-board', -1, 0)] })).x)).toBeLessThan(0.001);
+    // A cheese wheel (14 kg) at the back left pulls it back and left.
+    const oneWheel = await com({ extraWheels: [mount('cheese-wheel', -1, -0.2)] });
+    expect(oneWheel.mass).toBeCloseTo(bare.mass + 14, 3);
+    expect(oneWheel.x).toBeLessThan(-0.05);
+    expect(oneWheel.z).toBeLessThan(-0.01);
+    // Junk: an anvil up front outweighs a sock at the back by a mile.
+    const loaded = await com({}, [['anvil', 0, 0.4], ['smelly-sock', 0, -0.4]]);
+    expect(loaded.mass).toBeCloseTo(bare.mass + 45.06, 2);
+    expect(loaded.z).toBeGreaterThan(0.1);
   });
 
   it('survives every wheel slot and every wing slot full', async () => {

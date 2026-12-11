@@ -232,6 +232,33 @@ const BOXED: Record<PartId, () => Prim[]> = {
     ]),
     box(WHITE, [1.2, 0.3, 0.04], [0.2, 0.7, 1.0], [0, 0, 0.2]),
   ],
+  coffin: () => [
+    // Widest at the shoulders, a third of the way back from the head (the front).
+    box(0x6b4226, [1.3, 1.7, 0.7], [0, -0.15, 0.65]),
+    box(0x6b4226, [2, 1.7, 0.5], [0, -0.15, 0.25]),
+    box(0x6b4226, [1.7, 1.7, 0.5], [0, -0.15, -0.25]),
+    box(0x6b4226, [1.35, 1.7, 0.5], [0, -0.15, -0.75]),
+    box(0x8a5a3c, [1.1, 0.3, 0.66], [0, 0.85, 0.65]),
+    box(0x8a5a3c, [1.8, 0.3, 0.5], [0, 0.85, 0.25]),
+    box(0x8a5a3c, [1.5, 0.3, 0.5], [0, 0.85, -0.25]),
+    box(0x8a5a3c, [1.15, 0.3, 0.46], [0, 0.85, -0.75]),
+    box(YELLOW, [0.14, 0.06, 0.5], [0, 1.01, 0.3]),
+    box(YELLOW, [0.5, 0.06, 0.07], [0, 1.01, 0.38]),
+    ...[-1, 1].flatMap((x) => [0.25, -0.4].map((z) => box(YELLOW, [0.08, 0.2, 0.22], [x * (z > 0 ? 1.02 : 0.83), 0, z]))),
+  ],
+  canoe: () => [
+    // A half-round hull with pointed ends, open on top: the darker floor sits just below the rim.
+    ...([[1, 1, 0, 1.1], [0, 1, 0.775, 0.45], [1, 0, -0.775, 0.45]] as const).flatMap(([top, bottom, z, length]): Prim[] => [
+      { geometry: new THREE.CylinderGeometry(top, bottom, length, 10, 1, false, -HALF_PI, Math.PI), position: [0, 1, z], rotation: [HALF_PI, 0, 0], scale: [1, 1, 2], color: 0xc8102e },
+      { geometry: new THREE.CylinderGeometry(top * 0.9, bottom * 0.9, length, 10), position: [0, 0.55, z], rotation: [HALF_PI, 0, 0], scale: [1, 1, 0.02], color: 0x7a0a1c },
+      { geometry: new THREE.CylinderGeometry(top, bottom, length, 10), position: [0, 0.93, z], rotation: [HALF_PI, 0, 0], scale: [1, 1, 0.07], color: WHITE },
+      { geometry: new THREE.CylinderGeometry(top * 0.9, bottom * 0.9, length, 10), position: [0, 0.95, z], rotation: [HALF_PI, 0, 0], scale: [1, 1, 0.08], color: 0x7a0a1c },
+    ]),
+    box(WOOD, [1.9, 0.3, 0.07], [0, 0.95, 0.28]),
+    box(WOOD, [1.9, 0.3, 0.07], [0, 0.95, -0.3]),
+    box(0xc8102e, [0.5, 0.12, 0.2], [0, 1.0, 0.86]),
+    box(0xc8102e, [0.5, 0.12, 0.2], [0, 1.0, -0.86]),
+  ],
   'hay-bale': () => [
     box(0xd9b44a, [2, 2, 2]),
     box(0xc79f35, [2.02, 1.5, 0.06], [0, 0, 0.5]),

@@ -18,7 +18,7 @@ Every area currently contains a small **placeholder** that proves the loop works
 | Area | Folders | Entry point | Contract | What the placeholder does |
 | --- | --- | --- | --- | --- |
 | Foundation | `src/core`, `src/main.ts`, `index.html`, `src/style.css`, build config | | | Loop, physics world, renderer, state flow, events, rng, settings, build format, model loading |
-| Vehicle and parts | `src/vehicle` | `createVehicleModule` | `VehicleModule`, `Vehicle`, `PartCatalogue` | **Built.** 15 frames, 6 axles, 10 wheels, 5 seats, 25 junk items (12 of them useless rubbish) and 7 side planks ("wings") with hidden stats. One heavy rigid body; any number of wheels, each with its own spring, damper, grip and spin (see the top of `src/vehicle/vehicle.ts`) |
+| Vehicle and parts | `src/vehicle` | `createVehicleModule` | `VehicleModule`, `Vehicle`, `PartCatalogue` | **Built.** 17 frames, 6 axles, 10 wheels, 5 seats, 25 junk items (12 of them useless rubbish) and 7 side planks ("wings") with hidden stats. One heavy rigid body; any number of wheels, each with its own spring, damper, grip and spin (see the top of `src/vehicle/vehicle.ts`) |
 | Track and gadgets | `src/track` | `createTrackModule` | `TrackModule`, `Track` | Built: seeded infinite hill, 13 gadgets, scenery. See "The track" below |
 | Build screen, HUD, menus | `src/ui` | `createUi` | `UiModule` | Built: menu, settings, the dumpster build yard (`build/yard.ts`), start pins and countdown, run HUD, results. Asks for the leaderboard with `leaderboard:open` |
 | Cameras | `src/camera` | `createCameraRig` | `CameraRig` | Built: follow, director (cuts between side, trackside, drone and head-on shots) and free fly; holds a stage shot for the menu and build yard |

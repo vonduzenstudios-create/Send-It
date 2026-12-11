@@ -215,6 +215,14 @@ export const FRAMES: ReadonlyArray<Part<'frame', FrameStats>> = [
   frame('filing-cabinet', 'Filing Cabinet', { material: 'metal',
     half: [0.23, 0.31, 0.67], mass: 48, friction: 0.35, restitution: 0.2, cd: 0.6, comY: -0.6, axleAt: 0.8,
   }),
+  // Long, narrow and smooth: a fine racing shape, if a morbid one.
+  frame('coffin', 'Coffin', { material: 'wood',
+    half: [0.33, 0.2, 1.0], mass: 50, friction: 0.45, restitution: 0.15, cd: 0.5, comY: -0.6, axleAt: 0.8,
+  }),
+  // The slimmest thing in the yard and very long: almost no drag, light, and tippy until it is loaded.
+  frame('canoe', 'Canoe', { material: 'plastic',
+    half: [0.42, 0.19, 1.45], mass: 32, friction: 0.3, restitution: 0.25, cd: 0.3, comY: -0.6, axleAt: 0.7,
+  }),
   frame('hay-bale', 'Hay Bale', { material: 'soft',
     half: [0.55, 0.25, 0.4], mass: 26, friction: 0.95, restitution: 0.05, cd: 1.0, axleAt: 0.8,
   }),
