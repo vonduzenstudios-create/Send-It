@@ -7,8 +7,8 @@ import * as THREE from 'three';
 import { disposeObject, fitModel } from '../core/assets';
 import type { Assets } from '../core/assets';
 import type { Attachment, PartId } from '../core/contracts';
-import { axleStats, frameStats, junkStats, seatStats, wheelStats } from './catalogue';
-import type { AxleStats, PartModel, WheelStats } from './catalogue';
+import { axleStats, frameStats, junkStats, seatStats, wheelStats, wingStats } from './catalogue';
+import type { AxleStats, PartModel, WheelStats, WingStats } from './catalogue';
 import { drawAxle, drawBoxed, drawSpring, drawWheel } from './draw';
 import type { Layout } from './layout';
 
@@ -52,6 +52,11 @@ export function axleVisual(assets: Assets, id: PartId, axle: AxleStats, length: 
   return group;
 }
 
+/** A wing lying flat, its span along X with the tip at +X. */
+export function wingVisual(assets: Assets, id: PartId, wing: WingStats): THREE.Group {
+  return boxedVisual(assets, id, [wing.span / 2, wing.thickness / 2, wing.chord / 2], wing.model);
+}
+
 /** One part on its own, at real size, centred. */
 export function partVisual(assets: Assets, id: PartId): THREE.Object3D {
   const frame = frameStats(id);
@@ -64,6 +69,8 @@ export function partVisual(assets: Assets, id: PartId): THREE.Object3D {
   if (seat) return boxedVisual(assets, id, seat.half);
   const junk = junkStats(id);
   if (junk) return boxedVisual(assets, id, junk.half, junk.model);
+  const wing = wingStats(id);
+  if (wing) return wingVisual(assets, id, wing);
   return new THREE.Group();
 }
 
@@ -88,6 +95,17 @@ export function bodyVisual(assets: Assets, layout: Layout, attachments: readonly
     visual.quaternion.fromArray(attachment.rotation).normalize();
     group.add(visual);
   }
+  for (const mount of layout.wings) {
+    const board = wingVisual(assets, mount.wingId, mount.wing);
+    // Drawn with its tip at +X: turn the left-hand ones round so the tip points out.
+    if (mount.side < 0) board.rotation.y = Math.PI;
+    const visual = new THREE.Group();
+    visual.name = 'wing';
+    visual.add(board);
+    visual.position.fromArray(mount.position);
+    visual.rotation.z = mount.roll;
+    group.add(visual);
+  }
   return group;
 }
 
@@ -98,11 +116,13 @@ export interface RunningGear {
   wheels: THREE.Group[];
   /** The coil spring above each wheel, in the same order as `wheels`. */
   springs: THREE.Object3D[];
+  /** The stub of axle an extra wheel sits on, in the same order as `wheels`; null for the corner wheels. */
+  stubs: (THREE.Object3D | null)[];
 }
 
 /** Adds axles, springs and wheels to a body group, at rest (suspension extended). */
 export function addRunningGear(assets: Assets, group: THREE.Group, layout: Layout): RunningGear {
-  const gear: RunningGear = { axles: [], wheels: [], springs: [] };
+  const gear: RunningGear = { axles: [], wheels: [], springs: [], stubs: [] };
   if (layout.axle && layout.axleId) {
     for (const z of layout.axleZ) {
       const axle = axleVisual(assets, layout.axleId, layout.axle, layout.axleLength);
@@ -132,8 +152,21 @@ export function addRunningGear(assets: Assets, group: THREE.Group, layout: Layou
     spring.position.set(mount.side * Math.max(0.05, layout.frame.half[0] - 0.07), -layout.frame.half[1], mount.z);
     group.add(spring);
     gear.springs.push(spring);
+
+    // An extra wheel gets its own short piece of the axle, from under the frame out to the wheel.
+    let stub: THREE.Object3D | null = null;
+    if (mount.axleIndex < 0 && layout.axle && layout.axleId) {
+      const inner = Math.max(0, layout.frame.half[0] - 0.15);
+      const outer = Math.abs(mount.x) + mount.wheel.width / 2 + 0.02;
+      stub = axleVisual(assets, layout.axleId, layout.axle, outer - inner);
+      stub.name = 'axle';
+      stub.position.set((mount.side * (inner + outer)) / 2, mount.y, mount.z);
+      if (mount.side < 0) stub.rotation.y = Math.PI;
+      group.add(stub);
+    }
+    gear.stubs.push(stub);
   }
-  poseRunningGear(gear, layout, [0, 0, 0, 0]);
+  poseRunningGear(gear, layout, []);
   return gear;
 }
 
@@ -167,5 +200,14 @@ export function poseRunningGear(gear: RunningGear, layout: Layout, lifts: readon
       const axleTop = yLeft + slope * (spring.position.x - leftX) + axleRadius;
       spring.scale.y = Math.max(0.01, spring.position.y - axleTop);
     });
+  });
+  // Extra wheels: each stub simply rides up and down with its own wheel.
+  layout.wheels.forEach((mount, i) => {
+    if (mount.axleIndex >= 0) return;
+    const y = mount.y + (lifts[mount.index] ?? 0);
+    const stub = gear.stubs[i];
+    if (stub) stub.position.y = y;
+    const spring = gear.springs[i];
+    if (spring) spring.scale.y = Math.max(0.01, spring.position.y - (y + axleRadius));
   });
 }

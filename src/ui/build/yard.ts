@@ -32,8 +32,8 @@ const DUMPSTER_AT = new THREE.Vector3(0, 0, -6.6);
 /** The pile bay, yard-local. */
 const PILE = { halfWidth: 3.75, back: -0.35, front: 8.2 };
 /** Longest side of an item as it lies in the pile, by kind (metres). Real sizes return on the vehicle. */
-const PILE_SIZE: Record<PartKind, number> = { frame: 1.45, axle: 1.15, wheel: 0.8, seat: 0.8, junk: 0.68 };
-export const KIND_COLOR: Record<PartKind, number> = { frame: 0x3fa7d6, axle: 0x8b6cf0, wheel: 0xff7a1a, seat: 0xf25f9c, junk: 0x39d98a };
+const PILE_SIZE: Record<PartKind, number> = { frame: 1.45, axle: 1.15, wheel: 0.8, seat: 0.8, junk: 0.68, wing: 1.1 };
+export const KIND_COLOR: Record<PartKind, number> = { frame: 0x3fa7d6, axle: 0x8b6cf0, wheel: 0xff7a1a, seat: 0xf25f9c, junk: 0x39d98a, wing: 0xd9a15a };
 const CARRY_HEIGHT = 1.5;
 const LONG_PRESS_MS = 300;
 const STAGE_FOV = 50;
