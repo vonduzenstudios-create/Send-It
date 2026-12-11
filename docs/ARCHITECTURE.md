@@ -19,7 +19,7 @@ Every area currently contains a small **placeholder** that proves the loop works
 | --- | --- | --- | --- | --- |
 | Foundation | `src/core`, `src/main.ts`, `index.html`, `src/style.css`, build config | | | Loop, physics world, renderer, state flow, events, rng, settings, build format, model loading |
 | Vehicle and parts | `src/vehicle` | `createVehicleModule` | `VehicleModule`, `Vehicle`, `PartCatalogue` | 3 frames, 5 axles, 3 wheels, 2 seats, 4 junk items. A box on four hinged wheels, no suspension |
-| Track and gadgets | `src/track` | `createTrackModule` | `TrackModule`, `Track` | Flat slabs, steep then flat, streamed around the vehicle. One sample gadget: a booster pad |
+| Track and gadgets | `src/track` | `createTrackModule` | `TrackModule`, `Track` | Built: seeded infinite hill, 13 gadgets, scenery. See "The track" below |
 | Build screen, HUD, menus | `src/ui` | `createUi` | `UiModule` | Built: menu, settings, the dumpster build yard (`build/yard.ts`), start pins and countdown, run HUD, results. Asks for the leaderboard with `leaderboard:open` |
 | Cameras | `src/camera` | `createCameraRig` | `CameraRig` | Built: follow, director (cuts between side, trackside, drone and head-on shots) and free fly; holds a stage shot for the menu and build yard |
 | Nudge ("god finger flick") | `src/nudge` | `createNudgeController` | `NudgeController` | Built: HUD button or a swipe on the 3D view; a giant finger flicks the vehicle, the push lands when it connects |
@@ -90,6 +90,17 @@ Audio needs no calls from other areas: emit the events and the sound follows.
 - A track is a pure function of its seed, however far ahead has been generated.
 - Tag your rigid bodies with a `BodyTag` on `body.userData` so collision handlers can tell a vehicle from the track from a gadget.
 - For collisions use `ctx.physics.onCollision(collider, handler)` and `onContactForce`; they switch on the Rapier events for you and call back after the step, when it is safe to add or remove bodies.
+
+## The track
+
+`src/track` is a pure function of the track seed, split into `profile.ts` (the shape of the hill), `layout.ts` (which gadget goes where), `gadgets.ts` (what each one does), `solid.ts` (colliders), `scenery.ts` and `fx.ts`. All the tuning numbers sit at the top of those files (`PROFILE_TUNING`, `LAYOUT_TUNING`, `GADGET_SPECS`, `GADGET_TUNING`).
+
+- **Shape:** steep drop, smooth curve, nearly flat run-out, crest, steep drop again. Drops get gentler and run-outs longer with distance, and gadgets thin out, until the hill is a plain. That is what makes every run end.
+- **Gadgets** (`gadget:trigger` carries the kind): `booster`, `ramp`, `bump`, `dynamite`, `conveyor`, `trampoline`, `fan` (wind tunnel), `cannon`, `geyser`, `bumper` (pinball), `slick` (oil or ice), `slingshot`, `barrel` (propane chain: one event per blast).
+- **How gadgets push:** by the vehicle's position (`vehicle.position()`), as a change of speed applied to every body in `vehicle.bodies`, so mass does not matter. Tumbles go through `vehicle.applyTorqueImpulse`. The cannon holds a vehicle by zeroing the velocity of its bodies for under a second.
+- **Grip:** the track surface has friction 0.3 with the `Min` combine rule, so nothing grips it harder than that. This is deliberate: a wreck on its roof keeps sliding down the drops. The side walls are frictionless.
+- **No seams:** flat colliders laid end to end snag thin wheels and sliding wrecks ("ghost collisions"). So each run-out, crest and drop is one convex solid, valleys and ramps are boxes tucked under each other, and each wall is one slab. Keep to `solid.ts` when adding anything solid to the track.
+- **Looks:** the surface is the Toy Car Kit's straight piece stretched over 5.5 m slabs; ramps and bumps use its hill and bump pieces; supports, trees and the gates are from the kit too. Everything else is code-drawn and can be swapped for a model through `ctx.assets.visual`.
 
 ## The vehicle build format
 
