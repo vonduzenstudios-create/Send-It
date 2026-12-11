@@ -19,7 +19,7 @@ import type { Gadget, GadgetEnv } from './gadgets';
 import { createLayout } from './layout';
 import { createProfile, START_RUNUP } from './profile';
 import { createScenery } from './scenery';
-import { addCrest, addDip, samples } from './solid';
+import { addSurface, samples } from './solid';
 
 const HALF_WIDTH = 5;
 /** The surface is laid as short straight slabs that follow the curve of the hill. */
@@ -107,10 +107,9 @@ function createTrack(ctx: GameContext, seed: number): Track {
 
   // ---- physics
   //
-  // The solid track is deliberately not built in chunks: see solid.ts. Each
-  // run-out, crest and drop together are one convex solid, each valley is a
-  // row of tucked-in boxes, and each side wall is a single upright slab
-  // several kilometres long.
+  // The solid track is deliberately not built in chunks: see solid.ts. Every
+  // straight stretch is one box, curves are short boxes laid like roof
+  // tiles, and each side wall is a single upright slab several kilometres long.
   const wallSections = new Map<number, RAPIER.RigidBody>();
 
   function buildWalls(section: number): RAPIER.RigidBody {
@@ -135,19 +134,27 @@ function createTrack(ctx: GameContext, seed: number): Track {
 
   const spans = new Map<number, { z1: number; body: RAPIER.RigidBody }>();
 
+  /** Where the surface changes direction within one part of the hill: its ends, and every couple of metres round a curve. */
+  function nodesOf(part: ReturnType<typeof profile.partAt>): number[] {
+    if (part.kind === 'valley') return samples(part.z0, part.z1, CURVE_PIECE);
+    // The first drop also covers the run-up behind the start line.
+    if (part.bends.length === 0) return [-START_RUNUP - SLAB_LENGTH, part.z1];
+    const [crestStart, crestEnd] = part.bends as [number, number];
+    return [part.z0, ...samples(crestStart, crestEnd, CURVE_PIECE), part.z1];
+  }
+
   function buildSpan(part: ReturnType<typeof profile.partAt>): RAPIER.RigidBody {
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     body.userData = TRACK_TAG;
-    const options = { halfWidth: HALF_WIDTH + 1, friction: SURFACE_FRICTION, thickness: THICKNESS };
-    if (part.kind === 'valley') {
-      addDip(world, body, samples(part.z0, part.z1, CURVE_PIECE), profile.heightAt, options);
-    } else if (part.bends.length === 0) {
-      // The first drop, which also covers the run-up behind the start line.
-      addCrest(world, body, [-START_RUNUP - SLAB_LENGTH, part.z1], profile.heightAt, { ...options, tuckStart: false });
-    } else {
-      const [crestStart, crestEnd] = part.bends as [number, number];
-      addCrest(world, body, [part.z0, ...samples(crestStart, crestEnd, CURVE_PIECE), part.z1], profile.heightAt, options);
-    }
+    const upstream = part.z0 > 0 ? nodesOf(profile.partAt(part.z0 - 0.01)) : null;
+    const downstream = nodesOf(profile.partAt(part.z1 + 0.01));
+    addSurface(world, body, nodesOf(part), profile.heightAt, {
+      halfWidth: HALF_WIDTH + 1,
+      friction: SURFACE_FRICTION,
+      thickness: THICKNESS,
+      before: upstream ? upstream[upstream.length - 2] : undefined,
+      after: downstream[1],
+    });
     return body;
   }
 
