@@ -686,10 +686,15 @@
   z-index: 1;
 }
 .intro-caption {
-  font-size: 34px;
+  /* Up in the sky, under the buttons: never over the vehicle. */
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: calc(env(safe-area-inset-top) + 74px);
+  font-size: 26px;
   font-style: italic;
   color: #fff;
-  -webkit-text-stroke: 6px var(--ink);
+  -webkit-text-stroke: 5px var(--ink);
   paint-order: stroke fill;
   text-align: center;
   transform: rotate(-3deg);
