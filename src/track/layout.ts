@@ -23,7 +23,7 @@ export type GadgetType =
   | 'barrel';
 
 /** Loose things to smash through: see obstacles.ts. */
-export type ObstacleType = 'pins' | 'cones' | 'cans' | 'jello' | 'boxes' | 'gnomes' | 'dominoes' | 'balls' | 'glass';
+export type ObstacleType = 'pins' | 'cones' | 'cans' | 'jello' | 'boxes' | 'gnomes' | 'dominoes' | 'balls' | 'glass' | 'roadwork';
 
 export interface Placement {
   index: number;
@@ -76,6 +76,8 @@ export const OBSTACLE_SPECS: Record<ObstacleType, Spec> = {
   dominoes: { flat: 1.6, steep: 0, length: 9, planar: true },
   balls: { flat: 1.5, steep: 1.5, length: 4, planar: false },
   glass: { flat: 1.2, steep: 0.8, length: 3, planar: false },
+  /** A whole stretch of road works (roadwork.ts, construction.ts): sign, closed lane, taped-off dig. */
+  roadwork: { flat: 0.8, steep: 0.6, length: 40, planar: false },
 };
 
 export const isObstacle = (kind: string): kind is ObstacleType => kind in OBSTACLE_SPECS;
