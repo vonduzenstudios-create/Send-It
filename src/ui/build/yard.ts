@@ -3,8 +3,13 @@
  *
  * A dump truck backs up to the pile bay and tips the round's junk into one
  * big heap. The heap is real physics: things land on top of each other, so
- * the player digs. Any item is picked up with a plain drag:
- *   - dropped back in the bay it just falls there (that is how you dig),
+ * the player digs. Every item is one real thing: it is used once, and comes
+ * back to the pile only when it is taken off the vehicle again. There are
+ * often several of the same wheel in a pile, but the others have to be found.
+ * Any item is picked up with a plain drag:
+ *   - while it is held over the bay it is down in the heap, shoving the rest
+ *     about (rummaging); let go and it stays there,
+ *   - a swipe on bare floor in the bay pushes stuff around too,
  *   - a frame goes on the turntable, then an axle, then wheels one at a time
  *     (any mix of types; drop on a wheel to swap it),
  *   - once the four corners are on, more wheels can go anywhere along either
@@ -42,6 +47,10 @@ export const KIND_COLOR: Record<string, number> = { frame: 0x3fa7d6, axle: 0x8b6
 const pileSize = (kind: string): number => PILE_SIZE[kind] ?? 0.75;
 const kindColor = (kind: string): number => KIND_COLOR[kind] ?? 0x39d98a;
 const CARRY_HEIGHT = 2.1;
+/** How high a held item is dragged through the heap, and how hard it is pulled after the finger. */
+const RUMMAGE = { height: 0.6, pull: 13, speed: 10 };
+/** The invisible fingertip that pushes the pile on a swipe over bare floor. */
+const SWEEP = { radius: 0.3, halfHeight: 0.45, pull: 18, speed: 14 };
 const STAGE_FOV = 50;
 const WHEEL_COUNT = 4;
 
@@ -113,12 +122,19 @@ interface Carry {
   snap: { position: THREE.Vector3; rotation: THREE.Quaternion } | null;
   /** Extra wheels and wings: which side of the frame, and how far along it. */
   side: { side: Side; z: number } | null;
+  /** True while it is down in the heap as a solid thing, pushing the rest about. */
+  rummage: boolean;
+  /** Where the finger wants it (yard-local). */
+  target: THREE.Vector3;
+  /** What is left of the jump between the heap and the carrying height, eased away. */
+  lag: THREE.Vector3;
 }
 
 type Gesture =
   | { type: 'none' }
   | { type: 'press'; pointerId: number; item: Item; x: number; y: number; touch: boolean }
   | { type: 'turn'; pointerId: number }
+  | { type: 'sweep'; pointerId: number; target: THREE.Vector3 }
   | { type: 'pinch'; spread: number }
   | { type: 'carry'; carry: Carry };
 
@@ -206,6 +222,19 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     add(BAY.halfWidth + 1, 6, 0.5, 0, 6, BAY.back - 0.5);
     add(BAY.halfWidth + 1, 6, 0.5, 0, 6, BAY.front + 0.5);
   }
+
+  // The fingertip for swiping at the pile: only there while a swipe is on.
+  const finger = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicVelocityBased().setTranslation(ORIGIN.x, ORIGIN.y, ORIGIN.z));
+  world.createCollider(RAPIER.ColliderDesc.capsule(SWEEP.halfHeight, SWEEP.radius).setFriction(0.4), finger);
+  finger.setEnabled(false);
+  const sweepMarker = new THREE.Mesh(
+    new THREE.RingGeometry(SWEEP.radius * 0.75, SWEEP.radius * 1.05, 20),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthTest: false, depthWrite: false, side: THREE.DoubleSide }),
+  );
+  sweepMarker.rotation.x = -Math.PI / 2;
+  sweepMarker.renderOrder = 9;
+  sweepMarker.visible = false;
+  root.add(sweepMarker);
 
   // ------------------------------------------------------------ build state
   let items: Item[] = [];
@@ -451,6 +480,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     if (!item.body) item.body = makeBody(item, at, item.holder.quaternion);
     const { body } = item;
     body.setEnabled(true);
+    body.setGravityScale(1, false);
     body.setTranslation({ x: at.x + ORIGIN.x, y: at.y + ORIGIN.y, z: at.z + ORIGIN.z }, true);
     body.setRotation(item.holder.quaternion, true);
     body.setLinvel(velocity ?? { x: 0, y: 0, z: 0 }, true);
@@ -700,13 +730,47 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       if (chosen && item.state !== 'stowed' && item.state !== 'held') stow(item);
       else if (!chosen && item.state === 'stowed') flyTo(item, onTop(), standLocal);
     }
+    // Wheels, planks and junk: as many of each are off the pile as are on the
+    // vehicle. Anything taken off (unstuck, swapped out) is thrown back on top.
+    const used = new Map<PartId, number>();
+    for (const id of [...s.wheelSet, ...s.extraWheels.map((w) => w.part), ...s.wings.map((w) => w.part), ...s.attachments.map((a) => a.part)]) {
+      if (id) used.set(id, (used.get(id) ?? 0) + 1);
+    }
+    const held = gesture.type === 'carry' ? gesture.carry.item : null;
+    for (const id of new Set(items.filter((item) => item.kind !== 'frame' && item.kind !== 'axle').map((item) => item.id))) {
+      const copies = items.filter((item) => item.id === id);
+      const on = copies.filter((item) => item.state === 'stowed');
+      const need = used.get(id) ?? 0;
+      while (on.length > need) flyTo(on.pop() as Item, onTop(), standLocal);
+      for (let missing = need - on.length; missing > 0; missing--) {
+        // The one in the hand is the one that just went on.
+        const next = copies.find((item) => item === held && item.state === 'held') ?? copies.find((item) => item.state !== 'stowed' && item.state !== 'held');
+        if (!next) break;
+        stow(next);
+        on.push(next);
+      }
+    }
   }
 
   // ------------------------------------------------------------ carrying
   function startCarry(item: Item, pointerId: number, clientX: number, clientY: number, touch: boolean): void {
     item.grab.copy(item.holder.position);
-    lift(item, 'held');
-    const carry: Carry = { item, pointerId, scale: item.pileScale, spin: scatter.range(0, Math.PI * 2), over: false, snap: null, side: null };
+    // It stays a solid thing in the heap, weightless and pulled along by the finger.
+    item.state = 'held';
+    item.body?.setGravityScale(0, true);
+    wakePile();
+    const carry: Carry = {
+      item,
+      pointerId,
+      scale: item.pileScale,
+      spin: scatter.range(0, Math.PI * 2),
+      over: false,
+      snap: null,
+      side: null,
+      rummage: true,
+      target: item.holder.position.clone(),
+      lag: new THREE.Vector3(),
+    };
     gesture = { type: 'carry', carry };
     if (item.kind === 'wheel') {
       estimateMounts();
@@ -777,6 +841,51 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       sideMarker.rotation.set(wing ? Math.PI / 2 : 0, wing ? 0 : Math.PI / 2, 0);
     }
 
+    // Over the bay it is down in the heap, bumping through everything else.
+    const floor = carry.over || carry.snap ? null : bayPoint(ray, RUMMAGE.height);
+    const { body } = item;
+    if (floor && body) {
+      if (!carry.rummage) {
+        carry.rummage = true;
+        const from = intoBay(object.position, object.position.y);
+        body.setEnabled(true);
+        body.setGravityScale(0, false);
+        body.setTranslation({ x: from.x + ORIGIN.x, y: from.y + ORIGIN.y, z: from.z + ORIGIN.z }, true);
+        body.setRotation(object.quaternion, true);
+        body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      }
+      carry.target.copy(intoBay(floor, RUMMAGE.height));
+      carry.scale = item.pileScale;
+    } else {
+      if (carry.rummage) {
+        carry.rummage = false;
+        body?.setEnabled(false);
+        wakePile();
+      }
+      // It eases over to the finger rather than jumping (out of the heap, up to the carrying height).
+      carry.lag.copy(object.position);
+      moveInHand(carry, ray);
+      carry.lag.sub(carry.target);
+      if (carry.snap) carry.lag.set(0, 0, 0);
+      else object.position.copy(carry.target).add(carry.lag);
+    }
+    const screen = toScreen(object.getWorldPosition(worldPos));
+    callbacks.label(item.name, screen.x, screen.y - 34, item.kind);
+  }
+
+  /** Where a ray from the finger meets the bay at a height, or null if that is outside the bay. */
+  function bayPoint(ray: THREE.Ray, height: number): THREE.Vector3 | null {
+    plane.set(UP, -(ORIGIN.y + height));
+    if (!ray.intersectPlane(plane, planePoint)) return null;
+    const at = planePoint.clone().sub(ORIGIN);
+    return Math.abs(at.x) <= BAY.halfWidth + 0.3 && at.z >= BAY.back && at.z <= BAY.front + 0.3 ? at : null;
+  }
+
+  /** A held item clear of the heap: floating under the finger, or shown where it would glue. */
+  function moveInHand(carry: Carry, ray: THREE.Ray): void {
+    const { item } = carry;
+    const object = item.holder;
     if (carry.snap) {
       // Show it exactly where it will stick.
       const worldPoint = carry.snap.position.clone().applyMatrix4(frameSpace.matrixWorld);
@@ -787,17 +896,15 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       object.scale.setScalar(DISPLAY);
     } else {
       plane.set(UP, -(ORIGIN.y + CARRY_HEIGHT));
-      if (ray.intersectPlane(plane, planePoint)) object.position.copy(pileGroup.worldToLocal(planePoint));
+      if (ray.intersectPlane(plane, planePoint)) carry.target.copy(pileGroup.worldToLocal(planePoint));
       carry.scale = carry.over && item.kind !== 'junk' ? Math.min(DISPLAY, item.pileScale * 1.5) : item.pileScale * 1.15;
     }
-    const screen = toScreen(object.getWorldPosition(worldPos));
-    callbacks.label(item.name, screen.x, screen.y - 34, item.kind);
   }
 
   /**
-   * Finish a carry. `stow`: the item is now on the vehicle. `back`: it goes
-   * back where it was picked up (it was used and there is always another, or
-   * the drop was refused). `drop`: it falls into the pile where it was let go.
+   * Finish a carry. `stow`: the item is now on the vehicle. `back`: the drop
+   * was refused and it goes back where it was picked up. `drop`: it stays in
+   * the pile where it was let go.
    */
   function endCarry(carry: Carry, outcome: 'stow' | 'back' | 'drop'): void {
     const { item } = carry;
@@ -807,7 +914,10 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     if (item.state !== 'held') return;
     if (outcome === 'stow') stow(item);
     else if (outcome === 'back') flyTo(item, intoBay(item.grab, item.grab.y + 0.35));
-    else {
+    else if (carry.rummage && item.body) {
+      item.body.setGravityScale(1, true);
+      item.state = 'loose';
+    } else {
       const at = intoBay(item.holder.position, CARRY_HEIGHT);
       if (at.distanceTo(item.holder.position) > 0.3) flyTo(item, at);
       else setLoose(item, at);
@@ -843,6 +953,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   function drop(carry: Carry): void {
     const { item } = carry;
     const s = selection();
+    if (!carry.rummage && !carry.snap) item.holder.position.copy(carry.target);
     if (!s || !carry.over) return endCarry(carry, 'drop');
 
     switch (item.kind) {
@@ -866,13 +977,15 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
           const ok = game.mountExtraWheel(item.id, carry.side.side, carry.side.z);
           if (!ok) return refuse(carry, 'No room for another wheel!');
           stuck.push('wheel');
-          endCarry(carry, 'back');
+          endCarry(carry, 'stow');
           announce();
           break;
         }
         if (corner < 0) return endCarry(carry, 'back');
-        endCarry(carry, 'back');
+        // The wheel that was on that corner, if any, is thrown back on the pile (see syncPile).
         game.mountWheel(item.id, corner as WheelCorner);
+        // Still in the hand: that corner already had one of these on.
+        endCarry(carry, 'back');
         break;
       }
       case 'wing': {
@@ -884,7 +997,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         const ok = game.mountWing(item.id, carry.side.side, carry.side.z);
         if (!ok) return refuse(carry, 'No room for another plank!');
         stuck.push('wing');
-        endCarry(carry, 'back');
+        endCarry(carry, 'stow');
         announce();
         break;
       }
@@ -898,7 +1011,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         const ok = game.attachJunk(item.id, position, rotation);
         if (!ok) return refuse(carry, 'Out of glue! That is the limit.');
         stuck.push('junk');
-        endCarry(carry, 'back');
+        endCarry(carry, 'stow');
         announce();
         navigator.vibrate?.(18);
         break;
@@ -925,6 +1038,11 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     applyShot();
   }
 
+  function stopSweep(): void {
+    finger.setEnabled(false);
+    sweepMarker.visible = false;
+  }
+
   canvas.addEventListener('pointerdown', (event) => {
     if (!active()) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -932,6 +1050,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     if (pointers.size === 2) {
       // Second finger: whatever was going on becomes a pinch.
       if (gesture.type === 'carry') endCarry(gesture.carry, 'drop');
+      stopSweep();
       callbacks.label(null, 0, 0);
       gesture = { type: 'pinch', spread: pinchSpread() };
       return;
@@ -944,7 +1063,17 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       const screen = toScreen(item.holder.getWorldPosition(worldPos));
       callbacks.label(item.name, screen.x, screen.y - 30, item.kind);
     } else {
-      gesture = { type: 'turn', pointerId: event.pointerId };
+      // Bare floor in the bay: the finger pushes the pile around. Anywhere else turns the vehicle.
+      const ray = setRay(event.clientX, event.clientY);
+      const floor = overStand(ray) || show ? null : bayPoint(ray, SWEEP.radius);
+      if (floor) {
+        const target = intoBay(floor, SWEEP.halfHeight + SWEEP.radius);
+        gesture = { type: 'sweep', pointerId: event.pointerId, target };
+        finger.setEnabled(true);
+        finger.setTranslation({ x: target.x + ORIGIN.x, y: target.y + ORIGIN.y, z: target.z + ORIGIN.z }, true);
+        finger.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        wakePile();
+      } else gesture = { type: 'turn', pointerId: event.pointerId };
     }
   });
 
@@ -966,6 +1095,12 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       elevation = THREE.MathUtils.clamp(elevation + dy * 0.006, 0.12, 1.35);
       turntable.spin.rotation.y = yaw;
       if (zoom > 0) applyShot();
+    } else if (gesture.type === 'sweep' && gesture.pointerId === event.pointerId) {
+      // Past the edge of the bay the fingertip waits at the wall.
+      plane.set(UP, -(ORIGIN.y + SWEEP.radius));
+      if (setRay(event.clientX, event.clientY).intersectPlane(plane, planePoint)) {
+        gesture.target.copy(intoBay(planePoint.sub(ORIGIN), SWEEP.halfHeight + SWEEP.radius));
+      }
     } else if (gesture.type === 'press' && gesture.pointerId === event.pointerId) {
       // Everything, junk included, comes up with a plain drag.
       if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 8) {
@@ -993,7 +1128,8 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     } else if (gesture.type === 'carry' && gesture.carry.pointerId === event.pointerId) {
       if (cancelled || !active()) endCarry(gesture.carry, 'drop');
       else drop(gesture.carry);
-    } else if (gesture.type === 'turn' && gesture.pointerId === event.pointerId) {
+    } else if ((gesture.type === 'turn' || gesture.type === 'sweep') && gesture.pointerId === event.pointerId) {
+      stopSweep();
       gesture = { type: 'none' };
     }
   };
@@ -1020,6 +1156,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     framed = null;
     turntable.spin.rotation.y = yaw;
     gesture = { type: 'none' };
+    stopSweep();
     pointers.clear();
     tweens.clear();
     spill();
@@ -1041,7 +1178,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   if (import.meta.env.DEV) {
     Object.assign(window, {
       sendItYard: {
-        items: () => items.map((item) => ({ id: item.id, kind: item.kind, state: item.state, ...toScreen(item.holder.getWorldPosition(new THREE.Vector3())) })),
+        items: () => items.map((item) => ({ id: item.id, kind: item.kind, state: item.state, at: item.holder.position.toArray(), ...toScreen(item.holder.getWorldPosition(new THREE.Vector3())) })),
         mounts: () => mounts.map((mount) => toScreen(mount.clone().applyMatrix4(frameSpace.matrixWorld))),
         frame: () => toScreen(frameSpace.getWorldPosition(new THREE.Vector3())),
         pick: (x: number, y: number) => itemAt(x, y)?.id ?? null,
@@ -1059,6 +1196,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       if (scene !== 'build') {
         if (gesture.type === 'carry') endCarry(gesture.carry, 'drop');
         gesture = { type: 'none' };
+        stopSweep();
         pointers.clear();
         callbacks.label(null, 0, 0);
         tweens.clear();
@@ -1126,12 +1264,30 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       }
 
       if (gesture.type === 'carry') {
-        const { item, scale, snap } = gesture.carry;
+        const { item, scale, snap, rummage, target, lag } = gesture.carry;
         const object = item.holder;
-        if (!snap) {
-          object.scale.setScalar(object.scale.x + (scale - object.scale.x) * Math.min(1, dt * 14));
+        if (!snap) object.scale.setScalar(object.scale.x + (scale - object.scale.x) * Math.min(1, dt * 14));
+        if (rummage && item.body) {
+          // Pulled after the finger as a solid thing, so it shoves whatever is in the way.
+          const t = item.body.translation();
+          sync.set(t.x - ORIGIN.x, t.y - ORIGIN.y, t.z - ORIGIN.z);
+          object.position.copy(sync);
+          const r = item.body.rotation();
+          object.quaternion.set(r.x, r.y, r.z, r.w);
+          sync.subVectors(target, sync).multiplyScalar(RUMMAGE.pull).clampLength(0, RUMMAGE.speed);
+          item.body.setLinvel(sync, true);
+        } else if (!snap) {
+          lag.multiplyScalar(Math.exp(-dt * 16));
+          object.position.copy(target).add(lag);
           object.rotation.y += dt * 1.5;
         }
+      } else if (gesture.type === 'sweep') {
+        const t = finger.translation();
+        sync.set(t.x - ORIGIN.x, t.y - ORIGIN.y, t.z - ORIGIN.z);
+        sweepMarker.visible = true;
+        sweepMarker.position.set(sync.x, 0.04, sync.z);
+        sync.subVectors(gesture.target, sync).multiplyScalar(SWEEP.pull).clampLength(0, SWEEP.speed);
+        finger.setLinvel(sync, true);
       }
       dropMarker.scale.setScalar(1 + 0.07 * pulse);
       (dropMarker.material as THREE.MeshBasicMaterial).opacity = 0.45 + 0.4 * pulse;

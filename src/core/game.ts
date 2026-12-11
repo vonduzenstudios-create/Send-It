@@ -1,5 +1,6 @@
 import { MAX_ATTACHMENTS, MAX_EXTRA_WHEELS, MAX_WINGS, makeAttachment, makeBuild, makeSideMount } from './build';
 import type {
+  WheelCorner,
   Attachment,
   AudioModule,
   ExtraWheel,
@@ -105,9 +106,14 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       const rng = createRng(seed).fork('autofill');
       selection.frame ??= dump.frames.length ? rng.pick(dump.frames) : null;
       selection.axle ??= dump.axles.length ? rng.pick(dump.axles) : null;
-      // Bare corners get more of what is already on, or a lucky dip.
-      const spare = selection.wheelSet.find((id) => id !== null) ?? (dump.wheels.length ? rng.pick(dump.wheels) : null);
-      selection.wheelSet = selection.wheelSet.map((id) => id ?? spare);
+      // Bare corners get a lucky dip from the wheels still lying in the pile.
+      const left = [...dump.wheels];
+      for (const id of [...selection.wheelSet, ...selection.extraWheels.map((wheel) => wheel.part)]) {
+        const at = id === null ? -1 : left.indexOf(id);
+        if (at >= 0) left.splice(at, 1);
+      }
+      const spares = rng.shuffle(left);
+      selection.wheelSet = selection.wheelSet.map((id) => id ?? spares.pop() ?? null);
       selection.wheels = selection.wheelSet[0] ?? null;
     }
     if (!selection.frame || !selection.axle || !selection.wheels || selection.wheelSet.includes(null)) return;
@@ -118,6 +124,18 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
     build = null;
     bus.emit('build:complete', { build: finished, timedOut });
     game.startRun(finished);
+  }
+
+  /** How many copies of a part are still lying in the pile: each one in the dump is used once. */
+  function spare(id: PartId): number {
+    if (!build) return 0;
+    const { dump, selection } = build;
+    const count = (ids: readonly (PartId | null)[]): number => ids.filter((other) => other === id).length;
+    return (
+      count(dump.wheels) + count(dump.wings) + count(dump.junk)
+      - count(selection.wheelSet) - count(selection.extraWheels.map((wheel) => wheel.part))
+      - count(selection.wings.map((wing) => wing.part)) - count(selection.attachments.map((junk) => junk.part))
+    );
   }
 
   function endRun(): void {
@@ -191,15 +209,16 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
         selection.axle = id;
         bus.emit('build:pick', { kind: 'axle', partId: id });
       } else if (dump.wheels.includes(id)) {
-        selection.wheels = id;
-        selection.wheelSet = [id, id, id, id];
-        bus.emit('build:pick', { kind: 'wheel', partId: id });
+        const corner = selection.wheelSet.indexOf(null);
+        if (corner >= 0) game.mountWheel(id, corner as WheelCorner);
       }
     },
 
     mountWheel(id, corner) {
       if (!build || !build.dump.wheels.includes(id) || !(corner >= 0 && corner < 4)) return false;
       const { selection } = build;
+      if (selection.wheelSet[corner] === id) return true;
+      if (spare(id) < 1) return false;
       selection.wheelSet[corner] = id;
       selection.wheels = selection.wheelSet.find((wheel) => wheel !== null) ?? null;
       bus.emit('build:pick', { kind: 'wheel', partId: id });
@@ -209,7 +228,7 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
     mountExtraWheel(id, side, z) {
       if (!build || !build.dump.wheels.includes(id)) return false;
       const { selection } = build;
-      if (!selection.frame || !selection.axle || selection.extraWheels.length >= MAX_EXTRA_WHEELS) return false;
+      if (!selection.frame || !selection.axle || selection.extraWheels.length >= MAX_EXTRA_WHEELS || spare(id) < 1) return false;
       selection.extraWheels.push(makeSideMount(id, side, z));
       bus.emit('build:pick', { kind: 'wheel', partId: id });
       return true;
@@ -227,7 +246,7 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
     mountWing(id, side, z) {
       if (!build || !(build.dump.wings ?? []).includes(id)) return false;
       const { selection } = build;
-      if (!selection.frame || selection.wings.length >= MAX_WINGS) return false;
+      if (!selection.frame || selection.wings.length >= MAX_WINGS || spare(id) < 1) return false;
       selection.wings.push(makeSideMount(id, side, z));
       bus.emit('build:pick', { kind: 'wing', partId: id });
       return true;
@@ -245,7 +264,7 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
     attachJunk(id, position, rotation) {
       if (!build?.ready || !build.dump.junk.includes(id)) return false;
       const { attachments } = build.selection;
-      if (attachments.length >= MAX_ATTACHMENTS) return false;
+      if (attachments.length >= MAX_ATTACHMENTS || spare(id) < 1) return false;
       attachments.push(makeAttachment(id, position, rotation));
       bus.emit('build:attach', { partId: id, count: attachments.length });
       return true;
