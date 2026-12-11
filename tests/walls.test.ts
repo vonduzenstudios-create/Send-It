@@ -39,7 +39,7 @@ async function timeOnWall(): Promise<{ onWall: number; longest: number }> {
     physics.step();
     game.update(dt);
   };
-  game.startRun(makeBuild('twin-bed-frame', 'rolling-pin', 'toy-wheel-large', 1), { trackSeed: 3 });
+  game.startRun(makeBuild('twin-bed-frame', 'toy-wheel-large', 1), { trackSeed: 3 });
   game.launch();
   for (let i = 0; i < 60; i++) step();
   // Aim it at the +X wall, rolling.
@@ -86,7 +86,7 @@ describe('wall guide', () => {
     Object.assign(WALL_TUNING, { awayAccel: 0, turnBlend: 0 });
     try {
       const unguided = await timeOnWall();
-      expect(unguided.longest).toBeGreaterThan(1.5);
+      expect(unguided.longest).toBeGreaterThan(Math.max(1, guided.longest * 4));
     } finally {
       Object.assign(WALL_TUNING, saved);
     }
