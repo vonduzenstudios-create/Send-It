@@ -18,7 +18,7 @@ Every area currently contains a small **placeholder** that proves the loop works
 | Area | Folders | Entry point | Contract | What the placeholder does |
 | --- | --- | --- | --- | --- |
 | Foundation | `src/core`, `src/main.ts`, `index.html`, `src/style.css`, build config | | | Loop, physics world, renderer, state flow, events, rng, settings, build format, model loading |
-| Vehicle and parts | `src/vehicle` | `createVehicleModule` | `VehicleModule`, `Vehicle`, `PartCatalogue` | **Built.** 8 frames, 6 axles, 10 wheels, 5 seats, 13 junk items with hidden stats. One heavy rigid body; each wheel has its own spring, damper, grip and spin (see the top of `src/vehicle/vehicle.ts`) |
+| Vehicle and parts | `src/vehicle` | `createVehicleModule` | `VehicleModule`, `Vehicle`, `PartCatalogue` | **Built.** 17 frames, 6 axles, 10 wheels, 5 seats, 25 junk items (12 of them useless rubbish) and 7 side planks ("wings") with hidden stats. One heavy rigid body; any number of wheels, each with its own spring, damper, grip and spin (see the top of `src/vehicle/vehicle.ts`) |
 | Track and gadgets | `src/track` | `createTrackModule` | `TrackModule`, `Track` | Built: seeded infinite hill, 13 gadgets, scenery. See "The track" below |
 | Build screen, HUD, menus | `src/ui` | `createUi` | `UiModule` | Built: menu, settings, the dumpster build yard (`build/yard.ts`), start pins and countdown, run HUD, results. Asks for the leaderboard with `leaderboard:open` |
 | Cameras | `src/camera` | `createCameraRig` | `CameraRig` | Built: follow, director (cuts between side, trackside, drone and head-on shots) and free fly; holds a stage shot for the menu and build yard |
@@ -47,6 +47,7 @@ Your `create…(ctx)` function runs before the other areas exist. Inside it you 
 
 - `startBuild()` dumps a fresh pile of junk and starts the build timer (`settings.buildSeconds`).
 - `pickPart(id)` fills the frame, axle, wheels (all four corners) or seat slot. `mountWheel(id, corner)` puts one wheel on one corner, so the four may differ; the build is ready once a frame, an axle and all four wheels are on. `attachJunk(id, position, rotation)` glues junk onto the frame once a frame, an axle and wheels are chosen; `removeAttachment()` pulls one off. Changing the frame clears the glued junk.
+- `mountExtraWheel(id, side, z)` adds a wheel beyond the four corners, on either side of the frame (`side` -1 or +1), `z` metres along it; it needs a frame and an axle. `mountWing(id, side, z)` fixes a plank from `dump.wings` to a side the same way; it needs only a frame. `removeExtraWheel()` and `removeWing()` take them off. Neither changes `build.ready`, and both survive a change of frame.
 - `finishBuild()` locks it in. If the timer runs out first, empty slots are filled at random.
 - `startRun(build, { trackSeed, testRun })` puts any build on the start line, held by the gate. This is how a leaderboard vehicle is test-driven.
 - `launch()` drops the gate. The run ends when the vehicle has been nearly still for 1.5 seconds, or falls off the world.
@@ -112,6 +113,13 @@ A vehicle is stored as a `VehicleBuild` (`src/core/contracts.ts`): frame id, axl
 - Part stats are private to `src/vehicle`. `PartInfo` (id, kind, name) is all the rest of the game may see, because players are meant to discover stats by testing.
 - Wheels may differ per corner: `wheelSet` (`[front -X, front +X, rear -X, rear +X]`) is present only when they do, and `wheels` then equals `wheelSet[0]`. Read a corner with `wheelAt(build, corner)` from `src/core/build.ts`.
 - A build carries at most 64 pieces of junk (`MAX_ATTACHMENTS`). That is only a safety limit for physics and the leaderboard.
+- Extra wheels and wings are the optional `extraWheels` and `wings`: lists of `{ part, side, z }` (`side` -1 or +1, `z` metres along the frame), at most `MAX_EXTRA_WHEELS` (12) and `MAX_WINGS` (8). Both are absent when unused, so older builds and their text form are unchanged; when used, the text form gains two fields on the end. The vehicle clamps `z` to the frame. A wheel dropped where one already is goes outboard of it (twin wheels); wings on the same spot stack upwards.
+
+### What the extras do
+
+- **More wheels** share the load: each has its own spring, so a heavy build sags and bottoms out less. Each also adds its own weight.
+- **Wings** do not fly. A plank is weight far out to the side (slow to roll), a solid outrigger (the tip touches down before the vehicle goes over) and an air damper (a twist against rolling and pitching that grows with speed, never a lift). They cost weight, drag and width.
+- **Rubbish** (`silly` in the catalogue: smelly sock, banana peel and so on) weighs next to nothing. Every dump has 7 useful junk types and 5 useless ones, mixed.
 
 ## Looks: models and code-drawn shapes
 
