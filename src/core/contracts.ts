@@ -477,7 +477,10 @@ export interface LeaderboardEntry {
   createdAt: number;
 }
 
-export type NewLeaderboardEntry = Pick<LeaderboardEntry, 'name' | 'build' | 'distance' | 'trackSeed'>;
+export type NewLeaderboardEntry = Pick<LeaderboardEntry, 'name' | 'build' | 'distance' | 'trackSeed'> & {
+  /** Seconds the run took (RunResult.duration). The online board refuses a run faster than is possible. */
+  duration?: number;
+};
 
 /** Async on purpose: the local-storage version will be swapped for a hosted one. */
 export interface LeaderboardService {
