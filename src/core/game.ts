@@ -1,7 +1,9 @@
-import { MAX_ATTACHMENTS, makeAttachment, makeBuild } from './build';
+import { MAX_ATTACHMENTS, MAX_EXTRA_WHEELS, MAX_WINGS, makeAttachment, makeBuild, makeSideMount } from './build';
 import type {
   Attachment,
   AudioModule,
+  ExtraWheel,
+  Wing,
   BuildSession,
   CameraRig,
   GameApi,
@@ -45,7 +47,7 @@ const FALL_DEPTH = 20;
 interface MutableBuild extends BuildSession {
   dump: JunkDump;
   seed: number;
-  selection: { frame: PartId | null; axle: PartId | null; wheels: PartId | null; wheelSet: (PartId | null)[]; seat: PartId | null; attachments: Attachment[] };
+  selection: { frame: PartId | null; axle: PartId | null; wheels: PartId | null; wheelSet: (PartId | null)[]; extraWheels: ExtraWheel[]; wings: Wing[]; seat: PartId | null; attachments: Attachment[] };
   remaining: number;
 }
 
@@ -110,7 +112,10 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       selection.seat ??= dump.seats.length ? rng.pick(dump.seats) : null;
     }
     if (!selection.frame || !selection.axle || !selection.wheels || selection.wheelSet.includes(null)) return;
-    const finished = makeBuild(selection.frame, selection.axle, selection.wheels, selection.seat, seed, selection.attachments, selection.wheelSet as PartId[]);
+    const finished = makeBuild(selection.frame, selection.axle, selection.wheels, selection.seat, seed, selection.attachments, selection.wheelSet as PartId[], {
+      extraWheels: selection.extraWheels,
+      wings: selection.wings,
+    });
     build = null;
     bus.emit('build:complete', { build: finished, timedOut });
     game.startRun(finished);
@@ -162,7 +167,7 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       build = {
         dump,
         seed,
-        selection: { frame: null, axle: null, wheels: null, wheelSet: [null, null, null, null], seat: null, attachments: [] },
+        selection: { frame: null, axle: null, wheels: null, wheelSet: [null, null, null, null], extraWheels: [], wings: [], seat: null, attachments: [] },
         remaining: settings.buildSeconds,
         get ready() {
           return this.selection.frame !== null && this.selection.axle !== null && !this.selection.wheelSet.includes(null);
@@ -203,6 +208,42 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       selection.wheels = selection.wheelSet.find((wheel) => wheel !== null) ?? null;
       bus.emit('build:pick', { kind: 'wheel', partId: id });
       return true;
+    },
+
+    mountExtraWheel(id, side, z) {
+      if (!build || !build.dump.wheels.includes(id)) return false;
+      const { selection } = build;
+      if (!selection.frame || !selection.axle || selection.extraWheels.length >= MAX_EXTRA_WHEELS) return false;
+      selection.extraWheels.push(makeSideMount(id, side, z));
+      bus.emit('build:pick', { kind: 'wheel', partId: id });
+      return true;
+    },
+
+    removeExtraWheel(index) {
+      if (!build) return;
+      const { extraWheels, attachments } = build.selection;
+      const at = index ?? extraWheels.length - 1;
+      if (at < 0 || at >= extraWheels.length) return;
+      extraWheels.splice(at, 1);
+      bus.emit('build:detach', { count: attachments.length });
+    },
+
+    mountWing(id, side, z) {
+      if (!build || !(build.dump.wings ?? []).includes(id)) return false;
+      const { selection } = build;
+      if (!selection.frame || selection.wings.length >= MAX_WINGS) return false;
+      selection.wings.push(makeSideMount(id, side, z));
+      bus.emit('build:pick', { kind: 'wing', partId: id });
+      return true;
+    },
+
+    removeWing(index) {
+      if (!build) return;
+      const { wings, attachments } = build.selection;
+      const at = index ?? wings.length - 1;
+      if (at < 0 || at >= wings.length) return;
+      wings.splice(at, 1);
+      bus.emit('build:detach', { count: attachments.length });
     },
 
     attachJunk(id, position, rotation) {

@@ -20,14 +20,20 @@ export const PROFILE_TUNING = {
   /** Later drops: a random grade in this range, scaled by the fade ... */
   steepGrade: [0.34, 0.55] as const,
   /** ... which halves every this many metres. Run-outs fade the same way, so far enough out the world is flat. */
-  fadeHalfLife: 1400,
+  fadeHalfLife: 450,
   steepLength: [45, 85] as const,
   flatGrade: [0.004, 0.028] as const,
   flatLength: [45, 80] as const,
   /** Run-outs stretch by 100% every this many metres. */
-  flatGrowth: 2200,
-  /** Length of the curve between a drop and a run-out. */
-  blend: 14,
+  flatGrowth: 600,
+  /** Length of the curve at the bottom of a drop. */
+  blend: 16,
+  /**
+   * Length of the curve over the top of the next drop. Long, so the track
+   * falls away gently enough for a vehicle at speed to stay on its wheels
+   * (a crest this long holds a vehicle down up to roughly 28 m/s).
+   */
+  crest: 40,
 };
 
 export interface Profile {
@@ -72,7 +78,7 @@ export function createProfile(seed: number): Profile {
     const flatStart = steepEnd + T.blend;
     const flat = rng.range(...T.flatGrade) * Math.pow(0.5, flatStart / T.fadeHalfLife);
     const flatEnd = flatStart + rng.range(...T.flatLength) * (1 + flatStart / T.flatGrowth);
-    const nextStart = flatEnd + T.blend;
+    const nextStart = flatEnd + T.crest;
     const nextSteep = rng.range(...T.steepGrade) * Math.pow(0.5, nextStart / T.fadeHalfLife);
     push(steepEnd, steep);
     push(flatStart, flat);

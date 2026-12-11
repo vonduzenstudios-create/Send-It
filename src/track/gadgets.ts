@@ -23,19 +23,27 @@ import { addSurface, samples } from './solid';
 
 /** Every number that decides how hard the toys push. Speeds in m/s, accelerations in m/s². */
 export const GADGET_TUNING = {
+  /**
+   * Forward pushes are for getting a vehicle going, not for making a fast one
+   * faster: they are full strength up to `easeFrom` m/s and fade to nothing
+   * at `topSpeed`. This is what keeps vehicles on their wheels instead of
+   * flying off every crest. Gravity can still take a slippery build past it.
+   */
+  easeFrom: 14,
+  topSpeed: 30,
   booster: { boost: [8, 11] as const },
-  ramp: { height: [1.0, 1.5] as const, assist: 5, minSpeed: 16 },
-  bump: { height: [0.6, 0.9] as const, minSpeed: 7 },
-  dynamite: { forward: [10, 15] as const, up: [5, 8] as const, spin: 6 },
-  conveyor: { beltSpeed: 24, grip: 4, maxAccel: 30 },
-  trampoline: { bounce: 9, forward: 4 },
-  fan: { push: 13, lift: 3 },
-  cannon: { hold: 0.7, speed: [24, 32] as const, elevation: 0.45 },
-  geyser: { lift: 38, forward: 12, duration: 1.6 },
-  bumper: { forward: 4, minSpeed: 9, side: 3.5, up: 2.5 },
+  ramp: { height: [0.6, 1.0] as const, assist: 4, minSpeed: 11 },
+  bump: { height: [0.45, 0.7] as const, minSpeed: 7 },
+  dynamite: { forward: [10, 15] as const, up: [2.5, 4] as const, spin: 4 },
+  conveyor: { beltSpeed: 20, grip: 4, maxAccel: 30 },
+  trampoline: { bounce: 5.5, rebound: 0.5, forward: 4 },
+  fan: { push: 12, lift: 0 },
+  cannon: { hold: 0.7, speed: [20, 26] as const, elevation: 0.22 },
+  geyser: { lift: 26, forward: 10, duration: 1.0 },
+  bumper: { forward: 4, minSpeed: 9, side: 3, up: 1 },
   slick: { push: 3, spin: 1.5, glide: 2.9 },
-  slingshot: { stretch: 0.4, brake: 6, keep: 0.7, fling: [13, 18] as const, up: 3 },
-  barrel: { forward: 6.5, up: 3, radius: 8, fuse: 0.2, spin: 3 },
+  slingshot: { stretch: 0.4, brake: 6, keep: 0.7, fling: [12, 16] as const, up: 1 },
+  barrel: { forward: 6, up: 1.5, radius: 8, fuse: 0.2, spin: 2 },
   /** Turns a wanted spin (rad/s) into a torque impulse: a rough radius of gyration squared, m². */
   spinInertia: 0.35,
 };
@@ -133,6 +141,11 @@ function createBase(env: GadgetEnv, placement: Placement) {
       const v = vehicle.velocity();
       return v.x * forward.x + v.y * forward.y + v.z * forward.z;
     },
+    /** A forward push in m/s, faded out for a vehicle that is already fast (see `easeFrom`). */
+    ease(vehicle: Vehicle, push: number): number {
+      const { easeFrom, topSpeed } = GADGET_TUNING;
+      return push * Math.min(1, Math.max(0, (topSpeed - this.along(vehicle)) / (topSpeed - easeFrom)));
+    },
     emit: (position: Vec3): void => env.ctx.bus.emit('gadget:trigger', { kind: placement.kind, position }),
     mesh(geometry: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0, parent: THREE.Object3D = group): THREE.Mesh {
       const mesh = new THREE.Mesh(geometry, material);
@@ -208,7 +221,7 @@ const booster: Builder = (b) => {
       for (const vehicle of vehicles) {
         const p = b.local(vehicle.position(), scratch);
         if (!enter(vehicle, Math.abs(p.x - x) < width / 2 + 0.6 && p.z > -0.5 && p.z < 4.5 && p.y > -1 && p.y < 1.6)) continue;
-        kick(vehicle, b.dir(0, 0, b.rng.range(...T.boost)));
+        kick(vehicle, b.dir(0, 0, b.ease(vehicle, b.rng.range(...T.boost))));
         b.emit(vehicle.position());
         b.env.fx.burst(b.point(p.x, 0.3, p.z), { color: 0xffd23f, count: 6, speed: 6, size: 0.3 });
       }
@@ -259,7 +272,7 @@ const ramp: Builder = (b) => {
         if (!enter(vehicle, Math.abs(p.x - x) < width / 2 && p.z > -3 && p.z < length && p.y > -1 && p.y < 3)) continue;
         // Rollers in the run-up: nothing arrives too slow to make the jump.
         const speed = b.along(vehicle);
-        if (speed > -2) kick(vehicle, b.dir(0, 0, Math.max(T.assist, T.minSpeed - speed)));
+        if (speed > -2) kick(vehicle, b.dir(0, 0, Math.max(b.ease(vehicle, T.assist), T.minSpeed - speed)));
         b.emit(vehicle.position());
       }
     },
@@ -330,7 +343,7 @@ const dynamite: Builder = (b) => {
         if (Math.abs(p.x - x) > 3.2 || p.z < 0.3 || p.z > 3.7 || p.y < -1 || p.y > 2.6) continue;
         spent = true;
         pile.visible = false;
-        kick(vehicle, b.dir(b.rng.range(-1.5, 1.5), b.rng.range(...T.up), b.rng.range(...T.forward)));
+        kick(vehicle, b.dir(b.rng.range(-1.5, 1.5), b.rng.range(...T.up), b.ease(vehicle, b.rng.range(...T.forward))));
         spin(vehicle, b.dir(b.rng.range(0.4, 1) * T.spin, b.rng.range(-0.4, 0.4) * T.spin, b.rng.range(-0.4, 0.4) * T.spin));
         b.emit(vehicle.position());
         const at = b.point(x, 0.8, 2);
@@ -396,7 +409,7 @@ const trampoline: Builder = (b) => {
         if (!enter(vehicle, Math.abs(p.x - x) < width / 2 && p.z > 0 && p.z < length && p.y > -1 && p.y < 1.3)) continue;
         const v = vehicle.velocity();
         const falling = Math.max(0, -(v.x * b.up.x + v.y * b.up.y + v.z * b.up.z));
-        kick(vehicle, b.dir(0, T.bounce + falling, T.forward));
+        kick(vehicle, b.dir(0, T.bounce + falling * (1 + T.rebound), b.ease(vehicle, T.forward)));
         spin(vehicle, b.dir(b.rng.range(-2, 2), 0, b.rng.range(-1, 1)));
         b.emit(vehicle.position());
         wobble = 1;
@@ -452,7 +465,7 @@ const fan: Builder = (b) => {
         const p = b.local(vehicle.position(), scratch);
         const inside = Math.abs(p.x) < hw + 1 && p.z > 0 && p.z < length && p.y > -3 && p.y < 7;
         if (enter(vehicle, inside)) b.emit(vehicle.position());
-        if (inside) kick(vehicle, b.dir(0, T.lift * dt, T.push * dt));
+        if (inside) kick(vehicle, b.dir(0, T.lift * dt, b.ease(vehicle, T.push) * dt));
       }
     },
     update(dt) {
@@ -557,7 +570,7 @@ const geyser: Builder = (b) => {
           pushed.clear();
         }
         if (erupting > 0 && dx < 3 && Math.abs(p.z - ventZ) < 3 && p.y > -1 && p.y < 16) {
-          kick(vehicle, b.dir(0, T.lift * dt, T.forward * dt));
+          kick(vehicle, b.dir(0, T.lift * dt, b.ease(vehicle, T.forward) * dt));
           if (!pushed.has(vehicle)) {
             pushed.add(vehicle);
             spin(vehicle, b.dir(b.rng.range(-2, 2), b.rng.range(-2, 2), b.rng.range(-2, 2)));
@@ -581,20 +594,22 @@ const geyser: Builder = (b) => {
   };
 };
 
-/** Pinball bumpers: solid posts that punch whatever touches them sideways and onward. */
+/**
+ * Pinball bumpers: posts that punch whatever comes within reach sideways and onward. They sense
+ * rather than block: a solid post stops a heavy vehicle dead, or pins it on a slope for good.
+ */
 const bumper: Builder = (b) => {
   const T = GADGET_TUNING.bumper;
   const hw = b.env.halfWidth;
   const count = b.rng.int(3, 5);
   let clock = 0;
   const caps: Array<{ cap: THREE.Mesh; pulse: number }> = [];
-  const speeds = new Map<Vehicle, number>();
   for (let i = 0; i < count; i++) {
     const z = b.placement.z + 1.5 + i * 2.6;
     const side = i % 2 ? 1 : -1;
     const at = b.local({ x: side * b.rng.range(1, hw - 1.3), y: b.env.profile.heightAt(z), z }, new THREE.Vector3());
     const collider = b.env.ctx.physics.world.createCollider(
-      RAPIER.ColliderDesc.cylinder(0.7, 0.8).setTranslation(at.x, at.y + 0.7, at.z).setRestitution(0.8).setFriction(0.1),
+      RAPIER.ColliderDesc.cylinder(1, 1.5).setTranslation(at.x, at.y + 1, at.z).setSensor(true),
       b.body,
     );
     b.mesh(new THREE.CylinderGeometry(0.8, 0.9, 1.1, 10), b.env.mat(0xf1f2f6), at.x, at.y + 0.55, at.z);
@@ -610,10 +625,7 @@ const bumper: Builder = (b) => {
         const { vehicle } = tag;
         const p = b.local(vehicle.position(), scratch);
         const away = Math.abs(p.x - at.x) > 0.15 ? Math.sign(p.x - at.x) : -Math.sign(at.x || 1);
-        // A post is solid, so hitting one head-on would stop a heavy vehicle dead.
-        // Give back the speed it arrived with (remembered from before the hit), and a bit more.
-        const arrived = Math.max(T.minSpeed, speeds.get(vehicle) ?? 0);
-        kick(vehicle, b.dir(away * T.side, T.up, Math.max(T.forward, arrived + T.forward - b.along(vehicle))));
+        kick(vehicle, b.dir(away * T.side, T.up, Math.max(b.ease(vehicle, T.forward), T.minSpeed - b.along(vehicle))));
         spin(vehicle, b.dir(0, away * 3, 0));
         b.emit(vehicle.position());
         b.env.fx.burst(b.point(at.x, at.y + 1, at.z), { color: 0xffd23f, count: 5, speed: 7, size: 0.3 });
@@ -622,10 +634,8 @@ const bumper: Builder = (b) => {
     );
   }
   return {
-    fixedUpdate(dt, vehicles) {
+    fixedUpdate(dt) {
       clock += dt;
-      // Remember the best recent speed; it fades over about a second.
-      for (const vehicle of vehicles) speeds.set(vehicle, Math.max(b.along(vehicle), (speeds.get(vehicle) ?? 0) - 15 * dt));
     },
     update(dt) {
       for (const entry of caps) {
@@ -663,7 +673,7 @@ const slick: Builder = (b) => {
         const p = b.local(vehicle.position(), scratch);
         const inside = p.z > 0 && p.z < length && p.y > -1 && p.y < 1.5;
         if (enter(vehicle, inside)) {
-          kick(vehicle, b.dir(0, 0, T.push));
+          kick(vehicle, b.dir(0, 0, b.ease(vehicle, T.push)));
           spin(vehicle, b.dir(0, (b.rng.chance() ? 1 : -1) * b.rng.range(0.5, 1) * T.spin, 0));
           b.emit(vehicle.position());
         }
@@ -727,7 +737,7 @@ const slingshot: Builder = (b) => {
         // ... and gives it back with interest.
         held.delete(vehicle);
         cooling.set(vehicle, 2);
-        kick(vehicle, b.dir(0, T.up, state.speed * T.keep + b.rng.range(...T.fling)));
+        kick(vehicle, b.dir(0, T.up, Math.min(GADGET_TUNING.topSpeed, state.speed * T.keep + b.rng.range(...T.fling))));
         b.emit(vehicle.position());
       }
     },
@@ -785,7 +795,7 @@ const barrel: Builder = (b) => {
           const distance = offset.copy(p).sub(entry.at).length();
           if (distance > T.radius) continue;
           const power = 1 - (0.5 * distance) / T.radius;
-          kick(vehicle, b.dir(-Math.sign(entry.at.x) * 0.8 * power, T.up * power, T.forward * power));
+          kick(vehicle, b.dir(-Math.sign(entry.at.x) * 0.8 * power, T.up * power, b.ease(vehicle, T.forward) * power));
           spin(vehicle, b.dir(b.rng.range(-1, 1) * T.spin, b.rng.range(-1, 1) * T.spin, b.rng.range(-1, 1) * T.spin));
           b.emit(vehicle.position());
           reported = true;

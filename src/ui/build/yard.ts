@@ -20,7 +20,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { disposeObject } from '../../core/assets';
-import type { CameraShot, GameApi, GameContext, PartId, PartKind, WheelCorner, WheelSet } from '../../core/contracts';
+import type { CameraShot, GameContext, PartId, PartKind, WheelCorner, WheelSet } from '../../core/contracts';
 import { createRng, randomSeed } from '../../core/rng';
 import type { Rng } from '../../core/rng';
 import { fitOverview } from './framing';
@@ -36,8 +36,6 @@ const STAND = new THREE.Vector3(0, 0, -3.3);
 const BAY = { halfWidth: 2.45, back: -0.35, front: 4.7 };
 /** Where the truck sits behind the menu. */
 const TRUCK_PARKED = { x: 2.6, z: -6.4, yaw: -2.2 };
-/** `wing` is a part kind the vehicle area adds; the yard treats any unknown kind like junk. */
-type YardKind = PartKind | 'wing';
 /** Longest side of an item as it lies in the pile, by kind (metres). Real sizes return on the vehicle. */
 const PILE_SIZE: Record<string, number> = { frame: 1.6, axle: 1.3, wheel: 0.85, seat: 0.9, junk: 0.75, wing: 1.35 };
 export const KIND_COLOR: Record<string, number> = { frame: 0x3fa7d6, axle: 0x8b6cf0, wheel: 0xff7a1a, seat: 0xf25f9c, junk: 0x39d98a, wing: 0xffd23f };
@@ -83,25 +81,11 @@ export interface Yard {
   update(dt: number): void;
 }
 
-/**
- * The extra-wheel and wing calls the vehicle area adds to GameApi. Optional
- * here so the yard still works with a core that does not have them.
- */
 type Side = -1 | 1;
-interface ExtrasApi {
-  mountExtraWheel?(id: PartId, side: Side, z: number): boolean;
-  removeExtraWheel?(index?: number): void;
-  mountWing?(id: PartId, side: Side, z: number): boolean;
-  removeWing?(index?: number): void;
-}
-interface ExtrasSelection {
-  extraWheels?: readonly unknown[];
-  wings?: readonly unknown[];
-}
 
 interface Item {
   id: PartId;
-  kind: YardKind;
+  kind: PartKind;
   name: string;
   holder: THREE.Group;
   /** A hoop drawn over everything, so a wanted part shows even when buried. */
@@ -140,7 +124,6 @@ type Gesture =
 
 export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   const { game, bus, camera, canvas } = ctx;
-  const extrasApi = game as GameApi & ExtrasApi;
   const { world } = ctx.physics;
   const tweens = new Tweens();
   const raycaster = new THREE.Raycaster();
@@ -240,8 +223,8 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
 
   const selection = () => game.build?.selection ?? null;
   const cornersOn = (): number => selection()?.wheelSet.filter((id) => id !== null).length ?? 0;
-  const extraWheelCount = (): number => (selection() as ExtrasSelection | null)?.extraWheels?.length ?? 0;
-  const wingCount = (): number => (selection() as ExtrasSelection | null)?.wings?.length ?? 0;
+  const extraWheelCount = (): number => selection()?.extraWheels.length ?? 0;
+  const wingCount = (): number => selection()?.wings.length ?? 0;
   const countOf = (what: 'junk' | 'wheel' | 'wing'): number =>
     what === 'junk' ? (selection()?.attachments.length ?? 0) : what === 'wheel' ? extraWheelCount() : wingCount();
 
@@ -351,9 +334,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
               : `${left} more wheel${left === 1 ? '' : 's'} to go`
             : stuckOn + extraWheelCount()
               ? 'Keep sticking stuff on, or SEND IT!'
-              : extrasApi.mountExtraWheel
-                ? 'Glue on junk, planks, even more wheels'
-                : 'Drag junk onto your ride to glue it',
+              : 'Glue on junk, planks, even more wheels',
     );
   }
 
@@ -515,7 +496,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     clearPile();
     rng = createRng(build.seed).fork('yard');
     const { dump } = build;
-    const add = (kind: YardKind, ids: readonly PartId[]): void => {
+    const add = (kind: PartKind, ids: readonly PartId[]): void => {
       for (const id of ids) {
         const { holder, size } = makeVisual(id);
         const pileScale = pileSize(kind) / maxSide(size);
@@ -536,7 +517,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     add('axle', dump.axles);
     add('seat', dump.seats);
     add('wheel', dump.wheels);
-    add('wing', (dump as { wings?: readonly PartId[] }).wings ?? []);
+    add('wing', dump.wings);
     add('junk', dump.junk);
 
     // Mix the load, but let a couple of frames come out last so the first thing wanted is near the top.
@@ -651,7 +632,6 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     const complete = !!s.axle && cornersOn() >= WHEEL_COUNT;
     // Until all four corners are on, the running gear is shown piece by piece
     // from the loose part models; after that the vehicle area draws the real thing.
-    const more = s as ExtrasSelection;
     const parts = {
       frame: s.frame,
       axle: complete ? s.axle : null,
@@ -659,8 +639,8 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       ...(complete ? { wheelSet: [...s.wheelSet] as WheelSet } : {}),
       seat: s.seat,
       attachments: s.attachments,
-      ...(complete && more.extraWheels?.length ? { extraWheels: more.extraWheels } : {}),
-      ...(more.wings?.length ? { wings: more.wings } : {}),
+      ...(complete ? { extraWheels: s.extraWheels } : {}),
+      wings: s.wings,
     };
     preview = game.vehicles.createBuildPreview(parts);
     frameSpace.add(preview);
@@ -785,9 +765,9 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         carry.snap = { position, rotation };
         carry.over = true;
       }
-    } else if (f && item.kind === 'wing' && extrasApi.mountWing) {
+    } else if (f && item.kind === 'wing') {
       carry.side = sideSpot(ray, f.y / 2);
-    } else if (f && item.kind === 'wheel' && step() === 'junk' && extrasApi.mountExtraWheel) {
+    } else if (f && item.kind === 'wheel' && step() === 'junk') {
       carry.side = sideSpot(ray, -f.y / 2);
     }
     if (carry.side) carry.over = true;
@@ -886,7 +866,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         // With the corners full, a wheel dropped along a side, clear of the corner wheels, goes on as an extra.
         const f = frameSize();
         if (carry.side && f && Math.abs(Math.abs(carry.side.z) - f.z * 0.375) > f.z * 0.12) {
-          const ok = extrasApi.mountExtraWheel?.(item.id, carry.side.side, carry.side.z);
+          const ok = game.mountExtraWheel(item.id, carry.side.side, carry.side.z);
           if (!ok) return refuse(carry, 'No room for another wheel!');
           stuck.push('wheel');
           endCarry(carry, 'back');
@@ -904,7 +884,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
           hint('Drop the plank on a side of the frame', 'warn');
           return endCarry(carry, 'back');
         }
-        const ok = extrasApi.mountWing?.(item.id, carry.side.side, carry.side.z);
+        const ok = game.mountWing(item.id, carry.side.side, carry.side.z);
         if (!ok) return refuse(carry, 'No room for another plank!');
         stuck.push('wing');
         endCarry(carry, 'back');
@@ -1102,11 +1082,11 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     },
     undo() {
       const what = stuck.pop();
-      if (what === 'wheel') extrasApi.removeExtraWheel?.();
-      else if (what === 'wing') extrasApi.removeWing?.();
+      if (what === 'wheel') game.removeExtraWheel();
+      else if (what === 'wing') game.removeWing();
       else if (what === 'junk' || countOf('junk')) game.removeAttachment();
-      else if (countOf('wing')) extrasApi.removeWing?.();
-      else if (countOf('wheel')) extrasApi.removeExtraWheel?.();
+      else if (countOf('wing')) game.removeWing();
+      else if (countOf('wheel')) game.removeExtraWheel();
       afterChange(false);
     },
     resetView() {

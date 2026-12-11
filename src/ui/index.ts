@@ -211,6 +211,7 @@ export function createUi(ctx: GameContext): UiModule {
       },
       seat: { text: selection.seat ? name(selection.seat) : 'optional', done: !!selection.seat },
       junk: { text: `×${progress.junkCount}`, done: progress.junkCount > 0 },
+      wing: { text: `×${selection.wings.length}`, done: selection.wings.length > 0 },
     };
     for (const { kind } of SLOTS) {
       const value = $(build, `[data-slot="${kind}"]`);
