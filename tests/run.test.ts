@@ -52,7 +52,7 @@ describe('a whole run', () => {
     expect(session.ready).toBe(false);
     expect(game.attachJunk(session.dump.junk[0]!, { x: 0, y: 0.5, z: 0 })).toBe(false); // wheels first
     game.pickPart(session.dump.frames[0]!);
-    game.pickPart(session.dump.wheels[0]!);
+    for (const wheel of session.dump.wheels.slice(0, 4)) game.pickPart(wheel);
     expect(session.ready).toBe(false); // still needs an axle
     game.pickPart(session.dump.axles[0]!);
     expect(game.attachJunk(session.dump.junk[0]!, { x: 0, y: 0.5, z: 0.3 })).toBe(true);

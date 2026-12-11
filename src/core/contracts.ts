@@ -59,7 +59,18 @@ export interface Settings {
   /** Silences everything without losing the two volume levels. */
   muted: boolean;
   cameraMode: CameraMode;
+  /** Tilt the phone (or hold arrow keys / A-D) to lean the rider and steer very gently. Default on. */
+  tiltSteer: boolean;
+  /** How little tilt gives a full lean: 1 is the default, 2 needs half the tilt. 0.25..3. */
+  tiltSensitivity: number;
+  /** How much the graphics may cost. `auto` picks for the device and steps down if frames drop. */
+  quality: GraphicsQuality;
 }
+
+export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high';
+
+/** The skies a run can have. Chosen from the track seed by `src/atmosphere`. */
+export type WeatherKind = 'clear' | 'sunset' | 'overcast' | 'rain' | 'storm' | 'snow' | 'mist' | 'dusk';
 
 // ---------------------------------------------------------------- parts and builds
 
@@ -165,14 +176,20 @@ export interface Attachment {
   rotation: [number, number, number, number];
 }
 
-/** The random pile of parts offered in one build phase. */
+/**
+ * The random pile of parts offered in one build phase. Every entry is one
+ * physical thing that can be used once. Wheels, junk and wings often come as
+ * several copies of the same part (the same id more than once); frames and
+ * axles are all different.
+ */
 export interface JunkDump {
   frames: PartId[];
   axles: PartId[];
+  /** Always enough to fill the four corners. */
   wheels: PartId[];
-  /** Loose objects that can be glued on. Each can be used any number of times. */
+  /** Loose objects that can be glued on. */
   junk: PartId[];
-  /** Planks and the like that mount on the sides as stabilisers. Reusable, like junk. */
+  /** Planks and the like that mount on the sides as stabilisers. */
   wings: PartId[];
 }
 
@@ -228,7 +245,16 @@ export interface Vehicle {
   readonly chassis: RigidBody;
   /** Every rigid body of the vehicle, chassis included. Blasts and (later) breakage use this. */
   readonly bodies: readonly RigidBody[];
+  /** Where the chassis is in the physics world right now. Use it for rules: distance, gadgets, triggers. */
   position(): Vec3;
+  /**
+   * Where the chassis is drawn this frame: between the last two physics steps
+   * (see `Physics.alpha`). Cameras and anything else that frames the vehicle
+   * must use this, or the vehicle judders against the scenery.
+   */
+  renderPosition(): Vec3;
+  /** The chassis rotation drawn this frame, to go with `renderPosition`. */
+  renderRotation(): { x: number; y: number; z: number; w: number };
   velocity(): Vec3;
   /** Linear speed of the chassis in m/s. */
   speed(): number;
@@ -279,6 +305,8 @@ export interface VehicleModule extends System {
 export type BodyTag =
   | { kind: 'vehicle'; vehicle: Vehicle }
   | { kind: 'track' }
+  /** A piece that broke off a vehicle and is rolling around on its own. */
+  | { kind: 'debris'; partId: PartId }
   | { kind: 'gadget'; gadget: GadgetKind }
   /** A loose thing on the track that is there to be smashed through (bowling pin, cone ...). */
   | { kind: 'prop'; prop: SmashKind };
@@ -305,6 +333,9 @@ export type GadgetKind =
   | 'barrel'
   | (string & {});
 
+/** How a track is dressed. Looks only; picked from the track seed. */
+export type TrackThemeId = 'toy' | 'paved' | 'dirt' | 'desert' | 'snow';
+
 /**
  * One run's track. Infinite, straight, never uphill. It must be a pure
  * function of its seed: the same seed gives the same surface and gadgets, no
@@ -312,6 +343,8 @@ export type GadgetKind =
  */
 export interface Track {
   readonly seed: number;
+  /** The road this track is dressed as (for matching weather, music or a label to it). Never changes how it drives. */
+  readonly theme: { readonly id: TrackThemeId; readonly name: string };
   readonly start: SpawnPoint;
   /** Half the drivable width in metres. */
   readonly halfWidth: number;
@@ -453,6 +486,14 @@ export interface Physics {
    */
   readonly world: World;
   readonly fixedDt: number;
+  /**
+   * How far the frame being drawn sits between the last physics step and the
+   * next (0..1). Physics runs at a fixed 60 Hz but screens draw at 60, 90, 120
+   * Hz or unevenly, so anything drawn straight from a body's pose stutters
+   * (and looks blurry or doubled when it moves across the screen). Draw it at
+   * `previous + alpha * (current - previous)` instead. Core sets this each frame.
+   */
+  readonly alpha: number;
   /** Start/stop of contact or sensor overlap for this collider. Enables the needed events for you. */
   onCollision(collider: Collider, handler: (other: Collider, started: boolean) => void): Unsubscribe;
   /** Contact force above the collider's threshold, in newtons. Enables the needed events for you. */
@@ -490,7 +531,9 @@ export interface GameApi {
   startBuild(): void;
   /**
    * Put a part from the dump into its slot (replaces what was there). A
-   * wheel goes onto all four corners at once; use `mountWheel` for one.
+   * wheel goes onto the first bare corner; use `mountWheel` to choose one.
+   * Each wheel, plank and piece of junk in the dump is used once: a second
+   * copy only goes on if the dump holds a second copy.
    */
   pickPart(id: PartId): void;
   /**

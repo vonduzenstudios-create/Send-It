@@ -12,9 +12,10 @@ export const GRAVITY = { x: 0, y: -9.81, z: 0 };
  * ground but not props (a wheel looking for the road) passes `SOLID_ONLY` as
  * its groups: otherwise a wheel would try to stand on a pin.
  */
-const PROP_BIT = 0x0002;
-export const PROP_GROUPS = (PROP_BIT << 16) | 0xffff;
-export const SOLID_ONLY = (0xffff << 16) | (0xffff & ~PROP_BIT);
+// Bit 0x0002 is taken: src/vehicle uses it for pieces that have broken off a vehicle.
+const PROP_BIT = 0x0004;
+export const PROP_GROUPS = ((PROP_BIT << 16) | 0xffff) >>> 0;
+export const SOLID_ONLY = ((0xffff << 16) | (0xffff & ~PROP_BIT)) >>> 0;
 
 type CollisionHandler = (other: Collider, started: boolean) => void;
 type ForceHandler = (other: Collider, force: number) => void;
@@ -22,6 +23,8 @@ type ForceHandler = (other: Collider, force: number) => void;
 export interface PhysicsHost extends Physics {
   /** Advance the world by one fixed step and deliver collision callbacks. */
   step(): void;
+  /** Set by the loop each frame: see `Physics.alpha`. */
+  alpha: number;
 }
 
 /** Loads the Rapier WASM and creates the one world. Await this before creating modules. */
@@ -50,6 +53,7 @@ export async function createPhysics(): Promise<PhysicsHost> {
   return {
     world,
     fixedDt: FIXED_DT,
+    alpha: 1,
     relief: {
       heightAt: (x, z) => (reliefSource ? reliefSource(x, z) : 0),
       set: (source) => {

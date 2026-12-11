@@ -15,6 +15,7 @@ import { buildGadget, type GadgetEnv } from '../src/track/gadgets';
 import { createLayout, GADGET_SPECS, OBSTACLE_SPECS } from '../src/track/layout';
 import { createPropWorld } from '../src/track/props';
 import { createProfile, type Profile } from '../src/track/profile';
+import { THEME_IDS, themeFor } from '../src/track/themes';
 
 describe('track profile', () => {
   it('flattens out with distance, so every run can end', () => {
@@ -206,4 +207,44 @@ describe('the slingshot and the cannon', () => {
     expect(shot.maxVz).toBeGreaterThan(19);
     expect(shot.body.translation().z).toBeGreaterThan(45);
   });
+});
+
+describe('track themes', () => {
+  it('come from the seed alone, and every theme comes up', () => {
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 200; seed++) {
+      expect(themeFor(seed)).toBe(themeFor(seed));
+      seen.add(themeFor(seed).id);
+    }
+    expect(seen).toEqual(new Set(THEME_IDS));
+  });
+
+  it('dress the same hill and gadgets, with barriers on every road, and clean up', async () => {
+    const physics = await createPhysics();
+    const scene = new THREE.Scene();
+    const ctx = { bus: createEventBus(), physics, assets: createNullAssets(), scene } as unknown as GameContext;
+    const tracks = createTrackModule(ctx);
+    // One seed per theme.
+    const seeds = new Map<string, number>();
+    for (let seed = 1; seeds.size < THEME_IDS.length; seed++) if (!seeds.has(themeFor(seed).id)) seeds.set(themeFor(seed).id, seed);
+    for (const [id, seed] of seeds) {
+      const track = tracks.create(seed);
+      expect(track.theme.id).toBe(id);
+      // Looks only: the hill is the one the seed gives, whatever it is dressed as.
+      const profile = createProfile(seed);
+      for (const z of [0, 60, 400, 1500]) expect(track.heightAt(z)).toBe(profile.heightAt(z));
+      for (let z = 0; z < 900; z += 40) track.update(1 / 60, z);
+      let barriers = 0;
+      scene.traverse((child) => {
+        if (child instanceof THREE.InstancedMesh) barriers += child.count;
+      });
+      if (id === 'toy') expect(barriers).toBe(0);
+      else expect(barriers).toBeGreaterThan(50);
+      const colliders = physics.world.colliders.len();
+      track.dispose();
+      expect(scene.children).toHaveLength(0);
+      expect(physics.world.colliders.len()).toBe(0);
+      expect(colliders).toBeGreaterThan(0);
+    }
+  }, 60_000);
 });

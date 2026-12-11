@@ -59,7 +59,11 @@ describe('mounting wheels one at a time', () => {
 
     game.startBuild();
     const session = game.build!;
-    const [a, b] = session.dump.wheels as [string, string];
+    // A kind of wheel that turns up twice in this pile, and two other wheels.
+    const pile = [...session.dump.wheels];
+    const a = pile.find((id) => pile.filter((other) => other === id).length >= 2)!;
+    expect(a).toBeDefined();
+    const [b, c] = pile.filter((id) => id !== a) as [string, string];
     game.pickPart(session.dump.frames[0]!);
     game.pickPart(session.dump.axles[0]!);
     expect(game.mountWheel('not-a-wheel', 0)).toBe(false);
@@ -70,12 +74,16 @@ describe('mounting wheels one at a time', () => {
     expect(game.attachJunk(session.dump.junk[0]!, { x: 0, y: 0.5, z: 0 })).toBe(false);
     game.finishBuild();
     expect(game.state).toBe('build');
-    expect(game.mountWheel(b, 3)).toBe(true);
+    expect(game.mountWheel(c, 3)).toBe(true);
+    // Each wheel in the pile is used once: no third copy unless the pile has one.
+    const copies = pile.filter((id) => id === a).length;
+    expect(game.mountExtraWheel(a, 1, 0)).toBe(copies > 2);
+    game.removeExtraWheel();
     expect(session.ready).toBe(true);
     game.finishBuild();
 
     expect(game.state).toBe('run');
-    expect((finished as unknown as VehicleBuild).wheelSet).toEqual([a, b, a, b]);
+    expect((finished as unknown as VehicleBuild).wheelSet).toEqual([a, b, a, c]);
     expect(game.run!.vehicle.bodies).toHaveLength(1); // one body carries the frame, the wheels and everything glued on
     game.toMenu();
   });

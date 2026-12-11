@@ -38,25 +38,32 @@
  * Everything is a pure function of the build and the physics state: no
  * randomness beyond `build.seed`, so a run replays exactly.
  *
- * For the later durability minigame nothing here breaks, but the pieces are
- * separate colliders with known mass, so a piece can be removed from the
- * body and respawned as its own rigid body when breakage is built.
+ * Breaking. Side planks, extra wheels and glued junk can be knocked off during a run. Each is a
+ * `Piece` with its own break strength from the catalogue (`breakAt`, in g). A hit taken on the
+ * piece itself counts in full; a jolt to the whole vehicle (a crash, a hard landing, a blast)
+ * reaches it at `JOLT_SHARE`. A piece that lets go is taken off the body, so the vehicle's
+ * mass, balance and drag change at once, and carries on as loose debris with the speed and
+ * spin it had. Debris never touches the vehicle again, so it cannot trip it or hold up the end
+ * of a run. The frame, the axles and the four corner wheels are not pieces and never
+ * break. For the later durability minigame, make those pieces too and scale the strengths.
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { disposeObject } from '../core/assets';
-import type { BodyTag, GameContext, SpawnPoint, Vec3, Vehicle, VehicleBuild } from '../core/contracts';
+import type { BodyTag, GameContext, PartId, SpawnPoint, Vec3, Vehicle, VehicleBuild } from '../core/contracts';
 import type { Unsubscribe } from '../core/events';
 import { createRng } from '../core/rng';
 import { SOLID_ONLY } from '../core/physics';
-import { junkStats } from './catalogue';
-import type { Material } from './catalogue';
+import { breakStrength, junkStats } from './catalogue';
+import type { JunkStats, Material, WingStats } from './catalogue';
 import { layoutFor } from './layout';
 import type { WheelMount } from './layout';
 import { addRunningGear, bodyVisual, poseRunningGear } from './visuals';
 
 const GRAVITY = 9.81;
 const AIR_DENSITY = 1.2;
+/** Farther than the chassis can move in one physics step (200 m/s): a bigger jump is a teleport, not motion. */
+const MAX_STEP_JUMP = 200 / 60;
 /** Drag area of the bare running gear (axles, wheels) in square metres. */
 const BASE_DRAG_AREA = 0.12;
 /** Rapier cylinders and capsules stand along Y; wheels and axles lie along X. */
@@ -105,6 +112,54 @@ const HALF_SOFT_SQUISH = 0.03;
 const WING_MIN_AIRSPEED = 4;
 /** How strongly a board resists being swung through the air, per square metre, per m/s of airspeed. */
 const WING_DAMPING = AIR_DENSITY * Math.PI;
+
+/** A jolt to the whole vehicle reaches each glued or bolted-on piece at this fraction of a direct hit. */
+const JOLT_SHARE = 0.4;
+/** Nothing breaks in the first moments after the gate drops, while the vehicle settles. */
+const BREAK_GRACE = 0.5;
+/** Loose pieces are cleared away once they are this far behind (or below) the vehicle, and the oldest go when there are too many. */
+const DEBRIS_BEHIND = 160;
+const DEBRIS_BELOW = 120;
+const MAX_DEBRIS = 32;
+/**
+ * Collision groups. Debris is on a bit of its own that nothing of the vehicle looks at (its
+ * colliders, its wheel sweeps, its rays), so a loose piece passes straight through it.
+ */
+const DEBRIS_BIT = 0x0002;
+const VEHICLE_GROUPS = ((0xffff << 16) | (0xffff & ~DEBRIS_BIT)) >>> 0;
+const DEBRIS_GROUPS = ((DEBRIS_BIT << 16) | 0xffff) >>> 0;
+/** What a wheel may stand on: not debris, and not the track's loose props either (a wheel on a bowling pin launches the vehicle). */
+const WHEEL_QUERY = (VEHICLE_GROUPS & SOLID_ONLY) >>> 0;
+
+const junkDragArea = (junk: JunkStats): number => junk.dragArea ?? 0.5 * (junk.half[0] * 2) * (junk.half[1] * 2);
+/** Edge on to the wind, plus whatever its tilt shows. */
+const wingDragArea = (wing: WingStats): number => wing.span * (wing.thickness + wing.chord * wing.solidity * 0.06);
+
+/** Something that can be knocked off the vehicle. */
+interface Piece {
+  kind: 'junk' | 'wing' | 'wheel';
+  partId: PartId;
+  material: Material;
+  /** kg */
+  mass: number;
+  dragArea: number;
+  /** The knock that breaks it off, in g. */
+  breakAt: number;
+  collider: RAPIER.Collider;
+  /** A fresh, unplaced copy of its collider, for when it becomes a body of its own. */
+  shape: () => RAPIER.ColliderDesc;
+  visual: THREE.Object3D | null;
+  /** The hardest hit taken on the piece itself since the last step, in g. */
+  knock: number;
+}
+
+interface Debris {
+  body: RAPIER.RigidBody;
+  visual: THREE.Object3D | null;
+  /** Pose before the latest physics step, for drawing between steps. */
+  prevAt: THREE.Vector3;
+  prevTurn: THREE.Quaternion;
+}
 
 /** One direction a wheel can push the vehicle in: along the ground normal, forwards, or sideways. */
 interface ContactAxis {
@@ -171,6 +226,8 @@ interface WheelState {
   mount: WheelMount;
   shape: RAPIER.Cylinder;
   hub: RAPIER.Collider;
+  /** Set for an extra wheel, which can break off. */
+  piece: Piece | null;
   /** Spring rate (N/m), damping (N s/m) and total travel (m) at this wheel. */
   stiffness: number;
   damping: number;
@@ -260,15 +317,14 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     const junk = junkStats(attachment.part);
     if (!junk) continue;
     totalMass += junk.mass;
-    dragArea += junk.dragArea ?? 0.5 * (junk.half[0] * 2) * (junk.half[1] * 2);
+    dragArea += junkDragArea(junk);
   }
   for (const mount of layout.wings) {
     totalMass += mount.wing.mass;
-    // Edge on to the wind, plus whatever its tilt shows.
-    dragArea += mount.wing.span * (mount.wing.thickness + mount.wing.chord * mount.wing.solidity * 0.06);
+    dragArea += wingDragArea(mount.wing);
   }
   /** The share of the vehicle one wheel carries. */
-  const cornerMass = totalMass / Math.max(4, layout.wheels.length);
+  let cornerMass = totalMass / Math.max(4, layout.wheels.length);
   /** The bump stop, once an axle can bend no further: stiff, and damped so it gives nothing back. */
   const bumpStiffness = totalMass * 1500;
   const bumpDamping = 2 * Math.sqrt(bumpStiffness * cornerMass);
@@ -312,11 +368,16 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
   /** What each collider is made of, so an impact can say what got hit. */
   const materials = new Map<number, Material>();
   const add = (desc: RAPIER.ColliderDesc, material: Material): RAPIER.Collider => {
-    const collider = world.createCollider(desc.setContactForceEventThreshold(forceThreshold), chassis);
+    const collider = world.createCollider(desc.setContactForceEventThreshold(forceThreshold).setCollisionGroups(VEHICLE_GROUPS), chassis);
     colliders.push(collider);
     materials.set(collider.handle, material);
     return collider;
   };
+  /** Everything that can break off, in a fixed order: junk, wings, extra wheels. */
+  const pieces: Piece[] = [];
+  const glue = rng.fork('glue');
+  /** A part's break strength on this vehicle: nothing home-made is stuck on equally well. */
+  const holds = (kind: Piece['kind'], stats: { breakAt?: number; silly?: boolean }): number => breakStrength(kind, stats) * glue.range(0.75, 1.35);
 
   // Frame: a box, with its mass centre moved if the part says so (a bathtub is bottom-heavy).
   add(
@@ -348,23 +409,24 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     if (!junk) continue;
     const [px, py, pz] = attachment.position;
     const rotation = new THREE.Quaternion().fromArray(attachment.rotation).normalize();
-    const shape = junk.shape === 'ball' ? RAPIER.ColliderDesc.ball(junk.half[0]) : RAPIER.ColliderDesc.cuboid(junk.half[0], junk.half[1], junk.half[2]);
-    add(shape.setTranslation(px, py, pz).setRotation(rotation).setMass(junk.mass).setFriction(junk.friction).setRestitution(junk.restitution), junk.material);
+    const shape = (): RAPIER.ColliderDesc =>
+      (junk.shape === 'ball' ? RAPIER.ColliderDesc.ball(junk.half[0]) : RAPIER.ColliderDesc.cuboid(junk.half[0], junk.half[1], junk.half[2]))
+        .setMass(junk.mass)
+        .setFriction(junk.friction)
+        .setRestitution(junk.restitution);
+    const collider = add(shape().setTranslation(px, py, pz).setRotation(rotation), junk.material);
+    pieces.push({ kind: 'junk', partId: attachment.part, material: junk.material, mass: junk.mass, dragArea: junkDragArea(junk), breakAt: holds('junk', junk), collider, shape, visual: null, knock: 0 });
   }
 
   // Wings: solid boards out to the side. Their weight out there is what makes them a balance pole.
   const wings = layout.wings.map((mount) => {
     const { wing } = mount;
-    add(
-      RAPIER.ColliderDesc.cuboid(...mount.half)
-        .setTranslation(...mount.position)
-        .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), mount.roll))
-        .setMass(wing.mass)
-        .setFriction(wing.friction)
-        .setRestitution(wing.restitution),
-      wing.material,
-    );
+    const shape = (): RAPIER.ColliderDesc => RAPIER.ColliderDesc.cuboid(...mount.half).setMass(wing.mass).setFriction(wing.friction).setRestitution(wing.restitution);
+    const collider = add(shape().setTranslation(...mount.position).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), mount.roll)), wing.material);
+    const piece: Piece = { kind: 'wing', partId: mount.wingId, material: wing.material, mass: wing.mass, dragArea: wingDragArea(wing), breakAt: holds('wing', wing), collider, shape, visual: null, knock: 0 };
+    pieces.push(piece);
     return {
+      piece,
       position: new THREE.Vector3(...mount.position),
       normal: new THREE.Vector3(-Math.sin(mount.roll), Math.cos(mount.roll), 0),
       /** Area that catches the air, times the damping constant. */
@@ -376,18 +438,22 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     const { wheel } = mount;
     const setup = wheelSetups[i]!;
     const tolerance = rng.fork(`wheel-${mount.index}`);
-    const hub = add(
-      RAPIER.ColliderDesc.cylinder(Math.max(wheel.width / 2, 0.01), wheel.radius * HUB_SCALE)
-        .setTranslation(mount.x, mount.y, mount.z)
-        .setRotation(ALONG_X)
+    const hubShape = (scale: number): RAPIER.ColliderDesc =>
+      RAPIER.ColliderDesc.cylinder(Math.max(wheel.width / 2, 0.01), wheel.radius * scale)
         .setMass(wheel.mass)
         .setFriction(wheel.grip)
         // A wheel is only as grippy as what it touches: it slides along a smooth wall.
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
-        .setRestitution(wheel.bounce * 0.5),
-      wheel.material,
-    );
+        .setRestitution(wheel.bounce * 0.5);
+    const hub = add(hubShape(HUB_SCALE).setTranslation(mount.x, mount.y, mount.z).setRotation(ALONG_X), wheel.material);
+    // Only the wheels beyond the four corners can come off. Loose, a wheel is its full size.
+    const piece: Piece | null =
+      mount.axleIndex < 0
+        ? { kind: 'wheel', partId: mount.wheelId, material: wheel.material, mass: wheel.mass, dragArea: 0, breakAt: holds('wheel', wheel), collider: hub, shape: () => hubShape(1), visual: null, knock: 0 }
+        : null;
+    if (piece) pieces.push(piece);
     return {
+      piece,
       mount,
       shape: new RAPIER.Cylinder(Math.max(wheel.width / 2, 0.02), wheel.radius),
       hub,
@@ -416,12 +482,29 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
   const gear = addRunningGear(ctx.assets, body, layout);
   root.add(body);
   ctx.scene.add(root);
+  // Each piece's own visual, so it can leave with the piece. `bodyVisual` adds them in the same order as the pieces.
+  for (const kind of ['junk', 'wing'] as const) {
+    const visuals = body.children.filter((child) => child.name === kind);
+    pieces.filter((piece) => piece.kind === kind).forEach((piece, i) => (piece.visual = visuals[i] ?? null));
+  }
+  wheels.forEach((wheel, i) => {
+    if (wheel.piece) wheel.piece.visual = gear.wheels[i] ?? null;
+  });
 
   // ------------------------------------------------------------ state
   const own = new Set(colliders.map((c) => c.handle));
   /** How far each corner's wheel is pushed up, by mount index, for the visuals. */
   const lifts: number[] = new Array(4 + (build.extraWheels?.length ?? 0)).fill(0);
-  const unsubscribes: Unsubscribe[] = [];
+  /** Contact listeners, by collider handle. */
+  const unsubscribes = new Map<number, Unsubscribe>();
+  const pieceOf = new Map<number, Piece>(pieces.map((piece) => [piece.collider.handle, piece]));
+  const debris: Debris[] = [];
+  /** The layout's own list, which the running gear is posed from: kept in step with `wheels`. */
+  const wheelMounts = layout.wheels;
+  const breakRng = rng.fork('breaks');
+  /** The hardest knock the vehicle took anywhere since the last step, in g. */
+  let jolt = 0;
+  let sinceRelease = 0;
   let held = false;
   let airborne = false;
   let airTime = 0;
@@ -446,6 +529,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
   };
 
   const reportImpact = (force: number, material: Material): void => {
+    jolt = Math.max(jolt, force / (totalMass * GRAVITY));
     const strength = Math.min(1, force / (totalMass * GRAVITY * IMPACT_FULL));
     if (strength <= pendingImpact) return;
     pendingImpact = strength;
@@ -497,7 +581,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       _top.y += position.y;
       _top.z += position.z;
       const reach = wheel.travel + margin;
-      const hit = world.castShape(_top, _shapeRot, castDirection, wheel.shape, 0, reach, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, SOLID_ONLY, undefined, chassis);
+      const hit = world.castShape(_top, _shapeRot, castDirection, wheel.shape, 0, reach, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WHEEL_QUERY, undefined, chassis);
       // A ray straight down through the wheel's centre as well. It gives a dependable ground
       // normal (the sweep's own is not, when a flat tread lands square on a flat surface), and
       // it catches the ground on the rare step where the sweep misses it altogether.
@@ -505,7 +589,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       _ray.origin.y = _top.y;
       _ray.origin.z = _top.z;
       _ray.dir = castDirection;
-      const below = world.castRayAndGetNormal(_ray, reach + radius * 1.5, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, SOLID_ONLY, undefined, chassis);
+      const below = world.castRayAndGetNormal(_ray, reach + radius * 1.5, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WHEEL_QUERY, undefined, chassis);
       wheel.grounded = false;
       wheel.compression = 0;
       wheel.load = 0;
@@ -696,7 +780,10 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       const { contact } = wheel;
       wheel.load = contact.axes[0].impulse / dt;
       // Slamming onto the stops is an impact, even though no solid part touched the ground.
-      if (wheel.compression > wheel.travel && wheel.load > cornerMass * GRAVITY * 4) reportImpact(wheel.load, wheel.mount.wheel.material);
+      if (wheel.compression > wheel.travel && wheel.load > cornerMass * GRAVITY * 4) {
+        reportImpact(wheel.load, wheel.mount.wheel.material);
+        if (wheel.piece) wheel.piece.knock = Math.max(wheel.piece.knock, wheel.load / (totalMass * GRAVITY));
+      }
       wheel.spin = contact.spin - (contact.drive * wheel.mount.wheel.radius) / wheel.inertia;
       _impulse.set(0, 0, 0);
       for (const axis of contact.axes) {
@@ -758,6 +845,111 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     chassis.applyTorqueImpulse(_angular, true);
   }
 
+  /** Takes a piece off the vehicle and sets it loose as a body of its own, moving as it was. */
+  function breakOff(piece: Piece): void {
+    const { collider } = piece;
+    const rotation = chassis.rotation();
+    _q.set(rotation.x, rotation.y, rotation.z, rotation.w);
+    const at = collider.translation();
+    const position = { x: at.x, y: at.y, z: at.z };
+    const turned = collider.rotation();
+    const colliderRotation = new THREE.Quaternion(turned.x, turned.y, turned.z, turned.w);
+    // The loose body takes the visual's orientation, so the visual can simply follow it.
+    const bodyRotation = piece.visual ? _q.clone().multiply(piece.visual.quaternion) : colliderRotation.clone();
+    // It leaves with the speed that point of the vehicle had, plus a small shove outwards and upwards.
+    const linvel = chassis.linvel();
+    const angvel = chassis.angvel();
+    const com = chassis.worldCom();
+    _w.set(angvel.x, angvel.y, angvel.z);
+    _r.set(position.x - com.x, position.y - com.y, position.z - com.z);
+    const velocity = new THREE.Vector3().crossVectors(_w, _r);
+    velocity.x += linvel.x;
+    velocity.y += linvel.y;
+    velocity.z += linvel.z;
+    _r.y = 0;
+    if (_r.lengthSq() > 1e-6) velocity.addScaledVector(_r.normalize(), breakRng.range(0.6, 1.8));
+    velocity.y += breakRng.range(0.5, 1.5);
+    const spin = new THREE.Vector3(breakRng.range(-1, 1), breakRng.range(-1, 1), breakRng.range(-1, 1)).multiplyScalar(3).add(_w);
+    const wheelIndex = wheels.findIndex((wheel) => wheel.piece === piece);
+    // A wheel keeps turning: it bounces off and rolls on down the hill by itself.
+    if (wheelIndex >= 0) spin.addScaledVector(_right.set(1, 0, 0).applyQuaternion(_q), wheels[wheelIndex]!.spin);
+
+    // Off the vehicle. Rapier works the mass, centre of mass and inertia out again from what is left.
+    unsubscribes.get(collider.handle)?.();
+    unsubscribes.delete(collider.handle);
+    pieceOf.delete(collider.handle);
+    materials.delete(collider.handle);
+    own.delete(collider.handle);
+    colliders.splice(colliders.indexOf(collider), 1);
+    pieces.splice(pieces.indexOf(piece), 1);
+    world.removeCollider(collider, true);
+    chassis.recomputeMassPropertiesFromColliders();
+    totalMass -= piece.mass;
+    dragArea -= piece.dragArea;
+    if (wheelIndex >= 0) {
+      // The wheel's spring and stub of axle stay behind with nothing on them; they are simply taken away.
+      wheels.splice(wheelIndex, 1);
+      wheelMounts.splice(wheelIndex, 1);
+      gear.wheels.splice(wheelIndex, 1);
+      for (const leftover of [gear.springs.splice(wheelIndex, 1)[0], gear.stubs.splice(wheelIndex, 1)[0]]) {
+        if (!leftover) continue;
+        leftover.removeFromParent();
+        disposeObject(leftover);
+      }
+    }
+    const wingIndex = wings.findIndex((wing) => wing.piece === piece);
+    if (wingIndex >= 0) wings.splice(wingIndex, 1);
+    cornerMass = totalMass / Math.max(4, wheels.length);
+
+    const loose = world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(position.x, position.y, position.z)
+        .setRotation(bodyRotation)
+        .setLinvel(velocity.x, velocity.y, velocity.z)
+        .setAngvel(spin)
+        .setLinearDamping(0.05)
+        .setAngularDamping(0.4),
+    );
+    loose.userData = { kind: 'debris', partId: piece.partId } satisfies BodyTag;
+    world.createCollider(piece.shape().setRotation(bodyRotation.clone().invert().multiply(colliderRotation)).setCollisionGroups(DEBRIS_GROUPS), loose);
+    if (piece.visual) {
+      root.add(piece.visual); // out of the body group, into the world
+      piece.visual.position.set(position.x, position.y, position.z);
+      piece.visual.quaternion.copy(bodyRotation);
+    }
+    debris.push({ body: loose, visual: piece.visual, prevAt: new THREE.Vector3().copy(position), prevTurn: bodyRotation.clone() });
+    ctx.bus.emit('vehicle:break', { kind: piece.kind, partId: piece.partId, position, mass: piece.mass, material: piece.material });
+  }
+
+  function removeDebris(index: number): void {
+    const [gone] = debris.splice(index, 1);
+    if (!gone) return;
+    world.removeRigidBody(gone.body);
+    if (gone.visual) {
+      gone.visual.removeFromParent();
+      disposeObject(gone.visual);
+    }
+  }
+
+  /** Breaks off whatever was knocked hard enough since the last step, and clears away debris left far behind. */
+  function stepBreaks(dt: number): void {
+    sinceRelease += dt;
+    if (sinceRelease > BREAK_GRACE) {
+      for (const piece of [...pieces]) {
+        if (Math.max(piece.knock, jolt * JOLT_SHARE) >= piece.breakAt) breakOff(piece);
+      }
+    }
+    for (const piece of pieces) piece.knock = 0;
+    jolt = 0;
+    if (debris.length === 0) return;
+    const here = chassis.translation();
+    for (let i = debris.length - 1; i >= 0; i--) {
+      const there = debris[i]!.body.translation();
+      if (there.z < here.z - DEBRIS_BEHIND || there.y < here.y - DEBRIS_BELOW) removeDebris(i);
+    }
+    while (debris.length > MAX_DEBRIS) removeDebris(0);
+  }
+
   /** Turns the vehicle back towards wheels-down. `airborne` picks the stronger, in-flight version. */
   function steady(dt: number, inAir: boolean): void {
     const rotation = chassis.rotation();
@@ -773,7 +965,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     _ray.origin.y = position.y;
     _ray.origin.z = position.z;
     _ray.dir = { x: 0, y: -1, z: 0 };
-    const below = world.castRayAndGetNormal(_ray, 30, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, SOLID_ONLY, undefined, chassis);
+    const below = world.castRayAndGetNormal(_ray, 30, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WHEEL_QUERY, undefined, chassis);
     const target = _tmp.set(0, 1, 0);
     if (below && below.normal.y > 0.5) target.set(below.normal.x, below.normal.y, below.normal.z);
     // The turn needed to bring "up" onto the target, as an axis scaled by the size of the turn.
@@ -801,6 +993,39 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     if (inAir) chassis.applyImpulse({ x: 0, y: -AIR_WEIGHT * GRAVITY * chassis.mass() * dt, z: 0 }, true);
   }
 
+  // The chassis pose before the latest physics step, so frames drawn between
+  // steps can place the vehicle smoothly (see Physics.alpha).
+  const prevAt = new THREE.Vector3();
+  const prevTurn = new THREE.Quaternion();
+  const drawnAt = new THREE.Vector3();
+  const drawnTurn = new THREE.Quaternion();
+  let stepped = false;
+  function rememberPose(): void {
+    const t = chassis.translation();
+    const r = chassis.rotation();
+    prevAt.set(t.x, t.y, t.z);
+    prevTurn.set(r.x, r.y, r.z, r.w);
+    stepped = true;
+    for (const loose of debris) {
+      const lt = loose.body.translation();
+      const lr = loose.body.rotation();
+      loose.prevAt.set(lt.x, lt.y, lt.z);
+      loose.prevTurn.set(lr.x, lr.y, lr.z, lr.w);
+    }
+  }
+  /** Fills drawnAt/drawnTurn with the pose to draw this frame. */
+  function drawnPose(): void {
+    const t = chassis.translation();
+    const r = chassis.rotation();
+    drawnAt.set(t.x, t.y, t.z);
+    drawnTurn.set(r.x, r.y, r.z, r.w);
+    // Nothing to blend from yet, or the chassis jumped (more than any step could move it): draw it where it is.
+    if (!stepped || prevAt.distanceToSquared(drawnAt) > MAX_STEP_JUMP * MAX_STEP_JUMP) return;
+    const alpha = ctx.physics.alpha;
+    drawnAt.lerpVectors(prevAt, drawnAt, alpha);
+    drawnTurn.slerpQuaternions(prevTurn, drawnTurn, alpha);
+  }
+
   const vehicle: Vehicle = {
     build,
     object: root,
@@ -809,6 +1034,14 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     position: () => {
       const t = chassis.translation();
       return { x: t.x, y: t.y, z: t.z };
+    },
+    renderPosition: () => {
+      drawnPose();
+      return { x: drawnAt.x, y: drawnAt.y, z: drawnAt.z };
+    },
+    renderRotation: () => {
+      drawnPose();
+      return { x: drawnTurn.x, y: drawnTurn.y, z: drawnTurn.z, w: drawnTurn.w };
     },
     velocity: () => {
       const v = chassis.linvel();
@@ -822,6 +1055,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     setHeld(value) {
       if (held === value) return;
       held = value;
+      sinceRelease = 0;
       chassis.setBodyType(value ? RAPIER.RigidBodyType.Fixed : RAPIER.RigidBodyType.Dynamic, true);
     },
     applyImpulse(impulse: Vec3) {
@@ -831,7 +1065,9 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       if (!held) chassis.applyTorqueImpulse(impulse, true);
     },
     fixedUpdate(dt) {
+      rememberPose(); // core steps the world right after this
       if (held) return;
+      stepBreaks(dt);
       const grounded = stepWheels(dt);
       if (wings.length) stepWings(dt);
       sinceImpact += dt;
@@ -856,10 +1092,9 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       if (!loose) airTime = 0;
     },
     update() {
-      const t = chassis.translation();
-      const r = chassis.rotation();
-      body.position.set(t.x, t.y, t.z);
-      body.quaternion.set(r.x, r.y, r.z, r.w);
+      drawnPose();
+      body.position.copy(drawnAt);
+      body.quaternion.copy(drawnTurn);
       wheels.forEach((wheel, i) => {
         const visual = gear.wheels[i];
         if (!visual) return;
@@ -874,9 +1109,20 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
         visual.children[0]!.rotation.x = wheel.angle;
       });
       poseRunningGear(gear, layout, lifts);
+      for (const loose of debris) {
+        if (!loose.visual) continue;
+        const dt = loose.body.translation();
+        const dr = loose.body.rotation();
+        const alpha = ctx.physics.alpha;
+        loose.visual.position.set(dt.x, dt.y, dt.z).lerp(loose.prevAt, 1 - alpha);
+        loose.visual.quaternion.set(dr.x, dr.y, dr.z, dr.w);
+        loose.visual.quaternion.slerpQuaternions(loose.prevTurn, loose.visual.quaternion, alpha);
+      }
     },
     dispose() {
-      for (const off of unsubscribes) off();
+      for (const off of unsubscribes.values()) off();
+      for (const loose of debris) world.removeRigidBody(loose.body);
+      debris.length = 0;
       world.removeRigidBody(chassis); // also removes its colliders
       ctx.scene.remove(root);
       disposeObject(root);
@@ -885,7 +1131,15 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
 
   chassis.userData = { kind: 'vehicle', vehicle } satisfies BodyTag;
   for (const collider of colliders) {
-    unsubscribes.push(ctx.physics.onContactForce(collider, (_other, force) => reportImpact(force, materials.get(collider.handle) ?? frame.material)));
+    const piece = pieceOf.get(collider.handle);
+    const material = materials.get(collider.handle) ?? frame.material;
+    unsubscribes.set(
+      collider.handle,
+      ctx.physics.onContactForce(collider, (_other, force) => {
+        reportImpact(force, material);
+        if (piece) piece.knock = Math.max(piece.knock, force / (totalMass * GRAVITY));
+      }),
+    );
   }
 
   vehicle.update(0);

@@ -7,6 +7,8 @@
  *   gadgets.ts   what each gadget looks like and does
  *   obstacles.ts loose things to smash through (pins, cones ...)
  *   props.ts     the loose bodies themselves, and smash points
+ *   themes.ts    how the road is dressed: toy track, blacktop, farm lane ...
+ *   barriers.ts  hay bales, tyre stacks and barrels along a road theme
  *   scenery.ts   hillside, supports, trees, rocks, clouds
  *   fx.ts        blast and steam puffs
  *
@@ -15,7 +17,9 @@
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { disposeObject, fitModel } from '../core/assets';
 import type { BodyTag, GameContext, Track, TrackModule } from '../core/contracts';
+import { createBarriers } from './barriers';
 import { createFx } from './fx';
 import { buildGadget } from './gadgets';
 import type { Gadget, GadgetEnv } from './gadgets';
@@ -25,6 +29,8 @@ import { createPropWorld } from './props';
 import { createRelief, RELIEF_MAX } from './relief';
 import { createScenery } from './scenery';
 import { addSurface, samples } from './solid';
+import { themeFor, themeOverride } from './themes';
+import type { TrackTheme } from './themes';
 
 const HALF_WIDTH = 5;
 /** The surface is laid as short straight slabs that follow the curve of the hill. */
@@ -51,9 +57,11 @@ const MARKER_EVERY = 250;
 /** The road's skin, which shows the lumps, is a grid this fine (metres along, and strips across). */
 const SKIN_STEP = SLAB_LENGTH / 20;
 const SKIN_STRIPS = 18;
-const SKIN_COLOR = new THREE.Color(0xf58545);
-/** Lumps are drawn a little darker the taller they are, so they read from a distance. */
-const SKIN_WORN = new THREE.Color(0x9a431c);
+/** The wheel ruts of a road theme run this far either side of the middle, and are this wide. */
+const RUT_AT = 1.75;
+const RUT_WIDTH = 0.6;
+/** Painted lines down each side of a road sit this far out. */
+const EDGE_LINE_AT = 4.5;
 
 const TRACK_TAG: BodyTag = { kind: 'track' };
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -66,11 +74,12 @@ interface Chunk {
 
 function disposeMeshes(object: THREE.Object3D): void {
   object.traverse((child) => {
-    if (child instanceof THREE.Mesh && !child.userData.sharedAsset) child.geometry.dispose();
+    if (child instanceof THREE.InstancedMesh) child.dispose();
+    else if (child instanceof THREE.Mesh && !child.userData.sharedAsset) child.geometry.dispose();
   });
 }
 
-function createTrack(ctx: GameContext, seed: number): Track {
+function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
   const { world } = ctx.physics;
   const profile = createProfile(seed);
   const layout = createLayout(seed, profile);
@@ -94,11 +103,52 @@ function createTrack(ctx: GameContext, seed: number): Track {
 
   const skinMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85 });
 
+  // ---- the road's colours
+  const road = theme.road;
+  const roadColor = new THREE.Color(road.color);
+  const wornColor = new THREE.Color(road.worn);
+  const patchColor = new THREE.Color(road.patch);
+  const rutColor = new THREE.Color(road.rut);
+  const edgeColor = new THREE.Color(road.edge);
+  const grainSeed = Math.imul(seed | 1, 0x9e3779b1);
+  const patchPhase = (seed % 628) / 100;
+  /** A random number from 0 to 1 that belongs to one point of the road, whichever chunk draws it. */
+  const grain = (x: number, z: number): number => {
+    let h = Math.imul(Math.round(x * 16), 374761393) ^ Math.imul(Math.round(z * 16), 668265263) ^ grainSeed;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  /**
+   * The colour of the road at one point: the theme's colour, drifting towards
+   * its patch colour in places, worn into two ruts, faded at the edges,
+   * grainy, and darker on top of the lumps so they read from a distance.
+   */
+  function paintRoad(x: number, z: number, lump: number, out: THREE.Color): void {
+    out.copy(roadColor);
+    if (road.patchAmount > 0) {
+      const drift = Math.sin(z * 0.09 + x * 0.35 + patchPhase) * Math.sin(z * 0.031 - x * 0.17 + patchPhase * 2) + 0.35 * Math.sin(z * 0.53 + x * 1.1);
+      out.lerp(patchColor, road.patchAmount * Math.min(1, Math.max(0, drift * 1.4)));
+    }
+    if (road.rutAmount > 0) {
+      const wander = 0.25 * Math.sin(z * 0.05 + patchPhase);
+      const off = (Math.abs(x - wander) - RUT_AT) / RUT_WIDTH;
+      out.lerp(rutColor, road.rutAmount * Math.exp(-off * off));
+    }
+    if (road.edgeAmount > 0) {
+      const ragged = 0.5 * Math.sin(z * 0.37 + x) + 0.3 * Math.sin(z * 1.3);
+      const t = Math.min(1, Math.max(0, (Math.abs(x) + ragged - (HALF_WIDTH - 1.5)) / 1.3));
+      out.lerp(edgeColor, road.edgeAmount * t * t);
+    }
+    if (road.speckle > 0) out.multiplyScalar(1 + (grain(x, z) - 0.5) * road.speckle);
+    out.lerp(wornColor, Math.min(1, lump / (RELIEF_MAX * 0.45)));
+  }
+
   /**
    * A strip of road between z0 and z1 that follows the hill and its lumps,
-   * `lift` above them. `shade` darkens the lumps (the road itself) or not (paint).
+   * `lift` above them: the road itself (no `color`, painted by `paintRoad`),
+   * or a line of paint on it.
    */
-  function reliefStrip(x0: number, x1: number, strips: number, z0: number, z1: number, lift: number, color: THREE.Color, shade: boolean): THREE.BufferGeometry {
+  function reliefStrip(x0: number, x1: number, strips: number, z0: number, z1: number, lift: number, color?: THREE.Color): THREE.BufferGeometry {
     const rows = Math.max(1, Math.round((z1 - z0) / SKIN_STEP));
     const positions = new Float32Array((rows + 1) * (strips + 1) * 3);
     const colors = new Float32Array(positions.length);
@@ -114,8 +164,8 @@ function createTrack(ctx: GameContext, seed: number): Track {
         positions[at] = x;
         positions[at + 1] = base + h;
         positions[at + 2] = z;
-        tint.copy(color);
-        if (shade) tint.lerp(SKIN_WORN, Math.min(1, h / (RELIEF_MAX * 0.45)));
+        if (color) tint.copy(color);
+        else paintRoad(x, z, h, tint);
         colors[at] = tint.r;
         colors[at + 1] = tint.g;
         colors[at + 2] = tint.b;
@@ -134,10 +184,38 @@ function createTrack(ctx: GameContext, seed: number): Track {
     geometry.computeVertexNormals();
     return geometry;
   }
-  const DASH_COLOR = new THREE.Color(0xfff3d6);
+  const centreLine = road.centreLine === null ? null : new THREE.Color(road.centreLine);
+  const edgeLine = road.edgeLine === null ? null : new THREE.Color(road.edgeLine);
+
+  // ---- the kit's track piece, in this theme's colours
+  const kerbMaterial = theme.kerb === null ? null : new THREE.MeshStandardMaterial({ color: theme.kerb, flatShading: true, roughness: 0.9 });
+  /**
+   * Like `ctx.assets.visual`, but a theme with a kerb colour repaints the
+   * model: its one material samples the kit's colour chart, so the whole piece
+   * takes the one colour (the road's skin covers its top anyway).
+   */
+  function trackPiece(model: string, fallback: () => THREE.Object3D, size: [number, number, number]): THREE.Group {
+    if (!kerbMaterial) return ctx.assets.visual(model, fallback, { size });
+    const group = new THREE.Group();
+    const placeholder = fallback();
+    group.add(placeholder);
+    ctx.assets.loadModel(model).then(
+      (loaded) => {
+        loaded.traverse((child) => {
+          if (child instanceof THREE.Mesh) child.material = kerbMaterial;
+        });
+        group.remove(placeholder);
+        disposeObject(placeholder);
+        group.add(fitModel(loaded, { size }));
+      },
+      () => undefined, // the drawn piece stays
+    );
+    return group;
+  }
 
   const fx = createFx(root, seed);
-  const scenery = createScenery({ ctx, profile, seed, halfWidth: HALF_WIDTH, mat });
+  const scenery = createScenery({ ctx, profile, seed, halfWidth: HALF_WIDTH, theme, mat });
+  const barriers = createBarriers({ profile, layout, seed, halfWidth: HALF_WIDTH, theme });
   const props = createPropWorld(ctx, root);
   const gadgetEnv: GadgetEnv = { ctx, profile, root, fx, props, halfWidth: HALF_WIDTH, mat };
 
@@ -246,6 +324,14 @@ function createTrack(ctx: GameContext, seed: number): Track {
 
   // ---- looks, gadgets and scenery, in chunks
 
+  /** Paint lies on the road: it takes shadows but must not cast them. */
+  function paintLine(geometry: THREE.BufferGeometry): THREE.Mesh {
+    const line = new THREE.Mesh(geometry, skinMaterial);
+    line.userData.noShadow = true;
+    line.receiveShadow = true;
+    return line;
+  }
+
   function buildChunk(index: number): Chunk {
     const z0 = index * CHUNK_LENGTH;
     const z1 = z0 + CHUNK_LENGTH;
@@ -270,15 +356,16 @@ function createTrack(ctx: GameContext, seed: number): Track {
       // The Toy Car Kit's straight piece, stretched over the slab. Its surface
       // sits a third of the way up its box and its rails begin 90% of the way out.
       const visualWidth = (HALF_WIDTH * 2) / 0.9;
-      const visual = ctx.assets.visual(
+      const tall = theme.pieceHeight;
+      const visual = trackPiece(
         'kenney-toy-car-kit/track-wide-straight',
         () => {
           const drawn = new THREE.Group();
-          drawn.add(new THREE.Mesh(new THREE.BoxGeometry(visualWidth, 0.3, length), mat(0xff8a3c)).translateY(-0.3));
-          for (const side of [-1, 1]) drawn.add(new THREE.Mesh(new THREE.BoxGeometry(visualWidth * 0.05, 0.9, length), mat(0xf26a1b)).translateX(side * visualWidth * 0.475));
+          drawn.add(new THREE.Mesh(new THREE.BoxGeometry(visualWidth, tall / 3, length), mat(theme.kerb ?? 0xff8a3c)).translateY(-tall / 3));
+          for (const side of [-1, 1]) drawn.add(new THREE.Mesh(new THREE.BoxGeometry(visualWidth * 0.05, tall, length), mat(theme.kerb ?? 0xf26a1b)).translateX(side * visualWidth * 0.475));
           return drawn;
         },
-        { size: [visualWidth, 0.9, length + 0.04] },
+        [visualWidth, tall, length + 0.04],
       );
       // The slab is straight and the hill is curved: keep the slab just under the true
       // surface everywhere, so the road's skin (below) is always what you see.
@@ -287,18 +374,19 @@ function createTrack(ctx: GameContext, seed: number): Track {
         const z = za + ((zb - za) * k) / 8;
         proud = Math.max(proud, ya + ((yb - ya) * k) / 8 - profile.heightAt(z));
       }
-      visual.position.copy(mid).addScaledVector(normal, 0.15 - 0.01 - proud);
+      visual.position.copy(mid).addScaledVector(normal, tall / 6 - 0.01 - proud);
       visual.quaternion.copy(tilt);
       group.add(visual);
 
       // A dashed centre line, so speed reads at a glance. It rides over the lumps too.
       const dashFrom = za + (zb - za) * 0.275;
       const dashTo = za + (zb - za) * 0.725;
-      group.add(new THREE.Mesh(reliefStrip(-0.15, 0.15, 1, dashFrom, dashTo, 0.02, DASH_COLOR, false), skinMaterial));
+      if (centreLine) group.add(paintLine(reliefStrip(-0.15, 0.15, 1, dashFrom, dashTo, 0.02, centreLine)));
     }
+    if (edgeLine) for (const side of [-1, 1]) group.add(paintLine(reliefStrip(side * EDGE_LINE_AT - 0.09, side * EDGE_LINE_AT + 0.09, 1, edges[0]!, z1, 0.02, edgeLine)));
 
     // The road's skin: the visible surface, lumps and all.
-    const skin = new THREE.Mesh(reliefStrip(-HALF_WIDTH, HALF_WIDTH, SKIN_STRIPS, edges[0]!, z1, 0.004, SKIN_COLOR, true), skinMaterial);
+    const skin = new THREE.Mesh(reliefStrip(-HALF_WIDTH, HALF_WIDTH, SKIN_STRIPS, edges[0]!, z1, 0.004), skinMaterial);
     skin.receiveShadow = true;
     group.add(skin);
 
@@ -318,6 +406,7 @@ function createTrack(ctx: GameContext, seed: number): Track {
     }
 
     group.add(scenery.build(index === 0 ? z0 - CHUNK_LENGTH : z0, z1));
+    group.add(barriers.build(z0, z1));
     root.add(group);
     const gadgets = layout.between(z0, z1).map((placement) => buildGadget(gadgetEnv, placement));
     return { group, gadgets, textures };
@@ -360,6 +449,7 @@ function createTrack(ctx: GameContext, seed: number): Track {
 
   return {
     seed,
+    theme: { id: theme.id, name: theme.name },
     start: { position: { x: 0, y: profile.heightAt(0), z: 0 }, pitch: profile.slopeAt(0) },
     halfWidth: HALF_WIDTH,
     heightAt: profile.heightAt,
@@ -384,6 +474,8 @@ function createTrack(ctx: GameContext, seed: number): Track {
       disposeMeshes(gate);
       fx.dispose();
       scenery.dispose();
+      barriers.dispose();
+      kerbMaterial?.dispose();
       dropRelief();
       skinMaterial.dispose();
       ctx.scene.remove(root);
@@ -393,5 +485,5 @@ function createTrack(ctx: GameContext, seed: number): Track {
 }
 
 export function createTrackModule(ctx: GameContext): TrackModule {
-  return { create: (seed) => createTrack(ctx, seed) };
+  return { create: (seed) => createTrack(ctx, seed, themeOverride() ?? themeFor(seed)) };
 }

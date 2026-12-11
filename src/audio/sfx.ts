@@ -228,6 +228,18 @@ export function createSfx(e: Engine) {
     if (airTime > 1.6) impact(material, s * 0.25, 0.24);
   }
 
+  /**
+   * A piece snaps off the vehicle: a sharp crack, the piece's own material ringing as it goes,
+   * and a little falling whistle as it tumbles away. Heavier pieces crack lower and louder.
+   */
+  function breakOff(material: Material, mass: number, at = 0): void {
+    const heavy = Math.min(1, Math.max(0, Math.log10(Math.max(mass, 0.1) * 10) / 2.7));
+    noise({ dur: 0.03, vol: 0.3 + heavy * 0.25, at, filter: { type: 'highpass', freq: 2600 - heavy * 1400 } });
+    tone({ wave: 'square', freq: vary(900 - heavy * 500), to: 180 - heavy * 80, dur: 0.05, vol: 0.14 + heavy * 0.1, at });
+    impact(material, 0.45 + heavy * 0.5, at + 0.02);
+    tone({ wave: 'pulse12', freq: vary(1300 - heavy * 500), to: 420 - heavy * 150, dur: 0.22, vol: 0.06, at: at + 0.06 });
+  }
+
   /** The god finger. Each remaining flick is a step lower, so the last one sounds final. */
   function nudge(remaining: number): void {
     const f = 700 * 2 ** (Math.min(remaining, 8) / 12);
@@ -354,7 +366,7 @@ export function createSfx(e: Engine) {
   };
 
   return {
-    click, dump, pick, attach, detach, tick, buildComplete, ready, launch, impact, smash, airborne, landed,
+    click, dump, pick, attach, detach, tick, buildComplete, ready, launch, impact, smash, breakOff, airborne, landed,
     nudge, nudgeDenied, stop, results, leaderboard, cameraMode,
     gadget: (sound: GadgetSound): void => gadgets[sound](),
   };

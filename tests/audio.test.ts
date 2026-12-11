@@ -187,6 +187,8 @@ function playEverything(bus: EventBus): void {
   for (const material of [undefined, 'metal', 'wood', 'plastic', 'rubber', 'cardboard', 'soft', 'ceramic', 'nonsense']) {
     bus.emit('vehicle:impact', { strength: 0.9, position, material });
   }
+  bus.emit('vehicle:break', { kind: 'wing', partId: 'wood-plank', position, mass: 5, material: 'wood' });
+  bus.emit('vehicle:break', { kind: 'junk', partId: 'smelly-sock', position, mass: 0.06 });
   for (const kind of ['ramp', 'booster', 'dynamite', 'conveyor', 'trampoline', 'fan', 'cannon', 'geyser', 'bumper', 'slick', 'slingshot', 'propane', 'new']) {
     bus.emit('gadget:trigger', { kind, position });
   }

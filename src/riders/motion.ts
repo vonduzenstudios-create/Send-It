@@ -33,6 +33,10 @@ export const MOTION_TUNING = {
   panicSpeed: 30,
   /** Chassis accelerations above this (m/s^2) are treated as this: keeps a crash from firing the rider into orbit. */
   maxShove: 55,
+  /** How far the hips shift sideways at a full player lean (tilt steering), per metre of rider. Very subtle on purpose. */
+  leanShift: 0.035,
+  /** How far the body rolls at a full player lean, in radians (about 6 degrees). */
+  leanRoll: 0.1,
 };
 
 export interface ChassisSample {
@@ -75,6 +79,8 @@ export class RiderMotion {
   wind = 0;
   /** A quick nod after a jolt, decaying. */
   jolt = 0;
+  /** The player's lean from tilt steering: -1 left .. +1 right, as the player sees it. Set from outside. */
+  lean = 0;
 
   /** Resting hips and the point between the hands, vehicle space. Set by the rider when it finds its perch. */
   readonly rest = new THREE.Vector3();
@@ -152,7 +158,9 @@ export class RiderMotion {
     for (let i = 0; i < steps; i++) {
       // The shakes: terror on a spring.
       const shake = this.panic * 5 * Math.sin(this.phase * 4.3 + i);
-      s.x += (_dev.x * T.slideGain - T.slideSpring * o.x - slideDamp * s.x) * h;
+      // The player's lean: right on screen is -X in the vehicle's space.
+      const leanX = -this.lean * T.leanShift * size;
+      s.x += (_dev.x * T.slideGain - T.slideSpring * (o.x - leanX) - slideDamp * s.x) * h;
       s.z += (_dev.z * T.slideGain - T.slideSpring * o.z - slideDamp * s.z) * h;
       const spring = o.y > 0 ? T.liftSpring : T.seatSpring;
       const up = Math.max(0, o.y) / size;
