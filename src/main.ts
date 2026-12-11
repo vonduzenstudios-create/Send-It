@@ -66,7 +66,8 @@ async function boot(): Promise<void> {
       game.fixedUpdate(dt);
       physics.step();
     },
-    frame(dt) {
+    frame(dt, alpha) {
+      physics.alpha = alpha;
       game.update(dt);
       riders.update?.(dt);
       atmosphere.update(dt);

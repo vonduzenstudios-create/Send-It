@@ -12,6 +12,8 @@ type ForceHandler = (other: Collider, force: number) => void;
 export interface PhysicsHost extends Physics {
   /** Advance the world by one fixed step and deliver collision callbacks. */
   step(): void;
+  /** Set by the loop each frame: see `Physics.alpha`. */
+  alpha: number;
 }
 
 /** Loads the Rapier WASM and creates the one world. Await this before creating modules. */
@@ -40,6 +42,7 @@ export async function createPhysics(): Promise<PhysicsHost> {
   return {
     world,
     fixedDt: FIXED_DT,
+    alpha: 1,
     relief: {
       heightAt: (x, z) => (reliefSource ? reliefSource(x, z) : 0),
       set: (source) => {

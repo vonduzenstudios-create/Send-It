@@ -122,8 +122,9 @@ export function createRiders(ctx: GameContext): System {
 
       const chassis = vehicle.chassis;
       rider.update(dt, {
-        position: chassis.translation(),
-        rotation: chassis.rotation(),
+        // Drawn pose, not the raw physics pose, so the rider stays glued to the vehicle between physics steps.
+        position: vehicle.renderPosition(),
+        rotation: vehicle.renderRotation(),
         velocity: chassis.linvel(),
         spin: chassis.angvel(),
         airborne: vehicle.isAirborne(),
