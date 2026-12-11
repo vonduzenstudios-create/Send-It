@@ -141,6 +141,17 @@ describe('fixed-step loop', () => {
     expect(fixed).toBe(6);
     expect(frames).toBe(3);
   });
+
+  it('tells each frame how far it sits between physics steps', () => {
+    const alphas: number[] = [];
+    const advance = createStepper(1 / 60, { fixed: () => {}, frame: (_dt, alpha) => alphas.push(alpha) });
+    advance(1 / 120);
+    advance(1 / 120);
+    advance(1 / 240);
+    expect(alphas[0]).toBeCloseTo(0.5);
+    expect(alphas[1]).toBeCloseTo(0);
+    expect(alphas[2]).toBeCloseTo(0.25);
+  });
 });
 
 describe('settings', () => {
