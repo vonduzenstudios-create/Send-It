@@ -53,6 +53,8 @@ create table if not exists private.score_posts (
   at     timestamptz not null default now()
 );
 create index if not exists score_posts_client on private.score_posts (client, at);
+-- No policies: nobody reaches it through the API; the trigger runs as the owner, which RLS does not apply to.
+alter table private.score_posts enable row level security;
 
 create or replace function private.limit_score_posts() returns trigger
 language plpgsql security definer set search_path = '' as $fn$
