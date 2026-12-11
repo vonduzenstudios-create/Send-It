@@ -23,7 +23,7 @@ const STRETCH = 22;
 /** Clear ground between the kerb and the barriers. */
 const KERB_GAP = 0.15;
 /** Gadgets with towers, posts or wheels at the side of the track: the barriers leave a gap for them. */
-const NEEDS_ROOM: ReadonlySet<GadgetType> = new Set<GadgetType>(['fan', 'slingshot', 'cannon', 'barrel', 'ramp', 'bump', 'conveyor', 'bumper']);
+const NEEDS_ROOM: ReadonlySet<GadgetType> = new Set<GadgetType>(['fan', 'slingshot', 'cannon', 'barrel', 'ramp', 'bump', 'bumper']);
 
 interface Prop {
   geometry: THREE.BufferGeometry;

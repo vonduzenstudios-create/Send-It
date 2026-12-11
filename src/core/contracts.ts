@@ -323,6 +323,7 @@ export type GadgetKind =
   | 'cannon'
   | 'geyser'
   | 'bumper'
+  | 'log'
   | 'slick'
   | 'slingshot'
   | 'barrel'

@@ -1,6 +1,7 @@
 import { mixSeed } from '../core/rng';
 import { GADGET_SPECS } from './layout';
 import type { Layout } from './layout';
+import { logHeight, logShape, type LogShape } from './log';
 
 /**
  * The lumps in the road. Pure maths: a height above the smooth track surface
@@ -17,6 +18,7 @@ import type { Layout } from './layout';
  *   swell    longer, lazier undulations that come and go along the track
  *   lumps    single mounds dotted about, the size of a manhole cover
  *   ribs     ridges right across the track, alone or as a short washboard
+ *   logs     the log gadget: one tall, sharp ridge across a single lane (log.ts)
  *
  * Under flat gadgets (boosters, conveyors, ramps ...) the road is smoothed
  * out, so their pads sit flush.
@@ -79,13 +81,32 @@ export function createRelief(seed: number, layout: Layout, halfWidth: number): R
   // Flat gadgets, looked up in 64 m blocks.
   const BLOCK = 64;
   const calm = new Map<number, Array<[number, number]>>();
+  const logBlocks = new Map<number, LogShape[]>();
+  const logsNear = (z: number): LogShape[] => {
+    const block = Math.floor(z / BLOCK);
+    let list = logBlocks.get(block);
+    if (!list) {
+      list = layout
+        .between(block * BLOCK - 10, (block + 1) * BLOCK + 2)
+        .filter((p) => p.kind === 'log')
+        .map((p) => logShape(p, halfWidth));
+      logBlocks.set(block, list);
+      if (logBlocks.size > 64) logBlocks.delete(logBlocks.keys().next().value!);
+    }
+    return list;
+  };
+  const logs = (x: number, z: number): number => {
+    let h = 0;
+    for (const log of logsNear(z)) if (Math.abs(z - log.z) < 2) h = Math.max(h, logHeight(log, x, z));
+    return h;
+  };
   const calmNear = (z: number): Array<[number, number]> => {
     const block = Math.floor(z / BLOCK);
     let list = calm.get(block);
     if (!list) {
       list = layout
         .between(block * BLOCK - 40, (block + 1) * BLOCK + T.gadgetMargin + 1)
-        .filter((p) => GADGET_SPECS[p.kind].planar)
+        .filter((p) => GADGET_SPECS[p.kind].planar && p.kind !== 'log')
         .map((p): [number, number] => [p.z, p.z + p.length]);
       calm.set(block, list);
       if (calm.size > 64) calm.delete(calm.keys().next().value!);
@@ -142,12 +163,13 @@ export function createRelief(seed: number, layout: Layout, halfWidth: number): R
   return (x, z) => {
     const fade = clamp01((z - T.startClear) / T.fadeIn);
     if (fade <= 0) return 0;
+    const log = logs(x, z);
     const clear = clearOfGadgets(z);
-    if (clear <= 0) return 0;
+    if (clear <= 0) return log;
     // Rough stretches and calm ones: the swell and the ripple swell up and die down together.
     const rough = smooth(noise(roughSeed, 0, z / T.roughLength));
     const ripple = T.ripple.height * (0.45 + 0.55 * rough) * noise(rippleSeed, x / T.ripple.across, z / T.ripple.length);
     const swell = T.swell.height * rough * noise(swellSeed, x / T.swell.across, z / T.swell.length);
-    return smooth(fade) * clear * (ripple + swell + lumps(x, z) + ribs(x, z));
+    return Math.max(log, smooth(fade) * clear * (ripple + swell + lumps(x, z) + ribs(x, z)));
   };
 }
