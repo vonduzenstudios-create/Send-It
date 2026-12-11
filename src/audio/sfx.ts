@@ -93,9 +93,6 @@ export function createSfx(e: Engine) {
       // Four wheels pop on.
       for (let i = 0; i < 4; i++) tone({ wave: 'sine', freq: 200 + i * 45, to: 320 + i * 45, dur: 0.07, vol: 0.25, at: i * 0.055 });
       noise({ dur: 0.05, vol: 0.08, filter: { type: 'highpass', freq: 3000 }, at: 0.2 });
-    } else if (kind === 'seat') {
-      noise({ dur: 0.18, vol: 0.2, attack: 0.03, filter: { type: 'lowpass', freq: 700, to: 300 } });
-      tone({ wave: 'sine', freq: 500, to: 760, dur: 0.12, vol: 0.12, at: 0.05, vibrato: { rate: 24, depth: 30 } });
     } else {
       tone({ wave: 'square', freq: 440, to: 660, dur: 0.07, vol: 0.14 });
     }

@@ -35,9 +35,20 @@ export async function createPhysics(): Promise<PhysicsHost> {
     };
   }
 
+  let reliefSource: ((x: number, z: number) => number) | null = null;
+
   return {
     world,
     fixedDt: FIXED_DT,
+    relief: {
+      heightAt: (x, z) => (reliefSource ? reliefSource(x, z) : 0),
+      set: (source) => {
+        reliefSource = source;
+        return () => {
+          if (reliefSource === source) reliefSource = null;
+        };
+      },
+    },
     onCollision: (collider, handler) =>
       listen(collisionHandlers, collider, handler, RAPIER.ActiveEvents.COLLISION_EVENTS),
     onContactForce: (collider, handler) =>
