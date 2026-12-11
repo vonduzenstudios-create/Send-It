@@ -2,6 +2,7 @@ import type * as THREE from 'three';
 import { disposeObject } from '../core/assets';
 import type { GameContext, LeaderboardEntry, LeaderboardService, RunResult, VehicleBuild } from '../core/contracts';
 import { cleanName, MAX_NAME_LENGTH } from './backend';
+import { isCleanName } from './names';
 import { createPreviewPainter } from './preview';
 import type { PreviewPainter } from './preview';
 import { shareQuery } from './share';
@@ -265,6 +266,13 @@ export function mountLeaderboardUi(
       busy = true;
       saveButton.disabled = true;
       const name = cleanName(input.value);
+      if (!isCleanName(name)) {
+        busy = false;
+        saveButton.disabled = false;
+        note.textContent = 'Please pick a different name.';
+        input.focus();
+        return;
+      }
       try {
         const { entry, rank } = await service.submit({ name, build: result.build, distance: result.distance, trackSeed: result.trackSeed });
         if (name !== game.settings.playerName) game.updateSettings({ playerName: name });
