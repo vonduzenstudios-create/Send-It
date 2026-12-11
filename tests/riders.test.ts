@@ -4,7 +4,8 @@
  */
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { CHARACTERS, characterFor } from '../src/riders';
+import { CHARACTERS, characterFor, riderOf } from '../src/riders';
+import { ROSTER } from '../src/riders/roster';
 import { findMount } from '../src/riders/mount';
 import { RiderMotion } from '../src/riders/motion';
 import type { ChassisSample } from '../src/riders/motion';
@@ -135,5 +136,21 @@ describe('who rides', () => {
     for (let seed = 0; seed < 60; seed++) seen.add(characterFor(seed, names));
     expect(seen.size).toBe(3);
     expect(characterFor(1, [])).toBeNull();
+  });
+
+  it('rides the picked character, and falls back to the seed for random or unknown ones', () => {
+    expect(riderOf({ seed: 7, rider: 'polly-ester' })).toBe('polly-ester');
+    expect(riderOf({ seed: 7 })).toBe(characterFor(7));
+    expect(riderOf({ seed: 7, rider: 'lawn-chair' })).toBe(characterFor(7));
+  });
+
+  it('has a full roster, each with a unique id, name and tagline', () => {
+    expect(CHARACTERS.length).toBeGreaterThanOrEqual(8);
+    for (const key of ['id', 'name', 'tagline'] as const) expect(new Set(ROSTER.map((c) => c[key])).size).toBe(ROSTER.length);
+    for (const c of ROSTER) {
+      expect(c.id).toMatch(/^[a-z0-9-]+$/);
+      expect(c.height).toBeGreaterThan(1.3);
+      expect(c.height).toBeLessThan(1.7);
+    }
   });
 });

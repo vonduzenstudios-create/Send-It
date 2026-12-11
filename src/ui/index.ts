@@ -77,7 +77,8 @@ export function createUi(ctx: GameContext): UiModule {
        <p class="best-line" data-best></p>
      </div>`,
   );
-  actions.on('play', () => game.startBuild());
+  // From the menu, PLAY goes through the character select (src/riders), which starts the build.
+  actions.on('play', () => (game.state === 'menu' ? bus.emit('rider:select', {}) : game.startBuild()));
   actions.on('leaderboard', () => bus.emit('leaderboard:open', {}));
 
   // ================================================================ settings

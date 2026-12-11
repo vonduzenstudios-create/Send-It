@@ -12,85 +12,52 @@
  * Looks only. A rider weighs nothing and touches nothing: it reads the
  * chassis and never changes the run.
  */
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import type { GameContext, System, Vehicle } from '../core/contracts';
+import type { GameContext, System, Vehicle, VehicleBuild } from '../core/contracts';
 import { createRng } from '../core/rng';
+import { hasModel, loadClips, loadRider } from './cast';
 import { Actor, Intro } from './intro';
 import { findMount, meshCount } from './mount';
-import { Rider } from './rider';
-import { createRig } from './rig';
+import type { Rider } from './rider';
+import { characterById, ROSTER } from './roster';
+import { createCharacterSelect } from './select';
 
-/** Rider height in metres. A little under life size, so they fit on a bathtub. */
+export { RANDOM_CARD, RANDOM_RIDER, ROSTER, characterById } from './roster';
+
+/** Rider height in metres. A little under life size, so they fit on a bathtub. Each character has its own, near this. */
 export const RIDER_HEIGHT = 1.5;
 
-// Every .glb in characters/ is a rider. The file name is the character's name.
-const FILES = import.meta.glob<string>('./characters/*.glb', { query: '?url', import: 'default', eager: true });
-// Movements for the intro. Every character shares the Quaternius skeleton, so one set of clips fits them all.
-const CLIPS_URL = new URL('./clips.glb', import.meta.url).href;
-
-export const CHARACTERS: readonly string[] = Object.keys(FILES)
-  .map((path) => path.slice(path.lastIndexOf('/') + 1, -'.glb'.length))
+/** Every character that can ride: those in the roster whose model ships in `characters/`. */
+export const CHARACTERS: readonly string[] = ROSTER.filter((character) => hasModel(character.model))
+  .map((character) => character.id)
   .sort();
 
-/** Which character rides a build. The same vehicle always gets the same rider. */
+/** Which character rides a build when it does not name one. The same vehicle always gets the same rider. */
 export function characterFor(buildSeed: number, characters: readonly string[] = CHARACTERS): string | null {
   return characters.length ? createRng(buildSeed).fork('rider').pick(characters) : null;
 }
 
+/** Who rides this build: the one the player picked, or (random, or a rider we no longer have) one from its seed. */
+export function riderOf(build: Pick<VehicleBuild, 'seed' | 'rider'>): string | null {
+  return build.rider && CHARACTERS.includes(build.rider) ? build.rider : characterFor(build.seed);
+}
+
 export function createRiders(ctx: GameContext): System {
-  const loader = new GLTFLoader();
   const loading = new Map<string, Promise<Rider | null>>();
   let vehicle: Vehicle | null = null;
   let rider: Rider | null = null;
   let meshes = -1;
   let sinceLook = 0;
-  let clips: Promise<THREE.AnimationClip[]> | null = null;
   const actors = new WeakMap<Rider, Actor>();
   let actor: Actor | null = null;
   let intro: Intro | null = null;
   /** The vehicle whose intro has been played (or given up on). */
   let introduced: Vehicle | null = null;
 
-  const loadClips = (): Promise<THREE.AnimationClip[]> =>
-    (clips ??= loader.loadAsync(CLIPS_URL).then(
-      (gltf) => gltf.animations,
-      (error: unknown) => {
-        console.warn('[riders] intro clips did not load; riders will just hop on', error);
-        return [];
-      },
-    ));
-
   const load = (name: string): Promise<Rider | null> => {
     let pending = loading.get(name);
     if (!pending) {
-      pending = loader.loadAsync(FILES[`./characters/${name}.glb`]!).then(
-        (gltf) => {
-          gltf.scene.traverse((child) => {
-            const mesh = child as THREE.Mesh;
-            if (!mesh.isMesh) return;
-            for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-              // Match the game's flat, matt low-poly look.
-              const standard = material as THREE.MeshStandardMaterial;
-              if (!standard.isMeshStandardMaterial) continue;
-              standard.metalness = 0;
-              standard.roughness = 0.9;
-              standard.flatShading = true;
-              standard.needsUpdate = true;
-            }
-          });
-          const rig = createRig(gltf.scene);
-          if (typeof rig === 'string') {
-            console.warn(`[riders] "${name}" cannot be posed (${rig}); it needs a Quaternius-style skeleton`);
-            return null;
-          }
-          return new Rider(rig, RIDER_HEIGHT);
-        },
-        (error: unknown) => {
-          console.warn(`[riders] "${name}" did not load`, error);
-          return null;
-        },
-      );
+      const character = characterById(name);
+      pending = character ? loadRider(character) : Promise.resolve(null);
       loading.set(name, pending);
     }
     return pending;
@@ -108,7 +75,7 @@ export function createRiders(ctx: GameContext): System {
   const board = (next: Vehicle | null): void => {
     dismount();
     vehicle = next;
-    const name = next && characterFor(next.build.seed);
+    const name = next && riderOf(next.build);
     if (!next || !name) return;
     void Promise.all([load(name), loadClips()]).then(([loaded, animations]) => {
       if (!loaded || vehicle !== next) return;
@@ -133,8 +100,12 @@ export function createRiders(ctx: GameContext): System {
   // Fetch the people and their moves while the player builds, so the intro is ready on the start line.
   ctx.bus.on('build:start', () => {
     void loadClips();
-    for (const name of CHARACTERS) void load(name);
+    const picked = ctx.game.settings.rider;
+    for (const name of CHARACTERS.includes(picked) ? [picked] : CHARACTERS) void load(name);
   });
+
+  // The character select screen, before the build. Asked for by the menu's PLAY.
+  const select = createCharacterSelect(ctx, CHARACTERS);
   ctx.bus.on('intro:skip', () => intro?.skip());
 
   ctx.bus.on('vehicle:impact', ({ strength }) => rider?.kick(strength * 0.8, Math.sin(strength * 91)));
@@ -191,6 +162,7 @@ export function createRiders(ctx: GameContext): System {
       rider.update(dt, chassisOf(vehicle));
     },
     dispose() {
+      select.dispose();
       dismount();
       vehicle = null;
     },

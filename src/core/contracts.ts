@@ -65,6 +65,8 @@ export interface Settings {
   tiltSensitivity: number;
   /** How much the graphics may cost. `auto` picks for the device and steps down if frames drop. */
   quality: GraphicsQuality;
+  /** The character picked on the select screen (an id from src/riders), or `random`. Stored in each new build. */
+  rider: string;
 }
 
 export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high';
@@ -135,6 +137,12 @@ export interface VehicleBuild {
   attachments: Attachment[];
   /** Seeds per-vehicle variation (cosmetics, small tolerances). */
   seed: number;
+  /**
+   * Who rides it: a character id from src/riders, picked on the character
+   * select screen. Looks only. Absent means random, picked from `seed`; an id
+   * the game no longer has falls back the same way.
+   */
+  rider?: string;
 }
 
 /**

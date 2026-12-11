@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tiltSteer: true,
   tiltSensitivity: 1,
   quality: 'auto',
+  rider: 'random',
 };
 
 const KEY = 'send-it:settings:v1';
@@ -34,6 +35,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     tiltSteer: r.tiltSteer !== false,
     tiltSensitivity: clamp(num(r.tiltSensitivity, d.tiltSensitivity), 0.25, 3),
     quality: r.quality === 'low' || r.quality === 'medium' || r.quality === 'high' ? r.quality : 'auto',
+    rider: typeof r.rider === 'string' && /^[a-z0-9-]{1,32}$/.test(r.rider) ? r.rider : d.rider,
   };
 }
 

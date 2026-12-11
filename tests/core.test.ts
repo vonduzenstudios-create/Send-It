@@ -80,6 +80,15 @@ describe('vehicle build format', () => {
     expect(isVehicleBuild({ ...json, seat: null })).toBe(true);
     expect(encodeBuild(json)).toBe('1.fridge._.pizza-pan._.5._');
   });
+  it('keeps the picked rider in the seat field, and leaves random builds short', () => {
+    const picked = makeBuild('fridge', 'bike-tire', 1, [], undefined, { rider: 'skid-marks' });
+    expect(encodeBuild(picked)).toBe('1.fridge._.bike-tire.~skid-marks.1._');
+    expect(decodeBuild(encodeBuild(picked))).toEqual(picked);
+    expect(makeBuild('fridge', 'bike-tire', 1, [], undefined, { rider: 'Bad Id!' })).not.toHaveProperty('rider');
+    expect(decodeBuild('1.fridge._.bike-tire.~.1._')).toBeNull();
+    // Fits the leaderboard table's check on build codes (supabase/scores.sql).
+    expect(encodeBuild(picked)).toMatch(/^1\.[a-z0-9.,:;_~-]+$/);
+  });
   it('rejects malformed input', () => {
     for (const bad of ['', '2.a.c.b._.1._', '1.a.c.b._.zz._', '1.A.c.b._.1._', '1.a.c.b._.1.x:1,2:0,0,0,1000', '1.a.c.b._.1', '1.a.b._.1._']) {
       expect(decodeBuild(bad)).toBeNull();
