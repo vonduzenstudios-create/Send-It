@@ -1,5 +1,5 @@
 /**
- * The parts catalogue: every frame, axle, wheel and piece of junk, with
+ * The parts catalogue: every frame, wheel and piece of junk, with
  * the hidden stats that decide how a vehicle behaves.
  *
  * Stats are never exported outside src/vehicle. The rest of the game sees
@@ -19,7 +19,7 @@ export interface PartModel {
   /** `stretch` (default) fills the part's box exactly; `contain` keeps the model's proportions. */
   fit?: VisualOptions['fit'];
   /**
-   * Axles only: how far to shift the fitted model so its shaft, not the middle of its
+   * Old axles only: how far to shift the fitted model so its shaft, not the middle of its
    * bounding box, lies on the axle line. [x, y, z] as fractions of the axle's length.
    */
   shift?: [number, number, number];
@@ -48,12 +48,17 @@ export interface FrameStats {
    * Default -0.7: these are built bottom-heavy, which is what keeps them on their wheels.
    */
   comY?: number;
-  /** Where the two axles sit, as a fraction of the half length. Default 0.75. */
+  /** Where the front and rear wheels sit, as a fraction of the half length. Default 0.75. */
   axleAt?: number;
   /** The height wings are fixed at, as a fraction of the half height. Default 1: flush with the top edge. */
   wingAt?: number;
 }
 
+/**
+ * How wheels hang off a vehicle: the springs, stubs and bearings between frame and wheel.
+ * New vehicles all use `BOLTED_ON`. Builds saved while there was an axle slot use the
+ * axle they were built with (`LEGACY_AXLES`), so their scores replay.
+ */
 export interface AxleStats {
   material: Material;
   model?: PartModel;
@@ -111,6 +116,8 @@ export interface JunkStats {
   /** Half extents in metres. A ball uses the first number as its radius. */
   half: Half;
   shape?: 'box' | 'ball';
+  /** A long stick lying along X (one of the old axles): drawn as a rod of this radius rather than a box. */
+  rod?: number;
   mass: number;
   friction: number;
   restitution: number;
@@ -155,7 +162,7 @@ export interface WingStats {
 
 /**
  * Break strength. Wings, extra wheels and glued junk can be knocked off during a run; the
- * frame, the axles and the four corner wheels never are. The figure is the knock it takes,
+ * frame and the four corner wheels never are. The figure is the knock it takes,
  * measured as the deceleration of the whole vehicle in g: a hit taken on the part itself
  * counts in full, a jolt to the rest of the vehicle reaches it weakened (see vehicle.ts).
  * Knocks are sharp: rolling over rough ground is a few g, an ordinary hard landing 10 to 20,
@@ -181,14 +188,13 @@ export function breakStrength(kind: 'wheel' | 'wing' | 'junk', stats: { breakAt?
 type Part<K extends PartKind, S> = PartInfo & { kind: K; stats: S };
 
 const frame = (id: PartId, name: string, stats: FrameStats): Part<'frame', FrameStats> => ({ id, kind: 'frame', name, stats });
-const axle = (id: PartId, name: string, stats: AxleStats): Part<'axle', AxleStats> => ({ id, kind: 'axle', name, stats });
 const wheel = (id: PartId, name: string, stats: WheelStats): Part<'wheel', WheelStats> => ({ id, kind: 'wheel', name, stats });
 const junk = (id: PartId, name: string, stats: JunkStats): Part<'junk', JunkStats> => ({ id, kind: 'junk', name, stats });
 const wing = (id: PartId, name: string, stats: WingStats): Part<'wing', WingStats> => ({ id, kind: 'wing', name, stats });
 
 // ---------------------------------------------------------------- frames
-// Heavy frames punch through the air and roll for ever, but flatten soft
-// axles. Light ones are held back by the wind. Long ones are stable, short
+// Heavy frames punch through the air and roll for ever, but sag on their
+// springs. Light ones are held back by the wind. Long ones are stable, short
 // wide ones twitchy. Thin ones barely have any drag at all.
 
 export const FRAMES: ReadonlyArray<Part<'frame', FrameStats>> = [
@@ -258,34 +264,45 @@ export const FRAMES: ReadonlyArray<Part<'frame', FrameStats>> = [
   }),
 ];
 
-// ---------------------------------------------------------------- axles
-// The axle is the suspension: the frame rides above it on springs, and the
-// axle decides how stiff they are and how far they move. Stiff ones are
-// steady but pass every bump straight on; soft ones soak up landings, sag
-// under heavy loads, lean in the wind and wobble at speed.
+// ---------------------------------------------------------------- suspension
+// There is no axle to choose any more: every wheel is bolted onto the frame
+// on its own short stub and coil spring. Middling: steady enough under a
+// load, soft enough to soak up a landing.
 
-export const AXLES: ReadonlyArray<Part<'axle', AxleStats>> = [
-  axle('rolling-pin', 'Rolling Pin', { material: 'wood',
+export const BOLTED_ON: AxleStats = {
+  material: 'metal',
+  reach: 0.06, mass: 1.5, stiffness: 4000, damping: 0.42, travel: 0.12, flex: 0.08, drag: 0.006, radius: 0.025,
+};
+
+// Builds saved while vehicles had an axle slot hang their wheels from the axle they
+// were built with, front and back, exactly as they did then. Ids are permanent: the
+// same things are now ordinary junk (see STICKS), but old builds still name them here.
+// The axle was the suspension: stiff ones are steady but pass every bump straight on;
+// soft ones soak up landings, sag under heavy loads, lean in the wind and wobble at speed.
+
+type LegacyAxle = { id: PartId; name: string; stats: AxleStats };
+export const LEGACY_AXLES: ReadonlyArray<LegacyAxle> = [
+  { id: 'rolling-pin', name: 'Rolling Pin', stats: { material: 'wood',
     model: { name: 'axles/rolling-pin' },
     reach: 0.04, mass: 4, stiffness: 6000, damping: 0.5, travel: 0.08, flex: 0.05, drag: 0.003, radius: 0.04,
-  }),
-  axle('broom', 'Broom', { material: 'wood',
+  } },
+  { id: 'broom', name: 'Broom', stats: { material: 'wood',
     reach: 0.3, mass: 3, stiffness: 2500, damping: 0.35, travel: 0.14, flex: 0.45, drag: 0.012, radius: 0.02,
-  }),
-  axle('hockey-stick', 'Hockey Stick', { material: 'plastic',
+  } },
+  { id: 'hockey-stick', name: 'Hockey Stick', stats: { material: 'plastic',
     model: { name: 'axles/hockey-stick', rotation: [0, Math.PI / 2, 0], fit: 'contain', shift: [0, 0, 0.083] },
     reach: 0.2, mass: 2.5, stiffness: 3200, damping: 0.22, travel: 0.14, flex: 0.3, drag: 0.009, radius: 0.02,
-  }),
-  axle('baseball-bat', 'Baseball Bat', { material: 'wood',
+  } },
+  { id: 'baseball-bat', name: 'Baseball Bat', stats: { material: 'wood',
     model: { name: 'axles/baseball-bat', fit: 'contain' },
     reach: 0.12, mass: 3.5, stiffness: 4500, damping: 0.45, travel: 0.1, flex: 0.1, drag: 0.008, radius: 0.03,
-  }),
-  axle('pool-noodle', 'Pool Noodle', { material: 'soft',
+  } },
+  { id: 'pool-noodle', name: 'Pool Noodle', stats: { material: 'soft',
     reach: 0.1, mass: 1, stiffness: 900, damping: 0.6, travel: 0.2, flex: 1, drag: 0.02, radius: 0.045,
-  }),
-  axle('crowbar', 'Crowbar', { material: 'metal',
+  } },
+  { id: 'crowbar', name: 'Crowbar', stats: { material: 'metal',
     reach: 0.08, mass: 9, stiffness: 12000, damping: 0.3, travel: 0.05, flex: 0, drag: 0.014, radius: 0.016,
-  }),
+  } },
 ];
 
 // ---------------------------------------------------------------- wheels
@@ -370,6 +387,32 @@ export const JUNK: ReadonlyArray<Part<'junk', JunkStats>> = [
   junk('lampshade', 'Lampshade', { material: 'soft', silly: true, half: [0.17, 0.14, 0.17], mass: 0.3, friction: 0.5, restitution: 0.2, dragArea: 0.08 }),
 ];
 
+// ---------------------------------------------------------------- sticks
+// The old axles, now junk like everything else: glue them on anywhere, across
+// the frame as outriggers, sticking up as a mast, or as a base to pile more
+// junk on. Real sizes and real weights, each its own piece that can snap off.
+
+export const STICKS: ReadonlyArray<Part<'junk', JunkStats>> = [
+  junk('rolling-pin', 'Rolling Pin', { material: 'wood', model: { name: 'axles/rolling-pin' },
+    half: [0.23, 0.035, 0.035], rod: 0.035, mass: 1.2, friction: 0.5, restitution: 0.2,
+  }),
+  junk('broom', 'Broom', { material: 'wood',
+    half: [0.7, 0.09, 0.15], rod: 0.014, mass: 1.1, friction: 0.5, restitution: 0.15, dragArea: 0.05,
+  }),
+  junk('hockey-stick', 'Hockey Stick', { material: 'plastic', model: { name: 'axles/hockey-stick', rotation: [0, Math.PI / 2, 0], fit: 'contain' },
+    half: [0.75, 0.03, 0.13], rod: 0.018, mass: 0.6, friction: 0.4, restitution: 0.3,
+  }),
+  junk('baseball-bat', 'Baseball Bat', { material: 'wood', model: { name: 'axles/baseball-bat', fit: 'contain' },
+    half: [0.43, 0.035, 0.035], rod: 0.033, mass: 0.95, friction: 0.5, restitution: 0.3,
+  }),
+  junk('pool-noodle', 'Pool Noodle', { material: 'soft', breakAt: 16,
+    half: [0.75, 0.035, 0.035], rod: 0.035, mass: 0.15, friction: 0.7, restitution: 0.4,
+  }),
+  junk('crowbar', 'Crowbar', { material: 'metal', breakAt: 30,
+    half: [0.45, 0.02, 0.05], rod: 0.013, mass: 3.5, friction: 0.35, restitution: 0.1,
+  }),
+];
+
 // ---------------------------------------------------------------- wings
 // Not for flying. Long ones are the best outriggers and balance poles, and
 // catch on things; broad solid ones steady the vehicle most at speed, and
@@ -385,7 +428,7 @@ export const WINGS: ReadonlyArray<Part<'wing', WingStats>> = [
   wing('canoe-paddle', 'Canoe Paddle', { material: 'wood', breakAt: 18, span: 1.3, chord: 0.16, thickness: 0.03, mass: 1.2, friction: 0.4, restitution: 0.3, solidity: 0.5 }),
 ];
 
-const ALL: ReadonlyArray<PartInfo> = [...FRAMES, ...AXLES, ...WHEELS, ...JUNK, ...WINGS];
+const ALL: ReadonlyArray<PartInfo> = [...FRAMES, ...WHEELS, ...JUNK, ...STICKS, ...WINGS];
 const BY_ID = new Map<PartId, PartInfo>(ALL.map((part) => [part.id, part]));
 const publicInfo = ({ id, kind, name }: PartInfo): PartInfo => ({ id, kind, name });
 
@@ -394,9 +437,10 @@ const statsOf = <S>(list: ReadonlyArray<PartInfo & { stats: S }>): ((id: PartId)
   return (id) => map.get(id);
 };
 export const frameStats = statsOf(FRAMES);
-export const axleStats = statsOf(AXLES);
+/** The axle an old build was made with (see LEGACY_AXLES). */
+export const axleStats = (id: PartId): AxleStats | undefined => LEGACY_AXLES.find((axle) => axle.id === id)?.stats;
 export const wheelStats = statsOf(WHEELS);
-export const junkStats = statsOf(JUNK);
+export const junkStats = statsOf([...JUNK, ...STICKS]);
 export const wingStats = statsOf(WINGS);
 export const kindOf = (id: PartId): PartKind | undefined => BY_ID.get(id)?.kind;
 
@@ -407,7 +451,8 @@ export const kindOf = (id: PartId): PartKind | undefined => BY_ID.get(id)?.kind;
  */
 const DUMP_SIZE = {
   frames: 6,
-  axles: 4,
+  /** The old axles: a couple of sticks in every pile, mixed in with the junk. */
+  sticks: { kinds: 3, count: 3 },
   wheels: { kinds: 5, count: 11 },
   junk: { kinds: 7, count: 10 },
   silly: { kinds: 5, count: 7 },
@@ -447,18 +492,19 @@ export const catalogue: PartCatalogue = {
     // Useful ballast and plain rubbish are drawn separately, so every pile has both, then mixed up.
     const ballast = copies(JUNK.filter((part) => !part.stats.silly), DUMP_SIZE.junk, 'junk');
     const rubbish = copies(JUNK.filter((part) => part.stats.silly), DUMP_SIZE.silly, 'silly');
+    const sticks = copies(STICKS, DUMP_SIZE.sticks, 'sticks');
     return {
       frames: take('frame', DUMP_SIZE.frames, 'frames'),
-      axles: take('axle', DUMP_SIZE.axles, 'axles'),
       wheels: copies(ALL.filter((part) => part.kind === 'wheel'), DUMP_SIZE.wheels, 'wheels'),
-      junk: rng.fork('junk-mix').shuffle([...ballast, ...rubbish]),
+      junk: rng.fork('junk-mix').shuffle([...ballast, ...rubbish, ...sticks]),
       wings: copies(ALL.filter((part) => part.kind === 'wing'), DUMP_SIZE.wings, 'wings'),
     };
   },
   isValid: (build) =>
     build.v === 1 &&
     BY_ID.get(build.frame)?.kind === 'frame' &&
-    BY_ID.get(build.axle)?.kind === 'axle' &&
+    // Old builds name the axle they hang their wheels from; new ones have none.
+    (build.axle === undefined || axleStats(build.axle) !== undefined) &&
     BY_ID.get(build.wheels)?.kind === 'wheel' &&
     // Mix-and-match wheels: an optional wheel per corner, falling back to `wheels`.
     (build.wheelSet === undefined || isWheelSet(build.wheelSet)) &&

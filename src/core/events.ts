@@ -46,7 +46,7 @@ export interface GameEvents {
   /**
    * vehicle: a piece was knocked off and is now loose debris. Only wings
    * (`kind: 'wing'`), extra wheels (`'wheel'`) and glued junk (`'junk'`)
-   * break off; the frame, axles and four corner wheels never do. `mass` is
+   * break off; the frame and four corner wheels never do. `mass` is
    * in kg; `material` picks the sound, as for `vehicle:impact`.
    */
   'vehicle:break': { kind: PartKind; partId: PartId; position: Vec3; mass: number; material?: string };

@@ -12,9 +12,11 @@ import { createEventBus } from '../src/core/events';
 import { createPhysics } from '../src/core/physics';
 import { createTrackModule } from '../src/track';
 import { buildGadget, type GadgetEnv } from '../src/track/gadgets';
-import { createLayout, GADGET_SPECS, OBSTACLE_SPECS } from '../src/track/layout';
+import { createLayout, GADGET_SPECS, OBSTACLE_SPECS, type GadgetType } from '../src/track/layout';
 import { createPropWorld } from '../src/track/props';
+import { logHeight, logShape } from '../src/track/log';
 import { createProfile, type Profile } from '../src/track/profile';
+import { createRelief } from '../src/track/relief';
 import { THEME_IDS, themeFor } from '../src/track/themes';
 
 describe('track profile', () => {
@@ -117,9 +119,8 @@ describe('a built track', () => {
   }, 60_000);
 });
 
-describe('the slingshot and the cannon', () => {
-  /** One gadget on a flat floor, and a ball standing in for a vehicle. */
-  async function rig(kind: 'slingshot' | 'cannon', seed = 3) {
+/** One gadget on a flat floor, and a ball (or a box) standing in for a vehicle. */
+async function rig(kind: GadgetType, seed = 3) {
     const bus = createEventBus();
     const physics = await createPhysics();
     const scene = new THREE.Scene();
@@ -135,9 +136,16 @@ describe('the slingshot and the cannon', () => {
     const hits: string[] = [];
     bus.on('gadget:trigger', (hit) => hits.push(hit.kind));
 
-    const send = (x: number, speed: number, seconds = 3) => {
+    /** `yaw` turns the box's nose (+z) away from down the track; without it the stand-in is a ball. */
+    const send = (x: number, speed: number, seconds = 3, yaw?: number) => {
       const body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x, 0.5, 10).setLinvel(0, 0, speed));
-      physics.world.createCollider(RAPIER.ColliderDesc.ball(0.5).setMass(50).setFriction(0), body);
+      if (yaw === undefined) physics.world.createCollider(RAPIER.ColliderDesc.ball(0.5).setMass(50).setFriction(0), body);
+      else {
+        body.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), true);
+        physics.world.createCollider(RAPIER.ColliderDesc.cuboid(0.8, 0.4, 1.2).setMass(50).setFriction(0), body);
+      }
+      let maxY = -Infinity;
+      let maxVy = -Infinity;
       const vehicle = {
         chassis: body,
         bodies: [body],
@@ -154,14 +162,22 @@ describe('the slingshot and the cannon', () => {
         gadget.update?.(physics.fixedDt);
         minVz = Math.min(minVz, body.linvel().z);
         maxVz = Math.max(maxVz, body.linvel().z);
+        maxY = Math.max(maxY, body.translation().y);
+        maxVy = Math.max(maxVy, body.linvel().y);
       }
-      return { body, minVz, maxVz };
+      const r = body.rotation();
+      const nose = new THREE.Vector3(0, 0, 1).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
+      const at = { ...body.translation() };
+      physics.world.removeRigidBody(body);
+      return { at, minVz, maxVz, maxY, maxVy, nose };
     };
     /** Where the gadget stands across the track: the middle of everything it draws. */
     const centreX = new THREE.Box3().setFromObject(scene).getCenter(new THREE.Vector3()).x;
     const width = new THREE.Box3().setFromObject(scene).getSize(new THREE.Vector3()).x;
-    return { send, hits, centreX, width };
-  }
+    return { send, hits, centreX, width, physics };
+}
+
+describe('the slingshot and the cannon', () => {
 
   it('slingshot covers part of the track and throws a vehicle that hits it back uphill, once', async () => {
     const { send, hits, centreX, width } = await rig('slingshot');
@@ -171,18 +187,18 @@ describe('the slingshot and the cannon', () => {
     const missX = centreX > 0 ? centreX - 3.6 : centreX + 3.6;
     const miss = send(missX, 15);
     expect(hits).toEqual([]);
-    expect(miss.body.translation().z).toBeGreaterThan(40);
+    expect(miss.at.z).toBeGreaterThan(40);
 
     // Into the band: thrown back the way it came.
     const hit = send(centreX, 15);
     expect(hits).toEqual(['slingshot']);
     expect(hit.minVz).toBeLessThan(-8);
-    expect(hit.body.translation().z).toBeLessThan(20);
+    expect(hit.at.z).toBeLessThan(20);
 
     // The band is spent, so the next one rolls through.
     const again = send(centreX, 15);
     expect(hits).toEqual(['slingshot']);
-    expect(again.body.translation().z).toBeGreaterThan(40);
+    expect(again.at.z).toBeGreaterThan(40);
   });
 
   it('cannon is a pipe on one side: lined up you are fired out of the far end, otherwise you are shouldered past', async () => {
@@ -199,13 +215,81 @@ describe('the slingshot and the cannon', () => {
     const clip = send(centreX - Math.sign(centreX) * 1.8, 8);
     expect(hits).toEqual([]);
     expect(clip.maxVz).toBeLessThan(8.5);
-    expect(Math.abs(clip.body.translation().x - centreX)).toBeGreaterThan(2.8);
+    expect(Math.abs(clip.at.x - centreX)).toBeGreaterThan(2.8);
 
     // Lined up with the mouth: carried through and shot out.
     const shot = send(centreX + 0.6, 8);
     expect(hits).toEqual(['cannon']);
     expect(shot.maxVz).toBeGreaterThan(19);
-    expect(shot.body.translation().z).toBeGreaterThan(45);
+    expect(shot.at.z).toBeGreaterThan(45);
+  });
+
+  it('cannon fires a vehicle out nose first, even one that went in crooked', async () => {
+    const { send, centreX } = await rig('cannon');
+    const shot = send(centreX + 0.3, 8, 3, 2.2);
+    expect(shot.maxVz).toBeGreaterThan(19);
+    expect(shot.nose.z).toBeGreaterThan(0.95);
+  });
+});
+
+describe('lucky-lane gadgets', () => {
+  it('conveyor covers a third of the track, boosts what rolls onto it and turns it to face down the track', async () => {
+    const { send, hits, centreX, width } = await rig('conveyor', 5);
+    expect(width).toBeLessThan(4.5);
+
+    // Beside the belt: nothing.
+    const miss = send(centreX > 0 ? centreX - 3.5 : centreX + 3.5, 10, 2);
+    expect(hits).toEqual([]);
+    expect(miss.maxVz).toBeLessThan(10.5);
+
+    // On it, going backwards: spun round and sped up.
+    const ride = send(centreX, 10, 2.5, Math.PI - 0.1);
+    expect(hits).toEqual(['conveyor']);
+    expect(ride.maxVz).toBeGreaterThan(20);
+    expect(ride.nose.z).toBeGreaterThan(0.9);
+
+    // Arriving sideways: straightened too.
+    const sideways = send(centreX, 10, 2.5, -Math.PI / 2);
+    expect(sideways.nose.z).toBeGreaterThan(0.9);
+  });
+
+  it('geyser throws a direct hit high and only lifts a graze', async () => {
+    const direct = await rig('geyser', 7);
+    const vent = direct.centreX;
+    const hit = direct.send(vent, 8, 4);
+    expect(direct.hits).toEqual(['geyser']);
+    expect(hit.maxVy).toBeGreaterThan(17);
+    expect(hit.maxY).toBeGreaterThan(14);
+
+    const edge = await rig('geyser', 7);
+    const graze = edge.send(vent + (vent > 0 ? -2.7 : 2.7), 8, 4);
+    expect(edge.hits).toEqual(['geyser']);
+    expect(graze.maxY).toBeLessThan(hit.maxY / 2);
+  });
+
+  it('bumpers stand alone or in a pair, leaving most of the track open', async () => {
+    for (let seed = 1; seed < 12; seed++) {
+      const { width } = await rig('bumper', seed);
+      expect(width).toBeLessThan(5.5);
+    }
+  });
+
+  it('a log is a sharp lump across one lane that only the wheels feel', () => {
+    const profile = createProfile(11);
+    const layout = createLayout(11, profile);
+    const placement = layout.between(0, 6000).find((p) => p.kind === 'log')!;
+    expect(placement).toBeDefined();
+    const shape = logShape(placement, 5);
+    const relief = createRelief(11, layout, 5);
+    expect(relief(shape.x, shape.z)).toBeGreaterThan(0.12);
+    expect(relief(shape.x, shape.z)).toBeCloseTo(shape.height, 2);
+    expect(shape.length).toBeLessThan(4);
+    // The far lane is open road.
+    const farX = shape.x > 0 ? -4.5 : 4.5;
+    expect(relief(farX, shape.z)).toBeLessThan(0.15);
+    expect(logHeight(shape, farX, shape.z)).toBe(0);
+    // Steep: it rises inside half a metre.
+    expect(logHeight(shape, shape.x, shape.z + 0.5)).toBe(0);
   });
 });
 
