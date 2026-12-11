@@ -10,6 +10,9 @@ import type { PartId } from '../core/contracts';
 import { axleStats, frameStats, seatStats, wheelStats } from './catalogue';
 import type { AxleStats, FrameStats, SeatStats, WheelStats } from './catalogue';
 
+/** Height of the bump stop between frame and axle. */
+const SPRING_SEAT = 0.02;
+
 export interface WheelMount {
   /** 0 front-left, 1 front-right, 2 rear-left, 3 rear-right (left is -X, front is +Z). */
   index: number;
@@ -19,6 +22,8 @@ export interface WheelMount {
   side: number;
   /** Which axle it is on: 0 front, 1 rear. */
   axleIndex: number;
+  /** How far the wheel can rise before the suspension bottoms out: spring travel plus tyre squash. */
+  travel: number;
   /** Wheel centre with the suspension fully extended. */
   x: number;
   y: number;
@@ -34,7 +39,7 @@ export interface Layout {
   seat: SeatStats | null;
   /** Empty until both an axle and wheels are chosen. */
   wheels: WheelMount[];
-  /** Height of the axle line. */
+  /** Height of the axle line with the suspension fully extended (the lowest wheel, if they differ). */
   axleY: number;
   /** Front and rear axle positions along the frame. */
   axleZ: [number, number];
@@ -65,9 +70,11 @@ export function layoutFor(parts: LayoutParts): Layout | null {
   const seat = parts.seat ? (seatStats(parts.seat) ?? null) : null;
   const [hx, hy, hz] = frame.half;
   const axleRadius = axle?.radius ?? 0.03;
-  const axleY = -hy - axleRadius;
+  // The frame rides above the axle on springs: the gap is the suspension travel.
+  let axleY = -hy - axleRadius - SPRING_SEAT;
   const az = hz * (frame.axleAt ?? 0.75);
   const reach = axle?.reach ?? 0.1;
+  if (axle) axleY -= axle.travel;
 
   const wheels: WheelMount[] = [];
   let widest = 0.05;
@@ -79,7 +86,10 @@ export function layoutFor(parts: LayoutParts): Layout | null {
       const side = index % 2 === 0 ? -1 : 1;
       const axleIndex = index < 2 ? 0 : 1;
       widest = Math.max(widest, wheel.width);
-      wheels.push({ index, wheelId, wheel, side, axleIndex, x: side * (hx + reach + wheel.width / 2), y: axleY, z: axleIndex === 0 ? az : -az });
+      const travel = axle.travel + wheel.squish;
+      const y = -hy - axleRadius - SPRING_SEAT - travel;
+      axleY = Math.min(axleY, y);
+      wheels.push({ index, wheelId, wheel, side, axleIndex, travel, x: side * (hx + reach + wheel.width / 2), y, z: axleIndex === 0 ? az : -az });
     }
   }
   return {

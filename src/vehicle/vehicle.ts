@@ -43,7 +43,7 @@ import { junkStats } from './catalogue';
 import type { Material } from './catalogue';
 import { layoutFor } from './layout';
 import type { WheelMount } from './layout';
-import { addRunningGear, bodyVisual } from './visuals';
+import { addRunningGear, bodyVisual, poseRunningGear } from './visuals';
 
 const GRAVITY = 9.81;
 const AIR_DENSITY = 1.2;
@@ -60,6 +60,11 @@ const IMPACT_FULL = 6;
 const IMPACT_GAP = 0.12;
 /** Passes over the wheels when solving their forces together. */
 const SOLVER_PASSES = 8;
+/**
+ * How far ahead the spring force looks within a step: 0 is explicit (lively, unstable when stiff),
+ * 1 fully implicit (always stable, but soaks up bounce the tyres are meant to have).
+ */
+const SPRING_IMPLICITNESS = 0.6;
 
 /** One direction a wheel can push the vehicle in: along the ground normal, forwards, or sideways. */
 interface ContactAxis {
@@ -163,6 +168,7 @@ const _com = new THREE.Vector3();
 const _patch = new THREE.Vector3();
 const _v0 = new THREE.Vector3();
 const _shapeRot = new THREE.Quaternion();
+const _ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
 const invInertia = new Float64Array(6);
 
 /** out = (inverse inertia) * c, with the symmetric matrix given as m11 m12 m13 m22 m23 m33. */
@@ -214,7 +220,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     // Axle bending and tyre squashing are two springs in a row.
     const series = wheel.firmness ? 1 / (1 / axle.stiffness + 1 / wheel.firmness) : axle.stiffness;
     const stiffness = series;
-    const travel = axle.travel + wheel.squish;
+    const travel = mount.travel;
     // Bouncy tyres give energy back; everything else is fairly dead, like real heavy junk.
     const ratio = 0.15 + axle.damping * (1.1 - 0.7 * wheel.bounce);
     const damping = 2 * ratio * Math.sqrt(stiffness * cornerMass);
@@ -279,7 +285,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
   for (const z of layout.axleZ) {
     add(
       RAPIER.ColliderDesc.capsule(Math.max(0.01, layout.axleLength / 2 - axle.radius), axle.radius)
-        .setTranslation(0, layout.axleY, z)
+        .setTranslation(0, layout.axleY + axle.travel / 2, z)
         .setRotation(ALONG_X)
         .setMass(axle.mass)
         .setFriction(0.5)
@@ -343,6 +349,8 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
 
   // ------------------------------------------------------------ state
   const own = new Set(colliders.map((c) => c.handle));
+  /** How far each corner's wheel is pushed up, by mount index, for the visuals. */
+  const lifts = [0, 0, 0, 0];
   const unsubscribes: Unsubscribe[] = [];
   let held = false;
   let airborne = false;
@@ -417,20 +425,46 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       _top.x += position.x;
       _top.y += position.y;
       _top.z += position.z;
-      const hit = world.castShape(_top, _shapeRot, castDirection, wheel.shape, 0, wheel.travel + margin, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, chassis);
+      const reach = wheel.travel + margin;
+      const hit = world.castShape(_top, _shapeRot, castDirection, wheel.shape, 0, reach, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, chassis);
+      // A ray straight down through the wheel's centre as well. It gives a dependable ground
+      // normal (the sweep's own is not, when a flat tread lands square on a flat surface), and
+      // it catches the ground on the rare step where the sweep misses it altogether.
+      _ray.origin.x = _top.x;
+      _ray.origin.y = _top.y;
+      _ray.origin.z = _top.z;
+      _ray.dir = castDirection;
+      const below = world.castRayAndGetNormal(_ray, reach + radius * 1.5, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, chassis);
       wheel.grounded = false;
       wheel.compression = 0;
       wheel.load = 0;
       contact.ground = null;
-      if (!hit) continue;
-      const drop = wheel.travel + margin - hit.time_of_impact;
+      const n = contact.n;
+      let fall = Infinity; // how far the wheel can drop from the top of its travel before it touches
+      let under: RAPIER.Collider | null = null;
+      if (below && below.timeOfImpact > 0) {
+        n.set(below.normal.x, below.normal.y, below.normal.z);
+        const facing = n.dot(_up);
+        if (facing > 0.35) {
+          fall = below.timeOfImpact - radius / facing;
+          under = below.collider;
+        }
+      }
+      if (hit && hit.time_of_impact <= fall) {
+        fall = hit.time_of_impact;
+        under = hit.collider;
+        // Nothing flat under the centre (the wheel is on an edge or a bump): take the sweep's normal.
+        if (!below || below.timeOfImpact <= 0 || below.timeOfImpact - radius > fall + radius * 0.5) n.set(hit.normal1.x, hit.normal1.y, hit.normal1.z);
+      }
+      if (!under || fall >= reach) continue;
+      // Walls, and anything the wheel only brushes sideways, are left to the solid colliders.
+      if (n.dot(_up) < 0.35) continue;
+      const drop = reach - Math.max(fall, 0);
       // A wheel that is not round sits lower when a flat spot is underneath.
       const lumps = mount.wheel.lumps;
       const dip = lumps ? (lumps[1] * radius * (1 - Math.cos(lumps[0] * wheel.angle))) / 2 : 0;
       const compression = drop - dip;
-      const n = contact.n.set(hit.normal1.x, hit.normal1.y, hit.normal1.z);
-      // Walls, and anything the wheel only brushes sideways, are left to the solid colliders.
-      if (compression <= 0 || n.dot(_up) < 0.35) continue;
+      if (compression <= 0) continue;
       wheel.grounded = true;
       wheel.compression = compression;
       grounded++;
@@ -455,7 +489,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       contact.s.crossVectors(n, f);
 
       // What the ground itself is doing there (a conveyor, a moving platform, a loose crate).
-      const ground = hit.collider.parent();
+      const ground = under.parent();
       contact.groundVelocity.set(0, 0, 0);
       if (ground && !ground.isFixed()) {
         const gv = ground.linvel();
@@ -468,7 +502,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
         contact.groundVelocity.z += gv.z;
         if (ground.isDynamic()) contact.ground = ground;
       }
-      contact.surface = Math.min(1.3, Math.max(0.15, hit.collider.friction() / REFERENCE_SURFACE_FRICTION));
+      contact.surface = Math.min(1.3, Math.max(0.15, under.friction() / REFERENCE_SURFACE_FRICTION));
 
       // For each direction: how a push there turns the body, and how heavy the body feels to it.
       for (const axis of contact.axes) {
@@ -493,7 +527,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
         damping += bumpDamping;
       }
       contact.bias = dt * (preload + damping * lumpRate);
-      contact.softness = dt * (stiffness * dt + damping);
+      contact.softness = dt * (SPRING_IMPLICITNESS * stiffness * dt + damping);
       contact.spin = wheel.spin;
       contact.drive = 0;
       contact.resist = 0;
@@ -652,23 +686,14 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
         if (!visual) return;
         const { mount } = wheel;
         const lift = Math.min(wheel.compression, wheel.travel);
+        lifts[mount.index] = lift;
         visual.position.set(mount.x, mount.y + lift, mount.z);
         // A bendy axle lets a loaded wheel splay: bottom out, top in.
         const lean = wheel.travel > 0 ? axle.flex * 0.3 * (lift / wheel.travel) : 0;
         visual.rotation.set(0, wheel.toe, mount.side * lean);
         visual.children[0]!.rotation.x = wheel.angle;
       });
-      // Each axle follows its two wheels, so it visibly tilts as they move.
-      gear.axles.forEach((axleVisual, axleIndex) => {
-        const pair = wheels.filter((w) => w.mount.axleIndex === axleIndex);
-        const left = pair.find((w) => w.mount.side < 0);
-        const right = pair.find((w) => w.mount.side > 0);
-        const liftLeft = left ? Math.min(left.compression, left.travel) : 0;
-        const liftRight = right ? Math.min(right.compression, right.travel) : liftLeft;
-        const span = (right?.mount.x ?? hx) - (left?.mount.x ?? -hx);
-        axleVisual.position.y = layout.axleY + (liftLeft + (left ? liftRight : 0)) / (left && right ? 2 : 1);
-        axleVisual.rotation.z = Math.atan2(liftRight - (left ? liftLeft : liftRight), span);
-      });
+      poseRunningGear(gear, layout, lifts);
     },
     dispose() {
       for (const off of unsubscribes) off();

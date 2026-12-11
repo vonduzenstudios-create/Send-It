@@ -8,7 +8,7 @@ import type { Assets } from '../core/assets';
 import type { Attachment, PartId } from '../core/contracts';
 import { axleStats, frameStats, junkStats, seatStats, wheelStats } from './catalogue';
 import type { AxleStats, PartModel, WheelStats } from './catalogue';
-import { drawAxle, drawBoxed, drawWheel } from './draw';
+import { drawAxle, drawBoxed, drawSpring, drawWheel } from './draw';
 import type { Layout } from './layout';
 
 type Half = readonly [number, number, number];
@@ -78,11 +78,13 @@ export interface RunningGear {
   axles: THREE.Group[];
   /** One per entry of `layout.wheels`, in the same order. */
   wheels: THREE.Group[];
+  /** The coil spring above each wheel, in the same order as `wheels`. */
+  springs: THREE.Object3D[];
 }
 
-/** Adds axles and wheels to a body group, at rest (suspension extended). */
+/** Adds axles, springs and wheels to a body group, at rest (suspension extended). */
 export function addRunningGear(assets: Assets, group: THREE.Group, layout: Layout): RunningGear {
-  const gear: RunningGear = { axles: [], wheels: [] };
+  const gear: RunningGear = { axles: [], wheels: [], springs: [] };
   if (layout.axle && layout.axleId) {
     for (const z of layout.axleZ) {
       const axle = axleVisual(assets, layout.axleId, layout.axle, layout.axleLength);
@@ -105,6 +107,47 @@ export function addRunningGear(assets: Assets, group: THREE.Group, layout: Layou
     wheel.position.set(mount.x, mount.y, mount.z);
     group.add(wheel);
     gear.wheels.push(wheel);
+
+    // A coil spring between the underside of the frame and the axle, drawn one metre tall and stretched to fit.
+    const spring = drawSpring();
+    spring.name = 'spring';
+    spring.position.set(mount.side * Math.max(0.05, layout.frame.half[0] - 0.07), -layout.frame.half[1], mount.z);
+    group.add(spring);
+    gear.springs.push(spring);
   }
+  poseRunningGear(gear, layout, [0, 0, 0, 0]);
   return gear;
+}
+
+/**
+ * Moves axles and springs to match the wheels. `lifts` is how far each corner's
+ * wheel is pushed up from full extension, by mount index.
+ */
+export function poseRunningGear(gear: RunningGear, layout: Layout, lifts: readonly number[]): void {
+  const axleRadius = layout.axle?.radius ?? 0.03;
+  gear.axles.forEach((axle, axleIndex) => {
+    // A solid axle: it sits on the line between its two wheel centres, so it tilts when one side rises.
+    let left: number | null = null;
+    let right: number | null = null;
+    let leftX = -1;
+    let rightX = 1;
+    for (const mount of layout.wheels) {
+      if (mount.axleIndex !== axleIndex) continue;
+      const y = mount.y + (lifts[mount.index] ?? 0);
+      if (mount.side < 0) [left, leftX] = [y, mount.x];
+      else [right, rightX] = [y, mount.x];
+    }
+    const yLeft = left ?? right ?? layout.axleY;
+    const yRight = right ?? left ?? layout.axleY;
+    const slope = (yRight - yLeft) / (rightX - leftX);
+    axle.position.y = yLeft + slope * (0 - leftX);
+    axle.rotation.z = Math.atan(slope);
+    layout.wheels.forEach((mount, i) => {
+      if (mount.axleIndex !== axleIndex) return;
+      const spring = gear.springs[i];
+      if (!spring) return;
+      const axleTop = yLeft + slope * (spring.position.x - leftX) + axleRadius;
+      spring.scale.y = Math.max(0.01, spring.position.y - axleTop);
+    });
+  });
 }

@@ -298,3 +298,17 @@ export function drawAxle(id: PartId, axle: AxleStats, length: number): THREE.Mes
   const prims = AXLE[id]?.(length, axle.radius) ?? [cylX(STEEL, axle.radius, axle.radius, length, 6)];
   return build(prims);
 }
+
+/**
+ * A coil spring hanging down from its origin: one metre tall, to be stretched
+ * with `scale.y`. The coils are flat rings, so squashing it looks right.
+ */
+export function drawSpring(): THREE.Mesh {
+  const coils = 6;
+  const prims: Prim[] = [];
+  for (let i = 0; i < coils; i++) {
+    prims.push({ geometry: new THREE.TorusGeometry(0.045, 0.012, 4, 8), position: [0, -(i + 0.5) / coils, 0], rotation: [HALF_PI + 0.18, 0, 0], color: IRON });
+  }
+  prims.push(cyl(BLACK, 0.02, 0.02, 1, 5, [0, -0.5, 0]));
+  return build(prims);
+}

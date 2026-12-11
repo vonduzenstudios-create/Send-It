@@ -51,11 +51,11 @@ export interface AxleStats {
   reach: number;
   /** kg, for one axle. */
   mass: number;
-  /** Spring rate at each wheel, N/m: how hard the axle resists bending. */
+  /** Spring rate at each wheel, N/m. */
   stiffness: number;
   /** Damping ratio, 0 (rings like a bell) to 1 (dead). */
   damping: number;
-  /** How far a wheel can move up before the axle will bend no further, in metres. */
+  /** How far a wheel can move up before the axle meets the frame, in metres. */
   travel: number;
   /** 0 (rigid) to 1 (wet noodle): wobble at speed, sloppy steering, wheels splaying under load. */
   flex: number;
@@ -156,28 +156,30 @@ export const FRAMES: ReadonlyArray<Part<'frame', FrameStats>> = [
 ];
 
 // ---------------------------------------------------------------- axles
-// The axle is the suspension. Stiff ones are fast and steady but pass every
-// bump straight on; bendy ones soak up landings and wobble at speed.
+// The axle is the suspension: the frame rides above it on springs, and the
+// axle decides how stiff they are and how far they move. Stiff ones are
+// steady but pass every bump straight on; soft ones soak up landings, sag
+// under heavy loads, lean in the wind and wobble at speed.
 
 export const AXLES: ReadonlyArray<Part<'axle', AxleStats>> = [
   axle('rolling-pin', 'Rolling Pin', { material: 'wood',
     model: { name: 'axles/rolling-pin' },
-    reach: 0.04, mass: 1.2, stiffness: 9000, damping: 0.5, travel: 0.06, flex: 0.05, drag: 0.003, radius: 0.04,
+    reach: 0.04, mass: 1.2, stiffness: 6000, damping: 0.5, travel: 0.08, flex: 0.05, drag: 0.003, radius: 0.04,
   }),
   axle('broom', 'Broom', { material: 'wood',
-    reach: 0.3, mass: 0.8, stiffness: 3500, damping: 0.35, travel: 0.12, flex: 0.45, drag: 0.012, radius: 0.02,
+    reach: 0.3, mass: 0.8, stiffness: 2500, damping: 0.35, travel: 0.14, flex: 0.45, drag: 0.012, radius: 0.02,
   }),
   axle('hockey-stick', 'Hockey Stick', { material: 'plastic',
-    reach: 0.2, mass: 0.6, stiffness: 5000, damping: 0.22, travel: 0.11, flex: 0.3, drag: 0.009, radius: 0.02,
+    reach: 0.2, mass: 0.6, stiffness: 3200, damping: 0.22, travel: 0.14, flex: 0.3, drag: 0.009, radius: 0.02,
   }),
   axle('baseball-bat', 'Baseball Bat', { material: 'wood',
-    reach: 0.12, mass: 1.0, stiffness: 7000, damping: 0.45, travel: 0.08, flex: 0.1, drag: 0.008, radius: 0.03,
+    reach: 0.12, mass: 1.0, stiffness: 4500, damping: 0.45, travel: 0.1, flex: 0.1, drag: 0.008, radius: 0.03,
   }),
   axle('pool-noodle', 'Pool Noodle', { material: 'soft',
-    reach: 0.1, mass: 0.15, stiffness: 1200, damping: 0.6, travel: 0.18, flex: 1, drag: 0.02, radius: 0.045,
+    reach: 0.1, mass: 0.15, stiffness: 900, damping: 0.6, travel: 0.2, flex: 1, drag: 0.02, radius: 0.045,
   }),
   axle('crowbar', 'Crowbar', { material: 'metal',
-    reach: 0.08, mass: 4, stiffness: 16000, damping: 0.3, travel: 0.04, flex: 0, drag: 0.014, radius: 0.016,
+    reach: 0.08, mass: 4, stiffness: 12000, damping: 0.3, travel: 0.05, flex: 0, drag: 0.014, radius: 0.016,
   }),
 ];
 
@@ -272,6 +274,9 @@ export const kindOf = (id: PartId): PartKind | undefined => BY_ID.get(id)?.kind;
 /** How many of each kind land in the pile. Fewer than exist, so every dump forces different choices. */
 const DUMP_SIZE = { frames: 6, axles: 4, wheels: 6, seats: 3, junk: 8 };
 
+const isWheelSet = (value: unknown): boolean =>
+  Array.isArray(value) && value.length === 4 && value.every((id) => typeof id === 'string' && BY_ID.get(id)?.kind === 'wheel');
+
 export const catalogue: PartCatalogue = {
   parts: (kind) => ALL.filter((part) => part.kind === kind).map(publicInfo),
   get: (id) => {
@@ -298,6 +303,8 @@ export const catalogue: PartCatalogue = {
     BY_ID.get(build.frame)?.kind === 'frame' &&
     BY_ID.get(build.axle)?.kind === 'axle' &&
     BY_ID.get(build.wheels)?.kind === 'wheel' &&
+    // Mix-and-match wheels: an optional wheel per corner, falling back to `wheels`.
+    ((build as { wheelSet?: unknown }).wheelSet === undefined || isWheelSet((build as { wheelSet?: unknown }).wheelSet)) &&
     (build.seat === null || BY_ID.get(build.seat)?.kind === 'seat') &&
     build.attachments.every((a) => BY_ID.get(a.part)?.kind === 'junk'),
 };
