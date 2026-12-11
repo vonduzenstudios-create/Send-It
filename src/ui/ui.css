@@ -316,8 +316,19 @@
   background: var(--ink);
   box-shadow: 0 3px 0 var(--ink);
   overflow: hidden;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.timer:active {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 var(--ink);
 }
 .timer-track {
   position: absolute;
@@ -332,11 +343,23 @@
 .timer b {
   position: relative;
   z-index: 1;
-  font-size: 22px;
+  font-size: 20px;
+  line-height: 1;
   color: #fff;
   -webkit-text-stroke: 4px var(--ink);
   paint-order: stroke fill;
   font-variant-numeric: tabular-nums;
+}
+.timer small {
+  position: relative;
+  z-index: 1;
+  font-size: 8px;
+  line-height: 1;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #fff;
+  -webkit-text-stroke: 2px var(--ink);
+  paint-order: stroke fill;
 }
 .timer.low .timer-track i {
   background: var(--red);

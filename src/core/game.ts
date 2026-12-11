@@ -335,6 +335,11 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       if (build?.ready) completeBuild(false);
     },
 
+    skipTimer() {
+      // As if the timer had just run out: anything missing is filled from the pile.
+      if (build) completeBuild(!build.ready);
+    },
+
     startRun(vehicleBuild: VehicleBuild, options = {}) {
       const { vehicles, tracks } = mods();
       if (!vehicles.catalogue.isValid(vehicleBuild)) {
