@@ -77,7 +77,7 @@ export const OBSTACLE_SPECS: Record<ObstacleType, Spec> = {
   balls: { flat: 1.5, steep: 1.5, length: 4, planar: false },
   glass: { flat: 1.2, steep: 0.8, length: 3, planar: false },
   /** A whole stretch of road works (roadwork.ts, construction.ts): sign, closed lane, taped-off dig. */
-  roadwork: { flat: 1.3, steep: 1.1, length: 40, planar: false },
+  roadwork: { flat: 0.8, steep: 0.6, length: 40, planar: false },
 };
 
 export const isObstacle = (kind: string): kind is ObstacleType => kind in OBSTACLE_SPECS;
