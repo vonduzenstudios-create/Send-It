@@ -8,13 +8,14 @@
  * dialog belong to src/leaderboard: this only asks for them with the
  * `leaderboard:open` event.
  */
-import type { CameraMode, GameContext, PartKind, UiModule } from '../core/contracts';
+import type { CameraMode, GameContext, GraphicsQuality, PartKind, UiModule } from '../core/contracts';
 import { createYard } from './build/yard';
 import type { BuildProgress } from './build/yard';
 import { $, createActions, createScreen, escapeHtml, ICONS, show } from './dom';
 import { createStartPins } from './gate';
 import './ui.css';
 
+const QUALITY_NAMES: Record<GraphicsQuality, string> = { auto: 'Auto', low: 'Low', medium: 'Medium', high: 'High' };
 const CAMERA_NAMES: Record<CameraMode, string> = { follow: 'Follow', directed: 'Director', free: 'Free fly' };
 const GADGET_SHOUTS: Record<string, string> = { booster: 'BOOST!', ramp: 'RAMP!', dynamite: 'KABOOM!', conveyor: 'CONVEYOR!' };
 const BEST_KEY = 'send-it:ui:best';
@@ -77,6 +78,10 @@ export function createUi(ctx: GameContext): UiModule {
          <div class="segmented">${(Object.keys(CAMERA_NAMES) as CameraMode[])
            .map((mode) => `<button data-action="set-camera" data-mode="${mode}">${CAMERA_NAMES[mode]}</button>`)
            .join('')}</div></div>
+       <div class="field"><span>Graphics</span>
+         <div class="segmented">${(Object.keys(QUALITY_NAMES) as GraphicsQuality[])
+           .map((quality) => `<button data-action="set-quality" data-quality="${quality}">${QUALITY_NAMES[quality]}</button>`)
+           .join('')}</div></div>
        <button class="btn btn-go" data-action="close-settings">Done</button>
      </div>`,
   );
@@ -89,6 +94,7 @@ export function createUi(ctx: GameContext): UiModule {
     $<HTMLInputElement>(settings, '[data-setting="musicVolume"]').value = String(s.musicVolume);
     $<HTMLInputElement>(settings, '[data-setting="sfxVolume"]').value = String(s.sfxVolume);
     for (const button of settings.querySelectorAll<HTMLElement>('[data-mode]')) button.classList.toggle('on', button.dataset.mode === s.cameraMode);
+    for (const button of settings.querySelectorAll<HTMLElement>('[data-quality]')) button.classList.toggle('on', button.dataset.quality === s.quality);
   }
   actions.on('settings', () => {
     fillSettings();
@@ -104,6 +110,7 @@ export function createUi(ctx: GameContext): UiModule {
     game.camera.setMode(mode);
     game.updateSettings({ cameraMode: mode });
   });
+  actions.on('set-quality', (button) => game.updateSettings({ quality: button.dataset.quality as GraphicsQuality }));
   const onSettingInput = (event: Event): void => {
     const input = event.target as HTMLInputElement;
     const key = input.dataset.setting;

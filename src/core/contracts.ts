@@ -59,7 +59,14 @@ export interface Settings {
   /** Silences everything without losing the two volume levels. */
   muted: boolean;
   cameraMode: CameraMode;
+  /** How much the graphics may cost. `auto` picks for the device and steps down if frames drop. */
+  quality: GraphicsQuality;
 }
+
+export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high';
+
+/** The skies a run can have. Chosen from the track seed by `src/atmosphere`. */
+export type WeatherKind = 'clear' | 'sunset' | 'overcast' | 'rain' | 'storm' | 'snow' | 'mist' | 'dusk';
 
 // ---------------------------------------------------------------- parts and builds
 
