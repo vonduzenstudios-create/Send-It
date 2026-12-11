@@ -6,6 +6,7 @@ export const DEFAULT_SETTINGS: Settings = {
   buildSeconds: 60,
   musicVolume: 0.6,
   sfxVolume: 0.8,
+  muted: false,
   cameraMode: 'follow',
 };
 
@@ -25,6 +26,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     buildSeconds: Math.round(clamp(num(r.buildSeconds, d.buildSeconds), 10, 300)),
     musicVolume: clamp(num(r.musicVolume, d.musicVolume), 0, 1),
     sfxVolume: clamp(num(r.sfxVolume, d.sfxVolume), 0, 1),
+    muted: r.muted === true,
     cameraMode: r.cameraMode === 'directed' || r.cameraMode === 'free' ? r.cameraMode : 'follow',
   };
 }

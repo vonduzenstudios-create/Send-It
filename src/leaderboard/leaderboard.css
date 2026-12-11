@@ -1,0 +1,250 @@
+/* Leaderboard layer: sits above the rest of the UI inside #ui. */
+.lb-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  color: #fff;
+  font-size: 15px;
+  pointer-events: none;
+}
+.lb-layer [hidden] {
+  display: none !important;
+}
+.lb-layer button,
+.lb-layer input {
+  pointer-events: auto;
+  font: inherit;
+}
+.lb-layer button {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: #2d3142;
+  color: #fff;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.lb-layer button:disabled {
+  opacity: 0.5;
+}
+.lb-layer button.lb-primary {
+  background: #ffd23f;
+  color: #1d1f29;
+  font-weight: 700;
+  font-size: 18px;
+  min-height: 52px;
+}
+
+.lb-banner {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 64px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 92%;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(20, 22, 28, 0.72);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lb-board {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: calc(env(safe-area-inset-top) + 14px) 12px 0;
+  background: rgba(20, 22, 28, 0.96);
+  pointer-events: auto;
+}
+.lb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.lb-head h2 {
+  margin: 0;
+  font-size: 26px;
+  letter-spacing: 2px;
+  color: #ffd23f;
+}
+.lb-layer button.lb-close {
+  width: 44px;
+  padding: 0;
+  font-size: 18px;
+}
+.lb-note {
+  margin: 6px 0 10px;
+  font-size: 12px;
+  opacity: 0.7;
+}
+.lb-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 0 calc(env(safe-area-inset-bottom) + 16px);
+  list-style: none;
+  overflow-y: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lb-empty {
+  padding: 40px 12px;
+  text-align: center;
+  opacity: 0.75;
+}
+.lb-row {
+  display: grid;
+  grid-template-columns: 26px 72px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: #23263a;
+  cursor: pointer;
+}
+.lb-rank {
+  text-align: center;
+  font-weight: 700;
+  opacity: 0.7;
+}
+.lb-podium .lb-rank {
+  color: #ffd23f;
+  opacity: 1;
+  font-size: 18px;
+}
+.lb-thumb {
+  width: 72px;
+  height: 54px;
+  border-radius: 8px;
+  background: #7ec8e3;
+}
+.lb-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.lb-who b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lb-who small {
+  font-size: 11px;
+  line-height: 1.25;
+  opacity: 0.7;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.lb-distance {
+  font-weight: 700;
+  color: #ffd23f;
+  white-space: nowrap;
+}
+.lb-layer button.lb-drive {
+  padding: 8px 10px;
+  background: #ef8354;
+  font-weight: 700;
+}
+
+.lb-modal {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(10, 11, 15, 0.6);
+  pointer-events: auto;
+}
+.lb-card {
+  width: min(100%, 340px);
+  max-height: 100%;
+  overflow-y: auto;
+  touch-action: pan-y;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 16px;
+  border-radius: 16px;
+  background: #1d1f29;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  text-align: center;
+}
+.lb-card h3,
+.lb-card p,
+.lb-card dl {
+  margin: 0;
+}
+.lb-card h3 {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.lb-big {
+  width: 100%;
+  aspect-ratio: 7 / 5;
+  border-radius: 12px;
+  background: #7ec8e3;
+}
+.lb-score {
+  font-size: 40px;
+  font-weight: 700;
+  color: #ffd23f;
+}
+.lb-dim {
+  font-size: 13px;
+  opacity: 0.75;
+}
+.lb-status {
+  min-height: 0;
+  font-size: 13px;
+  color: #ef8354;
+}
+.lb-status:empty {
+  display: none;
+}
+.lb-parts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  text-align: left;
+  font-size: 13px;
+}
+.lb-parts dt {
+  opacity: 0.6;
+}
+.lb-parts dd {
+  margin: 0;
+  text-align: right;
+}
+.lb-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.lb-layer input.lb-name {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 10px;
+  font-size: 16px; /* below 16px iOS zooms the page on focus */
+  -webkit-user-select: text;
+  user-select: text;
+}
+.lb-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
