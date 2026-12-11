@@ -400,6 +400,12 @@ export interface CameraRig extends System {
   setMode(mode: CameraMode): void;
   /** follow -> directed -> free -> follow. Returns the new mode. */
   cycleMode(): CameraMode;
+  /** True while the player has dragged the camera round the vehicle (follow, director). */
+  readonly orbited?: boolean;
+  /** Undo the player's orbit (and put free fly back behind the vehicle). */
+  resetView?(): void;
+  /** True if this pointer's gesture was used to move the camera, so it is not a flick. */
+  ownsPointer?(pointerId: number): boolean;
   /**
    * Where the camera sits while there is no run (menu, build). The UI sets
    * this; a run always takes over. `cut` jumps there instead of gliding.

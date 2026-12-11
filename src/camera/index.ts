@@ -7,6 +7,9 @@
  *             shots that zoom out with speed and air, cutting on events.
  *   free      free fly around the vehicle (see free.ts for the controls).
  *
+ * In follow and directed the player can hold the vehicle and drag to swing the
+ * camera round it (orbit.ts); `resetView()` puts it back.
+ *
  * Outside a run the camera holds whatever "stage" shot the UI asks for (menu,
  * build yard). Before the gate drops every mode shows the vehicle off; after
  * the run ends the camera circles the wreck.
@@ -16,6 +19,7 @@ import type { CameraMode, CameraRig, CameraShot, GameContext, RunInfo } from '..
 import { createRng } from '../core/rng';
 import type { Rng } from '../core/rng';
 import { createFreeFly } from './free';
+import { createOrbit } from './orbit';
 
 const ORDER: CameraMode[] = ['follow', 'directed', 'free'];
 const BASE_FOV = 65;
@@ -67,6 +71,10 @@ export function createCameraRig(ctx: GameContext): CameraRig {
   const beat = { active: false, side: 1, age: 0, fired: -1, landed: -1, at: new THREE.Vector3() };
 
   const free = createFreeFly(ctx.canvas, () => mode === 'free' && ctx.game.run !== null);
+  const view = createOrbit(ctx.canvas, camera, () => {
+    const run = ctx.game.run;
+    return run && mode !== 'free' && !cinema && ctx.game.state === 'run' ? run.vehicle.object : null;
+  });
 
   function measure(run: RunInfo): void {
     const box = new THREE.Box3().setFromObject(run.vehicle.object);
@@ -103,6 +111,7 @@ export function createCameraRig(ctx: GameContext): CameraRig {
     zoom = 1;
     trauma = 0;
     cut = true;
+    view.reset();
     if (mode === 'free') {
       // Start free fly from a sensible spot instead of wherever the menu left the camera.
       const p = run.vehicle.position();
@@ -282,9 +291,25 @@ export function createCameraRig(ctx: GameContext): CameraRig {
     get mode() {
       return mode;
     },
+    get orbited() {
+      return view.active;
+    },
+    resetView() {
+      view.reset();
+      if (mode === 'free' && ctx.game.run) {
+        // Back to the spot free fly starts from: behind and above, looking at the vehicle.
+        camera.position.set(anchor.x + size * 2.4, anchor.y + size * 1.6, anchor.z - size * 4.2);
+        camera.lookAt(anchor);
+        free.enter(camera, anchor);
+      }
+    },
+    ownsPointer(id) {
+      return view.owns(id);
+    },
     setMode(next) {
       if (next === mode) return;
       mode = next;
+      view.reset();
       const run = ctx.game.run;
       if (run) {
         if (mode === 'free') free.enter(camera, anchor);
@@ -348,6 +373,12 @@ export function createCameraRig(ctx: GameContext): CameraRig {
           // The beat has the camera.
         } else if (mode === 'follow') follow(run, anchor, speed);
         else directed(run, anchor, speed, dt);
+        if (!cinema) {
+          view.apply(want.position, want.look, anchor);
+          if (view.active) clearOfTrack(run, want.position, 0.6);
+          // Follow the finger closely while it drags.
+          if (view.dragging) want.stiffness = Math.max(want.stiffness, 12);
+        }
       }
 
       const blend = cut ? 1 : 1 - Math.exp(-dt * want.stiffness);
@@ -361,6 +392,7 @@ export function createCameraRig(ctx: GameContext): CameraRig {
     },
     dispose() {
       free.dispose();
+      view.dispose();
     },
   };
   return rig;
