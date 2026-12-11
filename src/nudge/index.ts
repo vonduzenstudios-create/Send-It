@@ -5,8 +5,7 @@
  * button: the player taps (or clicks) the 3D view for a plain forward-and-up
  * flick, or swipes across it, which aims the flick the way they swiped.
  * The HUD only shows how many flicks are left, as tiny finger icons.
- * Swiping is off in the free camera, where touches steer the camera instead,
- * and a finger held on the vehicle and dragged turns the camera (src/camera/orbit.ts).
+ * A finger held on the vehicle and dragged turns the camera (src/camera/orbit.ts).
  *
  * The push lands a moment after the call, when the finger connects.
  */
@@ -107,13 +106,13 @@ export function createNudgeController(ctx: GameContext): NudgeController {
     canvas.addEventListener('pointerdown', (event) => {
       // Only the main button (a finger, or a left click); right-drag turns the camera.
       if (event.button !== 0) return;
-      start = canFlick() && game.camera.mode !== 'free' ? { id: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now() } : null;
+      start = canFlick() ? { id: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now() } : null;
     });
     canvas.addEventListener('pointercancel', () => (start = null));
     canvas.addEventListener('pointerup', (event) => {
       const from = start;
       start = null;
-      if (!from || from.id !== event.pointerId || game.camera.mode === 'free') return;
+      if (!from || from.id !== event.pointerId) return;
       // Held the vehicle and dragged: that turned the camera, it was not a flick.
       if (game.camera.ownsPointer?.(event.pointerId)) return;
       const dx = event.clientX - from.x;

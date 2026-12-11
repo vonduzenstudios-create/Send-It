@@ -13,6 +13,7 @@ import { startLoop } from './core/loop';
 import { createTimeWarp } from './core/time';
 import { createPhysics } from './core/physics';
 import { createView } from './core/renderer';
+import { createScreenGuard } from './core/screen';
 import { loadSettings } from './core/settings';
 import { createLeaderboard } from './leaderboard';
 import { createNudgeController } from './nudge';
@@ -27,6 +28,8 @@ async function boot(): Promise<void> {
   const canvas = document.getElementById('view') as HTMLCanvasElement;
   const uiRoot = document.getElementById('ui') as HTMLElement;
 
+  // Full screen and portrait on phones; a turn-your-phone card (and a pause) when held sideways.
+  const screenGuard = createScreenGuard();
   const bus = createEventBus();
   const physics = await createPhysics();
   const view = createView(canvas, stage);
@@ -81,7 +84,7 @@ async function boot(): Promise<void> {
       atmosphere.update(dt);
       atmosphere.render();
     },
-  }, (real) => time.advance(real));
+  }, (real) => (screenGuard.paused ? 0 : time.advance(real)));
 
   // Handy in the browser console while developing.
   if (import.meta.env.DEV) Object.assign(window, { sendIt: ctx });

@@ -406,7 +406,7 @@ export interface TrackModule extends System {
 
 // ---------------------------------------------------------------- camera, nudge, ui  (src/camera, src/nudge, src/ui)
 
-export type CameraMode = 'follow' | 'directed' | 'free';
+export type CameraMode = 'follow' | 'directed';
 
 /**
  * A fixed shot for screens that have no run to look at (the menu, the build
@@ -427,11 +427,11 @@ export interface CameraShot {
 export interface CameraRig extends System {
   readonly mode: CameraMode;
   setMode(mode: CameraMode): void;
-  /** follow -> directed -> free -> follow. Returns the new mode. */
+  /** follow -> directed -> follow. Returns the new mode. */
   cycleMode(): CameraMode;
   /** True while the player has dragged the camera round the vehicle (follow, director). */
   readonly orbited?: boolean;
-  /** Undo the player's orbit (and put free fly back behind the vehicle). */
+  /** Undo the player's orbit. */
   resetView?(): void;
   /** True if this pointer's gesture was used to move the camera, so it is not a flick. */
   ownsPointer?(pointerId: number): boolean;
