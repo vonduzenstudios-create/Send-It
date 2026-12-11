@@ -120,7 +120,6 @@ export function createUi(ctx: GameContext): UiModule {
   // ================================================================ build
   const SLOTS: { kind: PartKind; label: string }[] = [
     { kind: 'frame', label: 'Frame' },
-    { kind: 'axle', label: 'Axle' },
     { kind: 'wheel', label: 'Wheels' },
     { kind: 'junk', label: 'Junk' },
   ];
@@ -203,7 +202,6 @@ export function createUi(ctx: GameContext): UiModule {
     const current: PartKind = progress.step === 'wheels' ? 'wheel' : progress.step;
     const values: Record<PartKind, { text: string; done: boolean }> = {
       frame: { text: name(selection.frame), done: !!selection.frame },
-      axle: { text: name(selection.axle), done: !!selection.axle },
       wheel: {
         text: progress.wheelsOn > 4 ? `×${progress.wheelsOn}` : `${progress.wheelsOn}/4`,
         done: progress.wheelsOn >= 4,

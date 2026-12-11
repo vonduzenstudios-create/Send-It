@@ -1,4 +1,4 @@
-/** Wings, extra wheels and glued junk break off on hard knocks; the frame, axles and corner wheels never do. */
+/** Wings, extra wheels and glued junk break off on hard knocks; the frame and corner wheels never do. */
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
@@ -43,10 +43,7 @@ async function dropped(build: VehicleBuild, height: number) {
 }
 
 const loaded = (): VehicleBuild =>
-  makeBuild(
-    'twin-bed-frame',
-    'broom',
-    'toy-wheel-large',
+  makeBuild('twin-bed-frame', 'toy-wheel-large',
     7,
     [makeAttachment('anvil', { x: 0.35, y: 0.3, z: 0.2 }), makeAttachment('smelly-sock', { x: -0.2, y: 0.2, z: -0.4 }), makeAttachment('crt-tv', { x: -0.1, y: 0.4, z: -0.6 })],
     undefined,
@@ -75,7 +72,7 @@ describe('breaking off', () => {
     expect(sim.debris()).toHaveLength(0);
   });
 
-  it('sheds wings, extra wheels and junk in a big crash, and keeps the frame, axles and four wheels', async () => {
+  it('sheds wings, extra wheels and junk in a big crash, and keeps the frame and four wheels', async () => {
     const sim = await dropped(loaded(), 60);
     const before = { mass: sim.vehicle.chassis.mass(), com: sim.vehicle.chassis.localCom().x, colliders: sim.vehicle.chassis.numColliders() };
     expect(before.com).toBeGreaterThan(0.05); // the anvil sits off to one side
@@ -94,9 +91,9 @@ describe('breaking off', () => {
     const lost = sim.breaks.reduce((sum, b) => sum + b.mass, 0);
     expect(sim.vehicle.chassis.mass()).toBeCloseTo(before.mass - lost, 2);
     expect(Math.abs(sim.vehicle.chassis.localCom().x)).toBeLessThan(0.01);
-    // What is left: the frame, two axles and four wheels.
-    expect(sim.vehicle.chassis.numColliders()).toBe(7);
-    expect(before.colliders).toBe(14);
+    // What is left: the frame and four wheels.
+    expect(sim.vehicle.chassis.numColliders()).toBe(5);
+    expect(before.colliders).toBe(12);
     expect(sim.vehicle.bodies).toEqual([sim.vehicle.chassis]);
 
     // The pieces are loose bodies of their own, each with its visual out in the world.
@@ -121,12 +118,12 @@ describe('breaking off', () => {
   });
 
   it('never breaks a plain vehicle, however hard it lands', async () => {
-    const sim = await dropped(makeBuild('fridge', 'rolling-pin', 'bike-tire', 3), 40);
+    const sim = await dropped(makeBuild('fridge', 'bike-tire', 3), 40);
     const mass = sim.vehicle.chassis.mass();
     sim.run(8);
     expect(sim.breaks).toEqual([]);
     expect(sim.vehicle.chassis.mass()).toBeCloseTo(mass, 3);
-    expect(sim.vehicle.chassis.numColliders()).toBe(7);
+    expect(sim.vehicle.chassis.numColliders()).toBe(5);
   });
 
   it('lets debris pass through the vehicle instead of tripping it', async () => {

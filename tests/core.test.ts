@@ -53,7 +53,7 @@ describe('event bus', () => {
 });
 
 describe('vehicle build format', () => {
-  const build = makeBuild('fridge', 'broom', 'pizza-pan', 0x9f3a01c2, [
+  const build = makeBuild('fridge', 'pizza-pan', 0x9f3a01c2, [
     makeAttachment('anvil', { x: 0.1234, y: 0.5, z: -0.4 }),
     makeAttachment('bowling-ball', { x: 0, y: 0.3, z: 0.2 }, { x: 0, y: 1, z: 0, w: 1 }),
   ]);
@@ -62,8 +62,8 @@ describe('vehicle build format', () => {
     expect(text).toMatch(/^[a-z0-9.,:;_-]+$/);
     expect(decodeBuild(text)).toEqual(build);
     expect(JSON.parse(JSON.stringify(build))).toEqual(build);
-    const bare = makeBuild('fridge', 'pool-noodle', 'bike-tire', 1);
-    expect(encodeBuild(bare)).toBe('1.fridge.pool-noodle.bike-tire._.1._');
+    const bare = makeBuild('fridge', 'bike-tire', 1);
+    expect(encodeBuild(bare)).toBe('1.fridge._.bike-tire._.1._');
     expect(decodeBuild(encodeBuild(bare))).toEqual(bare);
   });
   it('still reads builds saved when vehicles had a seat, and drops the seat', () => {
@@ -75,10 +75,10 @@ describe('vehicle build format', () => {
     expect(encodeBuild(old!)).toBe('1.fridge.broom.pizza-pan._.9f3a01c2.anvil:123,500,-400:0,0,0,1000');
     expect(decodeBuild('1.fridge.broom.a~b~c~d.toilet.7._.pizza-pan:l:-250._')).not.toBeNull();
     // Stored JSON from before the change carries a `seat` key: still a valid build.
-    const json = { ...makeBuild('fridge', 'broom', 'pizza-pan', 5), seat: 'toilet' };
+    const json = { ...makeBuild('fridge', 'pizza-pan', 5), seat: 'toilet' };
     expect(isVehicleBuild(json)).toBe(true);
     expect(isVehicleBuild({ ...json, seat: null })).toBe(true);
-    expect(encodeBuild(json)).toBe('1.fridge.broom.pizza-pan._.5._');
+    expect(encodeBuild(json)).toBe('1.fridge._.pizza-pan._.5._');
   });
   it('rejects malformed input', () => {
     for (const bad of ['', '2.a.c.b._.1._', '1.a.c.b._.zz._', '1.A.c.b._.1._', '1.a.c.b._.1.x:1,2:0,0,0,1000', '1.a.c.b._.1', '1.a.b._.1._']) {
@@ -101,10 +101,10 @@ describe('junk dump', () => {
     expect(catalogue.dump(createRng(5))).toEqual(dump);
     expect(dump.frames.length).toBeGreaterThan(0);
     expect(dump.wheels.length).toBeGreaterThan(0);
-    for (const id of [...dump.frames, ...dump.axles, ...dump.wheels, ...dump.junk]) expect(catalogue.get(id)).toBeDefined();
+    for (const id of [...dump.frames, ...dump.wheels, ...dump.junk]) expect(catalogue.get(id)).toBeDefined();
   });
   it('never leaks stats through the public catalogue', () => {
-    for (const kind of ['frame', 'axle', 'wheel', 'junk'] as const) {
+    for (const kind of ['frame', 'wheel', 'junk'] as const) {
       for (const part of catalogue.parts(kind)) expect(Object.keys(part).sort()).toEqual(['id', 'kind', 'name']);
     }
   });

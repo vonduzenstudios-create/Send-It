@@ -167,11 +167,11 @@ function harness() {
 
 function playEverything(bus: EventBus): void {
   const position = { x: 0, y: 0, z: 0 };
-  const build = makeBuild('fridge', 'broom', 'toy-wheel', 1);
+  const build = makeBuild('fridge', 'toy-wheel', 1);
   bus.emit('ui:click', {});
   bus.emit('state:change', { from: 'menu', to: 'build' });
   bus.emit('build:start', { seconds: 20 });
-  for (const kind of ['frame', 'axle', 'wheel'] as const) bus.emit('build:pick', { kind, partId: 'x' });
+  for (const kind of ['frame', 'wheel'] as const) bus.emit('build:pick', { kind, partId: 'x' });
   bus.emit('build:attach', { partId: 'x', count: 1 });
   bus.emit('build:detach', { count: 0 });
   for (let remaining = 19; remaining >= 0; remaining--) bus.emit('build:tick', { remaining });

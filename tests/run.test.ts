@@ -53,8 +53,7 @@ describe('a whole run', () => {
     expect(game.attachJunk(session.dump.junk[0]!, { x: 0, y: 0.5, z: 0 })).toBe(false); // wheels first
     game.pickPart(session.dump.frames[0]!);
     for (const wheel of session.dump.wheels.slice(0, 4)) game.pickPart(wheel);
-    expect(session.ready).toBe(false); // still needs an axle
-    game.pickPart(session.dump.axles[0]!);
+    expect(session.ready).toBe(true); // no axle: the wheels bolt straight on
     expect(game.attachJunk(session.dump.junk[0]!, { x: 0, y: 0.5, z: 0.3 })).toBe(true);
     game.finishBuild();
     expect(game.state).toBe('run');
@@ -87,7 +86,7 @@ describe('a whole run', () => {
     const distances: number[] = [];
     for (let i = 0; i < 2; i++) {
       const { game, step } = await headlessGame();
-      game.startRun(makeBuild('cardboard-box', 'rolling-pin', 'toilet-seat', 1, [makeAttachment('bowling-ball', { x: 0, y: 0.4, z: 0.3 })]), { trackSeed: 1 });
+      game.startRun(makeBuild('cardboard-box', 'toilet-seat', 1, [makeAttachment('bowling-ball', { x: 0, y: 0.4, z: 0.3 })]), { trackSeed: 1 });
       game.launch();
       for (let s = 0; s < 60 * 20; s++) step();
       distances.push(game.run!.vehicle.position().z);
@@ -100,7 +99,7 @@ describe('a whole run', () => {
     const { bus, game, step } = await headlessGame();
     const gadgets: string[] = [];
     bus.on('gadget:trigger', ({ kind }) => gadgets.push(kind));
-    game.startRun(makeBuild('twin-bed-frame', 'rolling-pin', 'toy-wheel-large', 1), { trackSeed: 1 }); // round wheels, so it holds its line onto the pad
+    game.startRun(makeBuild('twin-bed-frame', 'toy-wheel-large', 1), { trackSeed: 1 }); // round wheels, so it holds its line onto the pad
     game.launch();
     const before = { speed: 0 };
     for (let s = 0; s < 60 * 30 && gadgets.length === 0; s++) {

@@ -208,7 +208,8 @@ export function mountLeaderboardUi(ctx: GameContext, service: LeaderboardService
     const note = el('p', 'lb-status');
     const parts: [string, string][] = [
       ['Frame', partName(build.frame)],
-      ['Axles', partName(build.axle)],
+      // Only vehicles built before axles were removed have one.
+      ...(build.axle ? [['Axles', partName(build.axle)] as [string, string]] : []),
       ['Wheels', partName(build.wheels)],
       ['Junk', build.attachments.length ? `${build.attachments.length} glued on` : 'None'],
     ];
