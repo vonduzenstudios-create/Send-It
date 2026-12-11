@@ -208,11 +208,8 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       if (!build) return;
       const { dump, selection } = build;
       if (dump.frames.includes(id)) {
-        // Junk was placed relative to the old frame, so it does not carry over.
-        if (selection.frame !== id && selection.attachments.length) {
-          selection.attachments.length = 0;
-          bus.emit('build:detach', { count: 0 });
-        }
+        // The first frame chosen is locked in for the rest of the build (the person's call).
+        if (selection.frame) return;
         selection.frame = id;
         bus.emit('build:pick', { kind: 'frame', partId: id });
       } else if (dump.wheels.includes(id)) {
@@ -229,7 +226,8 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       // A smaller load than the first, and no frame the pile already has (frames are all different).
       const half = (ids: PartId[]): PartId[] => ids.slice(0, Math.ceil(ids.length / 2));
       const added: JunkDump = {
-        frames: load.frames.filter((id) => !dump.frames.includes(id)).slice(0, 3),
+        // Once a frame is on, no more frames come: the frame is locked.
+        frames: build.selection.frame ? [] : load.frames.filter((id) => !dump.frames.includes(id)).slice(0, 3),
         wheels: half(load.wheels),
         junk: half(load.junk),
         wings: half(load.wings),
@@ -246,11 +244,22 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       if (!build || !build.dump.wheels.includes(id) || !(corner >= 0 && corner < 4)) return false;
       const { selection } = build;
       if (selection.wheelSet[corner] === id) return true;
+      // A wheel stays on once it is on: no swapping (only `unmountWheel`, the undo, takes it off).
+      if (selection.wheelSet[corner] !== null) return false;
       if (spare(id) < 1) return false;
       selection.wheelSet[corner] = id;
       selection.wheels = selection.wheelSet.find((wheel) => wheel !== null) ?? null;
       bus.emit('build:pick', { kind: 'wheel', partId: id });
       return true;
+    },
+
+    unmountWheel(corner) {
+      if (!build || !(corner >= 0 && corner < 4)) return;
+      const { selection } = build;
+      if (selection.wheelSet[corner] === null) return;
+      selection.wheelSet[corner] = null;
+      selection.wheels = selection.wheelSet.find((wheel) => wheel !== null) ?? null;
+      bus.emit('build:detach', { count: selection.attachments.length });
     },
 
     mountExtraWheel(id, side, z) {
