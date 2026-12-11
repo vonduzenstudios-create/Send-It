@@ -1,6 +1,6 @@
 # Leaderboard
 
-What the leaderboard area (`src/leaderboard`) does today, how the rest of the game uses it, and the plan for moving it online with Supabase. **Nothing here is set up on Supabase yet**; scores live in the player's own browser.
+What the leaderboard area (`src/leaderboard`) does, how the rest of the game uses it, and how the online board on Supabase is set up. Scores go to one public board for everyone; when it cannot be reached, the game quietly uses the board kept in the player's own browser and sends the waiting scores later.
 
 ## What it does
 
@@ -26,8 +26,9 @@ The UI area should **not** build its own save button, name prompt or score list.
 LeaderboardService          core contract; what the game calls
   └─ service.ts             cleans names, checks builds, validates rows, works out rank
        └─ LeaderboardBackend   backend.ts: insert / top / get / countBetter, in ScoreRows
-            ├─ local.ts        today: this browser's localStorage (best 100 kept)
-            └─ (supabase.ts)   later: the hosted table
+            ├─ local.ts        this browser's localStorage (best 100 kept)
+            └─ supabase.ts     the hosted `scores` table, over Supabase's REST API with fetch,
+                               with local.ts behind it (createOnlineBackend)
 screen.ts, preview.ts, share.ts   the screen, vehicle pictures, share links
 ```
 
@@ -47,64 +48,18 @@ interface ScoreRow {
 
 Rows read back from any backend are validated (`isScoreRow`, then `decodeBuild`) and silently dropped if malformed, so a bad row can never break the screen. Before a test drive the build is also checked against the parts catalogue.
 
-## Moving online with Supabase (sketch, not applied)
+## Online with Supabase
 
-### Table
+- **Table and rules:** `supabase/scores.sql`. Paste it into the Supabase SQL Editor and run it; it is safe to run again after a change. The project does not grant table access automatically, so the file grants the public role exactly: read every column, insert only `name, build_code, distance, track_seed, game_version` (`id` and `created_at` are always the database's). No update or delete from the game. The checks mirror the client: name 1 to 16 characters with no control characters, build code in the build-code alphabet and at most 4096 characters, distance 1 m to 100 km, seed unsigned 32-bit. A unique index on (name, md5(build code), seed, distance) makes a retried save one score.
+- **Keys:** the project URL and the publishable key are in `src/leaderboard/index.ts`. They are public by design. `VITE_SUPABASE_URL` / `VITE_SUPABASE_KEY` at build time override them; an empty URL keeps everything on the device. The service-role / secret key must never be in the repository or the page.
+- **Queries** (`supabase.ts`): insert is `POST /rest/v1/scores` with `Prefer: return=representation` (a 409 from the unique index fetches the existing row instead); top is `order=distance.desc,created_at.asc` filtered to the current `GAME_VERSION`; rank is a `HEAD` with `Prefer: count=exact` read from `Content-Range`. No supabase-js.
+- **When it is out of reach** (no network, Supabase down, table missing, 8 s timeout): reads come from the device board and the screen says so; a new score is saved on the device and queued (`send-it:leaderboard:pending`, last 50), then sent the next time the hosted board answers. After a failure the game stays on the device board for 30 s instead of waiting on the network again. Every score is also kept on the device. A score the table refuses (a broken check) stays on the device and is not retried.
+- **Names:** `src/leaderboard/names.ts` blocks obvious bad words (l33t, accents, repeated letters, spelled-out letters), in two lists: anywhere in the name, or only as a whole word so "Bass" and "Peacock" survive. The save dialog asks for another name; the table refuses one through the `is_clean_name` check (the SQL function is generated from the same lists, `cleanNameSql()`, and a test fails if `supabase/scores.sql` drifts). A bad name already stored shows as "Player". To change the lists: edit `names.ts`, regenerate the function into `scores.sql`, and run the function part in the SQL Editor again.
+- **Seasons:** bump `GAME_VERSION` when physics or parts change enough that old runs no longer compare; the board then shows only the current version. Old rows stay in the table.
 
-```sql
-create table public.scores (
-  id            uuid primary key default gen_random_uuid(),
-  name          text        not null check (char_length(name) between 1 and 16),
-  build_code    text        not null check (char_length(build_code) between 10 and 4096
-                                            and build_code ~ '^1\.[a-z0-9.,:;_-]+$'),
-  distance      numeric(9,2) not null check (distance >= 0 and distance <= 1000000),
-  track_seed    bigint      not null check (track_seed between 0 and 4294967295),
-  game_version  integer     not null default 1,
-  created_at    timestamptz not null default now()
-);
+### Still to decide
 
--- The board: best first, earlier score wins a tie.
-create index scores_rank on public.scores (game_version, distance desc, created_at asc);
-
--- The same run saved twice is one score.
-create unique index scores_same_run on public.scores (name, build_code, track_seed, distance);
-```
-
-`track_seed` is `bigint` because Postgres has no unsigned 32-bit integer. `numeric` comes back from the API as a number as long as the client asks for it that way (or cast in a view: `distance::float8`).
-
-### Access rules
-
-Anyone may read and anyone may add a score; nobody may change or delete one from the game.
-
-```sql
-alter table public.scores enable row level security;
-
-create policy "anyone can read scores" on public.scores
-  for select to anon, authenticated using (true);
-
-create policy "anyone can add a score" on public.scores
-  for insert to anon, authenticated with check (true);
--- No update or delete policy: those stay with the project owner in the dashboard.
-```
-
-The `id` and `created_at` columns should not be settable by players. Either revoke insert on those columns (`revoke insert on public.scores from anon; grant insert (name, build_code, distance, track_seed, game_version) on public.scores to anon;`) or insert through a small `submit_score(...)` function.
-
-### The four queries
-
-| Backend call | Query |
-| --- | --- |
-| `insert(row)` | `insert ... returning *` (on the unique-index conflict, select the existing row instead) |
-| `top(limit, offset)` | `select * where game_version = $v order by distance desc, created_at asc range(offset, offset + limit - 1)` |
-| `get(id)` | `select * where id = $id` (`maybeSingle`) |
-| `countBetter(distance)` | `select count(*) where game_version = $v and distance > $distance` (`head: true, count: 'exact'`) |
-
-Then `createLeaderboard` in `src/leaderboard/index.ts` picks the backend; that is the only line that changes. The project URL and the public (anon / publishable) key are meant to ship in the page, so they can go in the Vite config as `VITE_SUPABASE_URL` and `VITE_SUPABASE_KEY`. The service-role key must never be in the repository or the page.
-
-### Decisions to make when we get there
-
-1. **Cheating.** The game runs entirely in the browser, so a submitted distance cannot be trusted; anyone can post a made-up number. Cheap protections: the checks above, a rate limit (an Edge Function in front of insert), and a name filter. Real protection means re-running the vehicle on its seed on a server, which needs the physics to replay exactly, and nudges to be recorded. Today nudges are not stored, so a test drive is "same vehicle, same hill", not a frame-exact replay.
-2. **Names.** Free text from the public will need a profanity filter or a report button.
-3. **One score per player, or every run?** The sketch keeps every run. "Best per player" needs an identity (Supabase anonymous sign-in gives one per device) and a unique index on it.
-4. **Local scores.** On first connect we can upload the scores already saved in the browser, or leave them as a "this device" tab.
-5. **Seasons.** When physics or parts change enough that old runs no longer replay, bump `GAME_VERSION`; the board then shows only the current version.
-6. **Paging.** The screen shows the top 50. `top(limit, offset)` already takes an offset for "load more".
+1. **Cheating.** The game runs entirely in the browser, so a submitted distance cannot be trusted; anyone can post a made-up number under 100 km. Next cheap steps: a rate limit (an Edge Function or a per-name trigger), or deleting obvious fakes by hand in the dashboard. Real protection means re-running the vehicle on its seed on a server, which needs frame-exact physics and recorded nudges and tilt.
+2. **One score per player, or every run?** Today every run is kept. "Best per player" needs an identity (Supabase anonymous sign-in gives one per device).
+3. **Scores saved before going online** stay on the device board only; they could be uploaded once.
+4. **Paging.** The screen shows the top 50. `top(limit, offset)` already takes an offset for "load more".

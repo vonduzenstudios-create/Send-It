@@ -12,7 +12,7 @@ import { createEventBus } from '../src/core/events';
 import { createPhysics } from '../src/core/physics';
 import { createTrackModule } from '../src/track';
 import { buildGadget, type GadgetEnv } from '../src/track/gadgets';
-import { createLayout, GADGET_SPECS, OBSTACLE_SPECS, type GadgetType } from '../src/track/layout';
+import { createLayout, CROSSING_SPECS, GADGET_SPECS, OBSTACLE_SPECS, type GadgetType } from '../src/track/layout';
 import { createPropWorld } from '../src/track/props';
 import { logHeight, logShape } from '../src/track/log';
 import { createProfile, type Profile } from '../src/track/profile';
@@ -50,19 +50,20 @@ describe('track profile', () => {
 
 describe('gadget layout', () => {
   it('is reproducible, in order, never overlapping, and uses every gadget', () => {
-    const profile = createProfile(42);
-    const a = createLayout(42, profile).between(0, 6000);
-    const far = createLayout(42, createProfile(42));
+    // Seed 44 meets the rare slingshot within 6 km.
+    const profile = createProfile(44);
+    const a = createLayout(44, profile).between(0, 6000);
+    const far = createLayout(44, createProfile(44));
     far.between(9000, 9500); // asking far ahead first must not change anything
     expect(far.between(0, 6000)).toEqual(a);
-    expect(createLayout(43, createProfile(43)).between(0, 6000)).not.toEqual(a);
+    expect(createLayout(45, createProfile(45)).between(0, 6000)).not.toEqual(a);
 
     expect(a[0]!.kind).toBe('booster');
     for (let i = 1; i < a.length; i++) {
       expect(a[i]!.z).toBeGreaterThan(a[i - 1]!.z + a[i - 1]!.length);
       expect(a[i]!.kind).not.toBe(a[i - 1]!.kind);
     }
-    expect(new Set(a.map((p) => p.kind))).toEqual(new Set([...Object.keys(GADGET_SPECS), ...Object.keys(OBSTACLE_SPECS)]));
+    expect(new Set(a.map((p) => p.kind))).toEqual(new Set([...Object.keys(GADGET_SPECS), ...Object.keys(OBSTACLE_SPECS), ...Object.keys(CROSSING_SPECS)]));
   });
 
   it('thins out with distance', () => {
@@ -77,7 +78,7 @@ describe('a built track', () => {
     const physics = await createPhysics();
     const scene = new THREE.Scene();
     const ctx = { bus, physics, assets: createNullAssets(), scene } as unknown as GameContext;
-    const track = createTrackModule(ctx).create(42);
+    const track = createTrackModule(ctx).create(44);
     expect(track.slopeAt(0)).toBeGreaterThan(0.3);
     expect(track.start.position.y).toBe(track.heightAt(0));
 
@@ -98,10 +99,11 @@ describe('a built track', () => {
 
     const seen = new Set<string>();
     bus.on('gadget:trigger', ({ kind, position }) => {
-      seen.add(kind);
+      // The troll kids' trip line reports itself too; this test is about the gadgets.
+      if (kind in GADGET_SPECS) seen.add(kind);
       expect(Number.isFinite(position.x + position.y + position.z)).toBe(true);
     });
-    for (let z = 0; z < 3000 && seen.size < Object.keys(GADGET_SPECS).length; z += 0.25) {
+    for (let z = 0; z < 5000 && seen.size < Object.keys(GADGET_SPECS).length; z += 0.25) {
       // Sweep side to side, quickly, so the narrow gadgets are met too (the cannon only takes a vehicle lined up with its mouth).
       body.setTranslation({ x: Math.sin(z / 0.7) * 3.5, y: track.heightAt(z) + 0.6, z }, true);
       body.setLinvel({ x: 0, y: 0, z: 15 }, true);

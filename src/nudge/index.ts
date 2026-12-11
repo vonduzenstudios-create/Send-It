@@ -1,9 +1,10 @@
 /**
  * NUDGE AREA (with src/ui and src/camera): the "god finger flick".
  *
- * A giant finger appears behind the vehicle and flicks it. The player spends
- * a nudge either with the HUD button (a plain forward-and-up flick) or by
- * swiping across the screen, which aims the flick the way they swiped.
+ * A giant finger appears behind the vehicle and flicks it. There is no flick
+ * button: the player taps (or clicks) the 3D view for a plain forward-and-up
+ * flick, or swipes across it, which aims the flick the way they swiped.
+ * The HUD only shows how many flicks are left, as tiny finger icons.
  * Swiping is off in the free camera, where touches steer the camera instead,
  * and a finger held on the vehicle and dragged turns the camera (src/camera/orbit.ts).
  *
@@ -22,6 +23,8 @@ const MAX_SIDE = 0.45;
 /** A swipe: at least this many pixels, in at most this many milliseconds. */
 const SWIPE_MIN = 42;
 const SWIPE_TIME = 650;
+/** A tap: released within this many milliseconds, having moved less than a swipe. */
+const TAP_TIME = 380;
 
 export function createNudgeController(ctx: GameContext): NudgeController {
   const { bus, game } = ctx;
@@ -102,6 +105,8 @@ export function createNudgeController(ctx: GameContext): NudgeController {
   if (canvas) {
     let start: { id: number; x: number; y: number; time: number } | null = null;
     canvas.addEventListener('pointerdown', (event) => {
+      // Only the main button (a finger, or a left click); right-drag turns the camera.
+      if (event.button !== 0) return;
       start = canFlick() && game.camera.mode !== 'free' ? { id: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now() } : null;
     });
     canvas.addEventListener('pointercancel', () => (start = null));
@@ -113,7 +118,13 @@ export function createNudgeController(ctx: GameContext): NudgeController {
       if (game.camera.ownsPointer?.(event.pointerId)) return;
       const dx = event.clientX - from.x;
       const dy = event.clientY - from.y;
-      if (Math.hypot(dx, dy) < SWIPE_MIN || performance.now() - from.time > SWIPE_TIME) return;
+      const held = performance.now() - from.time;
+      if (Math.hypot(dx, dy) < SWIPE_MIN) {
+        // A quick tap: a plain flick straight down the hill.
+        if (held <= TAP_TIME) controller.flick();
+        return;
+      }
+      if (held > SWIPE_TIME) return;
       // Screen right / screen up, flattened onto the ground as the camera sees it.
       const right = new THREE.Vector3().setFromMatrixColumn(ctx.camera.matrixWorld, 0).setY(0).normalize();
       const ahead = ctx.camera.getWorldDirection(new THREE.Vector3()).setY(0);

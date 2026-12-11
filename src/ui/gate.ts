@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { disposeObject } from '../core/assets';
 import type { GameContext } from '../core/contracts';
-import { Tweens, easeInQuad } from './tween';
+import { Tweens, easeInQuad, easeOutBack } from './tween';
 
 const PIN_HEIGHT = 1.1;
 
@@ -58,6 +58,16 @@ export function createStartPins(ctx: GameContext): { update(dt: number): void } 
       pins.add(pin);
     }
     ctx.scene.add(pins);
+  });
+  // The rider's showcase wants nothing in front of the vehicle: the pins sink away, and rise again when it ends.
+  ctx.bus.on('intro:start', () => {
+    if (pins) pins.visible = false;
+  });
+  ctx.bus.on('intro:end', () => {
+    const group = pins;
+    if (!group) return;
+    group.visible = true;
+    tweens.add(0.35, (k) => group.children.forEach((pin) => (pin.position.y = -(PIN_HEIGHT + 0.3) * (1 - k))), { ease: easeOutBack });
   });
   ctx.bus.on('run:launch', () => {
     const group = pins;

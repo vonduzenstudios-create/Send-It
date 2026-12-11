@@ -2,10 +2,12 @@ import type * as THREE from 'three';
 import { disposeObject } from '../core/assets';
 import type { GameContext, LeaderboardEntry, LeaderboardService, RunResult, VehicleBuild } from '../core/contracts';
 import { cleanName, MAX_NAME_LENGTH } from './backend';
+import { isCleanName } from './names';
 import { createPreviewPainter } from './preview';
 import type { PreviewPainter } from './preview';
 import { shareQuery } from './share';
 import type { SharedVehicle } from './share';
+import type { BoardSource } from './supabase';
 import './leaderboard.css';
 
 const BOARD_SIZE = 50;
@@ -39,7 +41,12 @@ export const formatDistance = (metres: number): string => `${metres.toFixed(1)} 
  * card of a test drive. It lives in its own layer above the rest of the UI
  * and is opened with the `leaderboard:open` event.
  */
-export function mountLeaderboardUi(ctx: GameContext, service: LeaderboardService, shared: SharedVehicle | null): void {
+export function mountLeaderboardUi(
+  ctx: GameContext,
+  service: LeaderboardService,
+  shared: SharedVehicle | null,
+  source: () => BoardSource = () => 'device',
+): void {
   const { bus, game } = ctx;
 
   const layer = el('div', 'lb-layer');
@@ -162,11 +169,8 @@ export function mountLeaderboardUi(ctx: GameContext, service: LeaderboardService
   async function openBoard(focusId?: string): Promise<void> {
     closeModal();
     const list = el('ol', 'lb-list', el('li', 'lb-empty', 'Loading…'));
-    board.replaceChildren(
-      el('header', 'lb-head', el('h2', '', 'LEADERBOARD'), button('✕', 'lb-close', closeAll)),
-      el('p', 'lb-note', 'Scores are kept on this device for now. Tap a vehicle to look closer or take it for a spin.'),
-      list,
-    );
+    const note = el('p', 'lb-note', 'Tap a vehicle to look closer or take it for a spin.');
+    board.replaceChildren(el('header', 'lb-head', el('h2', '', 'LEADERBOARD'), button('✕', 'lb-close', closeAll)), note, list);
     board.querySelector<HTMLElement>('.lb-close')?.setAttribute('aria-label', 'Close leaderboard');
     board.hidden = false;
 
@@ -178,6 +182,10 @@ export function mountLeaderboardUi(ctx: GameContext, service: LeaderboardService
       return;
     }
     if (board.hidden || !list.isConnected) return;
+    note.textContent =
+      source() === 'online'
+        ? 'Everyone’s best runs. Tap a vehicle to look closer or take it for a spin.'
+        : 'Offline: showing runs from this device. Tap a vehicle to look closer or take it for a spin.';
     if (!entries.length) {
       list.replaceChildren(el('li', 'lb-empty', 'No runs yet. Build something and send it!'));
       return;
@@ -258,6 +266,13 @@ export function mountLeaderboardUi(ctx: GameContext, service: LeaderboardService
       busy = true;
       saveButton.disabled = true;
       const name = cleanName(input.value);
+      if (!isCleanName(name)) {
+        busy = false;
+        saveButton.disabled = false;
+        note.textContent = 'Please pick a different name.';
+        input.focus();
+        return;
+      }
       try {
         const { entry, rank } = await service.submit({ name, build: result.build, distance: result.distance, trackSeed: result.trackSeed });
         if (name !== game.settings.playerName) game.updateSettings({ playerName: name });
@@ -266,6 +281,7 @@ export function mountLeaderboardUi(ctx: GameContext, service: LeaderboardService
           el('h3', '', rank === 1 ? 'New record!' : 'Saved!'),
           el('p', 'lb-score', `#${rank}`),
           el('p', 'lb-dim', `${entry.name} · ${formatDistance(entry.distance)}`),
+          ...(source() === 'online' ? [] : [el('p', 'lb-dim', 'Saved on this device. It goes on the online board next time there is a connection.')]),
           button('See the leaderboard', 'lb-primary', () => void openBoard(entry.id)),
           button('Done', '', closeModal),
         );
