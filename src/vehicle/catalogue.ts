@@ -1,103 +1,276 @@
+/**
+ * The parts catalogue: every frame, axle, wheel, seat and piece of junk, with
+ * the hidden stats that decide how a vehicle behaves.
+ *
+ * Stats are never exported outside src/vehicle. The rest of the game sees
+ * only `PartInfo` (id, kind, name), because players are meant to find out
+ * what a part does by rolling it down the hill.
+ *
+ * Part ids are permanent: leaderboards store them. Add parts freely, never
+ * rename or remove one.
+ */
 import type { VisualOptions } from '../core/assets';
 import type { JunkDump, PartCatalogue, PartId, PartInfo, PartKind } from '../core/contracts';
 
-/**
- * PLACEHOLDER catalogue. The vehicle area replaces this with the real six
- * frames, axles, six wheel types, the funny seats and the glue-on junk.
- *
- * Stats live here, next to the public PartInfo, and are never exported
- * outside src/vehicle: players learn them by testing.
- */
-/** Optional model for a part's looks. Leave it out and the part is drawn by code. Physics ignores it. */
+/** Optional model for a part's looks. Leave it out and the part is drawn by code (src/vehicle/draw.ts). Physics ignores it. */
 export interface PartModel {
   name: string;
   rotation?: VisualOptions['rotation'];
 }
 
+type Half = [number, number, number];
+
+/** What a part is made of. Only picks the sound it makes when it hits something. */
+export type Material = 'metal' | 'wood' | 'plastic' | 'rubber' | 'cardboard' | 'soft' | 'ceramic';
+
 export interface FrameStats {
+  material: Material;
   model?: PartModel;
   /** Half extents in metres: x across, y up, z along. */
-  half: [number, number, number];
+  half: Half;
+  /** kg */
   mass: number;
-  color: number;
+  /** How it slides when it scrapes the ground, 0 (ice) to 1 (rubber). */
+  friction: number;
+  /** How much it bounces off things, 0 to 1. */
+  restitution: number;
+  /** Air drag coefficient, applied to the frontal area. */
+  cd: number;
+  /** Centre of mass, up (+) or down (-) from the middle, as a fraction of the half height. */
+  comY?: number;
+  /** Where the two axles sit, as a fraction of the half length. Default 0.75. */
+  axleAt?: number;
+  /** Where the seat sits along the frame, as a fraction of the half length. Default -0.2 (a little behind the middle). */
+  seatAt?: number;
 }
+
 export interface AxleStats {
+  material: Material;
   model?: PartModel;
-  /** How far each wheel sits out from the side of the frame, in metres. */
+  /** How far each wheel sits out from the side of the frame, in metres. Wide is stable, and catches on things. */
   reach: number;
-  /** Mass of one axle. */
+  /** kg, for one axle. */
   mass: number;
-  /** Hinge friction: how quickly the wheels spin down. */
+  /** Spring rate at each wheel, N/m: how hard the axle resists bending. */
+  stiffness: number;
+  /** Damping ratio, 0 (rings like a bell) to 1 (dead). */
+  damping: number;
+  /** How far a wheel can move up before the axle will bend no further, in metres. */
+  travel: number;
+  /** 0 (rigid) to 1 (wet noodle): wobble at speed, sloppy steering, wheels splaying under load. */
+  flex: number;
+  /** Bearing friction, added to the wheels' rolling resistance. */
   drag: number;
-  color: number;
-}
-export interface WheelStats {
-  model?: PartModel;
+  /** Half thickness in metres, for looks and for what it snags on. */
   radius: number;
+}
+
+export interface WheelStats {
+  material: Material;
+  model?: PartModel;
+  /** metres */
+  radius: number;
+  /** metres */
   width: number;
+  /** kg, each. */
+  mass: number;
+  /** Friction against the ground. Under about 0.5 it slides and spins out; over 1 it bites, and can trip the vehicle over. */
+  grip: number;
+  /** 0 (lands dead) to 1 (space hopper). */
+  bounce: number;
+  /** Rolling resistance: the fraction of its load that holds it back. */
+  roll: number;
+  /** How far the tyre itself squashes, in metres. 0 for rigid wheels. */
+  squish: number;
+  /** Tyre spring rate, N/m. Leave out for rigid wheels. */
+  firmness?: number;
+  /** Not round: [number of flat spots or lobes per turn, depth as a fraction of the radius]. */
+  lumps?: [number, number];
+  /** Where the mass is: 0.5 for a solid disc, 1 for a hoop. Hoops take longer to spin up. */
+  hoop: number;
+}
+
+export interface SeatStats {
+  material: Material;
+  half: Half;
+  mass: number;
+  restitution: number;
+}
+
+export interface JunkStats {
+  material: Material;
+  model?: PartModel;
+  /** Half extents in metres. A ball uses the first number as its radius. */
+  half: Half;
+  shape?: 'box' | 'ball';
   mass: number;
   friction: number;
-  bounce: number;
-  color: number;
-}
-export interface SeatStats {
-  mass: number;
-  color: number;
-}
-export interface JunkStats {
-  model?: PartModel;
-  /** Half extents in metres. */
-  half: [number, number, number];
-  mass: number;
-  color: number;
+  restitution: number;
+  /** Extra air drag area in square metres, for things that catch the wind. Default: half its frontal area. */
+  dragArea?: number;
 }
 
 type Part<K extends PartKind, S> = PartInfo & { kind: K; stats: S };
 
+const frame = (id: PartId, name: string, stats: FrameStats): Part<'frame', FrameStats> => ({ id, kind: 'frame', name, stats });
+const axle = (id: PartId, name: string, stats: AxleStats): Part<'axle', AxleStats> => ({ id, kind: 'axle', name, stats });
+const wheel = (id: PartId, name: string, stats: WheelStats): Part<'wheel', WheelStats> => ({ id, kind: 'wheel', name, stats });
+const seat = (id: PartId, name: string, stats: SeatStats): Part<'seat', SeatStats> => ({ id, kind: 'seat', name, stats });
+const junk = (id: PartId, name: string, stats: JunkStats): Part<'junk', JunkStats> => ({ id, kind: 'junk', name, stats });
+
+// ---------------------------------------------------------------- frames
+// Heavy frames punch through the air and roll for ever, but flatten soft
+// axles. Light ones are held back by the wind. Long ones are stable, short
+// wide ones twitchy. Thin ones barely have any drag at all.
+
 export const FRAMES: ReadonlyArray<Part<'frame', FrameStats>> = [
-  { id: 'cardboard-box', kind: 'frame', name: 'Cardboard Box', stats: { half: [0.5, 0.3, 0.7], mass: 8, color: 0xc9a06a, model: { name: 'frames/cardboard-box' } } },
-  { id: 'fridge', kind: 'frame', name: 'Refrigerator', stats: { half: [0.45, 0.4, 1.0], mass: 60, color: 0xe8eef2, model: { name: 'frames/fridge', rotation: [Math.PI / 2, 0, 0] } } },
-  { id: 'twin-bed-frame', kind: 'frame', name: 'Twin Bed Frame', stats: { half: [0.55, 0.15, 1.1], mass: 25, color: 0x8a5a3c, model: { name: 'frames/bed-single' } } },
+  frame('cardboard-box', 'Cardboard Box', { material: 'cardboard',
+    model: { name: 'frames/cardboard-box' },
+    half: [0.45, 0.28, 0.6], mass: 4, friction: 0.8, restitution: 0.1, cd: 1.05,
+  }),
+  frame('fridge', 'Refrigerator', { material: 'metal',
+    model: { name: 'frames/fridge', rotation: [Math.PI / 2, 0, 0] },
+    half: [0.42, 0.38, 0.95], mass: 62, friction: 0.35, restitution: 0.15, cd: 0.95,
+  }),
+  frame('twin-bed-frame', 'Twin Bed Frame', { material: 'wood',
+    model: { name: 'frames/bed-single' },
+    half: [0.52, 0.17, 1.05], mass: 28, friction: 0.7, restitution: 0.4, cd: 0.7,
+  }),
+  frame('bathtub', 'Bathtub', { material: 'ceramic',
+    model: { name: 'frames/bathtub', rotation: [0, Math.PI / 2, 0] },
+    half: [0.4, 0.26, 0.85], mass: 85, friction: 0.25, restitution: 0.1, cd: 0.8, comY: -0.35,
+  }),
+  frame('pallet', 'Shipping Pallet', { material: 'wood',
+    model: { name: 'frames/pallet' },
+    half: [0.5, 0.07, 0.6], mass: 16, friction: 0.7, restitution: 0.2, cd: 0.6,
+  }),
+  frame('shopping-cart', 'Shopping Cart', { material: 'metal',
+    half: [0.3, 0.3, 0.48], mass: 18, friction: 0.4, restitution: 0.3, cd: 0.45, comY: -0.2, axleAt: 0.85,
+  }),
+  frame('old-door', 'Old Door', { material: 'wood',
+    half: [0.42, 0.035, 1.0], mass: 20, friction: 0.5, restitution: 0.2, cd: 0.5, axleAt: 0.8,
+  }),
+  frame('couch', 'Couch', { material: 'soft',
+    half: [0.85, 0.35, 0.45], mass: 38, friction: 0.9, restitution: 0.45, cd: 1.1, comY: -0.25, seatAt: 0.1,
+  }),
 ];
+
+// ---------------------------------------------------------------- axles
+// The axle is the suspension. Stiff ones are fast and steady but pass every
+// bump straight on; bendy ones soak up landings and wobble at speed.
 
 export const AXLES: ReadonlyArray<Part<'axle', AxleStats>> = [
-  { id: 'rolling-pin', kind: 'axle', name: 'Rolling Pin', stats: { reach: 0.04, mass: 1.2, drag: 0.1, color: 0xd9b382, model: { name: 'axles/rolling-pin' } } },
-  { id: 'broom', kind: 'axle', name: 'Broom', stats: { reach: 0.3, mass: 0.8, drag: 0.2, color: 0xc2a15a } },
-  { id: 'hockey-stick', kind: 'axle', name: 'Hockey Stick', stats: { reach: 0.2, mass: 0.6, drag: 0.15, color: 0x2e4057 } },
-  { id: 'baseball-bat', kind: 'axle', name: 'Baseball Bat', stats: { reach: 0.16, mass: 0.9, drag: 0.12, color: 0xb5651d } },
-  { id: 'pool-noodle', kind: 'axle', name: 'Pool Noodle', stats: { reach: 0.12, mass: 0.2, drag: 0.35, color: 0x39d98a } },
+  axle('rolling-pin', 'Rolling Pin', { material: 'wood',
+    model: { name: 'axles/rolling-pin' },
+    reach: 0.04, mass: 1.2, stiffness: 9000, damping: 0.5, travel: 0.06, flex: 0.05, drag: 0.003, radius: 0.04,
+  }),
+  axle('broom', 'Broom', { material: 'wood',
+    reach: 0.3, mass: 0.8, stiffness: 3500, damping: 0.35, travel: 0.12, flex: 0.45, drag: 0.012, radius: 0.02,
+  }),
+  axle('hockey-stick', 'Hockey Stick', { material: 'plastic',
+    reach: 0.2, mass: 0.6, stiffness: 5000, damping: 0.22, travel: 0.11, flex: 0.3, drag: 0.009, radius: 0.02,
+  }),
+  axle('baseball-bat', 'Baseball Bat', { material: 'wood',
+    reach: 0.12, mass: 1.0, stiffness: 7000, damping: 0.45, travel: 0.08, flex: 0.1, drag: 0.008, radius: 0.03,
+  }),
+  axle('pool-noodle', 'Pool Noodle', { material: 'soft',
+    reach: 0.1, mass: 0.15, stiffness: 1200, damping: 0.6, travel: 0.18, flex: 1, drag: 0.02, radius: 0.045,
+  }),
+  axle('crowbar', 'Crowbar', { material: 'metal',
+    reach: 0.08, mass: 4, stiffness: 16000, damping: 0.3, travel: 0.04, flex: 0, drag: 0.014, radius: 0.016,
+  }),
 ];
+
+// ---------------------------------------------------------------- wheels
 
 export const WHEELS: ReadonlyArray<Part<'wheel', WheelStats>> = [
-  { id: 'bike-tire', kind: 'wheel', name: 'Bike Tire', stats: { radius: 0.34, width: 0.06, mass: 1.5, friction: 1.1, bounce: 0.3, color: 0x2b2b2b, model: { name: 'kenney-toy-car-kit/wheel-large' } } },
-  { id: 'pizza-pan', kind: 'wheel', name: 'Pizza Pan', stats: { radius: 0.22, width: 0.03, mass: 0.8, friction: 0.5, bounce: 0.1, color: 0xb8bcc4 } },
-  { id: 'toilet-seat', kind: 'wheel', name: 'Toilet Seat', stats: { radius: 0.24, width: 0.08, mass: 2.0, friction: 0.7, bounce: 0.15, color: 0xf6f3ea } },
+  wheel('bike-tire', 'Bike Tire', { material: 'rubber',
+    radius: 0.33, width: 0.05, mass: 1.6, grip: 1.0, bounce: 0.5, roll: 0.012, squish: 0.03, firmness: 25000, hoop: 0.95,
+  }),
+  wheel('pizza-pan', 'Pizza Pan', { material: 'metal',
+    radius: 0.2, width: 0.02, mass: 0.7, grip: 0.3, bounce: 0.05, roll: 0.02, squish: 0, hoop: 0.5,
+  }),
+  wheel('toilet-seat', 'Toilet Seat', { material: 'plastic',
+    radius: 0.23, width: 0.05, mass: 2.2, grip: 0.6, bounce: 0.1, roll: 0.035, squish: 0, lumps: [2, 0.12], hoop: 0.9,
+  }),
+  wheel('toy-wheel-small', 'Toy Wheel (Small)', { material: 'rubber',
+    model: { name: 'kenney-toy-car-kit/wheel-small' },
+    radius: 0.13, width: 0.12, mass: 0.5, grip: 0.85, bounce: 0.25, roll: 0.03, squish: 0.01, firmness: 60000, hoop: 0.6,
+  }),
+  wheel('toy-wheel-medium', 'Toy Wheel (Medium)', { material: 'rubber',
+    model: { name: 'kenney-toy-car-kit/wheel-medium' },
+    radius: 0.16, width: 0.16, mass: 0.8, grip: 0.9, bounce: 0.25, roll: 0.024, squish: 0.012, firmness: 55000, hoop: 0.6,
+  }),
+  wheel('toy-wheel-large', 'Toy Wheel (Large)', { material: 'rubber',
+    model: { name: 'kenney-toy-car-kit/wheel-large' },
+    radius: 0.19, width: 0.18, mass: 1.2, grip: 0.95, bounce: 0.3, roll: 0.02, squish: 0.015, firmness: 50000, hoop: 0.6,
+  }),
+  wheel('stop-sign', 'Stop Sign', { material: 'metal',
+    radius: 0.3, width: 0.02, mass: 1.4, grip: 0.45, bounce: 0.05, roll: 0.028, squish: 0, lumps: [8, 0.076], hoop: 0.5,
+  }),
+  wheel('inner-tube', 'Inner Tube', { material: 'rubber',
+    radius: 0.28, width: 0.14, mass: 0.9, grip: 1.2, bounce: 0.9, roll: 0.04, squish: 0.08, firmness: 5000, hoop: 0.9,
+  }),
+  wheel('vinyl-record', 'Vinyl Record', { material: 'plastic',
+    radius: 0.15, width: 0.012, mass: 0.15, grip: 0.35, bounce: 0.02, roll: 0.016, squish: 0, hoop: 0.5,
+  }),
+  wheel('cheese-wheel', 'Wheel of Cheese', { material: 'soft',
+    radius: 0.21, width: 0.12, mass: 6, grip: 0.8, bounce: 0.15, roll: 0.045, squish: 0.01, firmness: 40000, hoop: 0.5,
+  }),
 ];
+
+// ---------------------------------------------------------------- seats
+// Seats ride on top of the frame, so a heavy or tall one lifts the centre of
+// mass and makes the vehicle easier to tip.
 
 export const SEATS: ReadonlyArray<Part<'seat', SeatStats>> = [
-  { id: 'lawn-chair', kind: 'seat', name: 'Lawn Chair', stats: { mass: 3, color: 0x3fa7d6 } },
-  { id: 'bucket', kind: 'seat', name: 'Upturned Bucket', stats: { mass: 1, color: 0xe4572e } },
+  seat('lawn-chair', 'Lawn Chair', { material: 'plastic', half: [0.25, 0.3, 0.25], mass: 2.5, restitution: 0.3 }),
+  seat('bucket', 'Upturned Bucket', { material: 'plastic', half: [0.16, 0.18, 0.16], mass: 0.8, restitution: 0.5 }),
+  seat('toilet', 'Toilet', { material: 'ceramic', half: [0.2, 0.35, 0.3], mass: 22, restitution: 0.1 }),
+  seat('bean-bag', 'Bean Bag', { material: 'soft', half: [0.32, 0.2, 0.32], mass: 5, restitution: 0 }),
+  seat('bar-stool', 'Bar Stool', { material: 'metal', half: [0.17, 0.4, 0.17], mass: 6, restitution: 0.3 }),
 ];
 
+// ---------------------------------------------------------------- junk
+// Glue-on ballast. Where it goes matters: weight low and central is steady,
+// weight high tips over, weight to one side pulls the vehicle that way.
+
 export const JUNK: ReadonlyArray<Part<'junk', JunkStats>> = [
-  { id: 'anvil', kind: 'junk', name: 'Anvil', stats: { half: [0.15, 0.12, 0.25], mass: 40, color: 0x4a4e57 } },
-  { id: 'bowling-ball', kind: 'junk', name: 'Bowling Ball', stats: { half: [0.11, 0.11, 0.11], mass: 7, color: 0x6a2c91 } },
-  { id: 'cinder-block', kind: 'junk', name: 'Cinder Block', stats: { half: [0.1, 0.1, 0.2], mass: 14, color: 0x9a9a94 } },
-  { id: 'traffic-cone', kind: 'junk', name: 'Traffic Cone', stats: { half: [0.14, 0.25, 0.14], mass: 2, color: 0xff7a1a, model: { name: 'kenney-toy-car-kit/item-cone' } } },
+  junk('anvil', 'Anvil', { material: 'metal', half: [0.12, 0.11, 0.24], mass: 45, friction: 0.5, restitution: 0.05 }),
+  junk('bowling-ball', 'Bowling Ball', { material: 'plastic', half: [0.11, 0.11, 0.11], shape: 'ball', mass: 7, friction: 0.3, restitution: 0.3 }),
+  junk('cinder-block', 'Cinder Block', { material: 'ceramic', half: [0.1, 0.1, 0.2], mass: 14, friction: 0.9, restitution: 0.05 }),
+  junk('traffic-cone', 'Traffic Cone', { material: 'plastic',
+    model: { name: 'kenney-toy-car-kit/item-cone' },
+    half: [0.14, 0.25, 0.14], mass: 2, friction: 0.7, restitution: 0.5,
+  }),
+  junk('microwave', 'Microwave', { material: 'metal', half: [0.24, 0.15, 0.18], mass: 13, friction: 0.5, restitution: 0.15 }),
+  junk('watermelon', 'Watermelon', { material: 'soft', half: [0.14, 0.14, 0.14], shape: 'ball', mass: 8, friction: 0.5, restitution: 0.2 }),
+  junk('garden-gnome', 'Garden Gnome', { material: 'ceramic', half: [0.1, 0.2, 0.1], mass: 4, friction: 0.6, restitution: 0.2 }),
+  junk('car-battery', 'Car Battery', { material: 'plastic', half: [0.13, 0.1, 0.09], mass: 18, friction: 0.6, restitution: 0.05 }),
+  junk('crt-tv', 'Old TV', { material: 'plastic', half: [0.22, 0.2, 0.22], mass: 20, friction: 0.5, restitution: 0.1 }),
+  junk('dumbbell', 'Dumbbell', { material: 'metal', half: [0.2, 0.07, 0.07], mass: 10, friction: 0.6, restitution: 0.1 }),
+  junk('rubber-duck', 'Rubber Duck', { material: 'rubber', half: [0.1, 0.1, 0.12], mass: 0.3, friction: 0.9, restitution: 0.8 }),
+  junk('toaster', 'Toaster', { material: 'metal', half: [0.13, 0.1, 0.08], mass: 1.5, friction: 0.4, restitution: 0.2 }),
+  junk('patio-umbrella', 'Patio Umbrella', { material: 'soft', half: [0.45, 0.4, 0.45], mass: 4, friction: 0.6, restitution: 0.3, dragArea: 0.75 }),
 ];
 
 const ALL: ReadonlyArray<PartInfo> = [...FRAMES, ...AXLES, ...WHEELS, ...SEATS, ...JUNK];
 const BY_ID = new Map<PartId, PartInfo>(ALL.map((part) => [part.id, part]));
 const publicInfo = ({ id, kind, name }: PartInfo): PartInfo => ({ id, kind, name });
 
-export const frameStats = (id: PartId): FrameStats | undefined => FRAMES.find((p) => p.id === id)?.stats;
-export const axleStats = (id: PartId): AxleStats | undefined => AXLES.find((p) => p.id === id)?.stats;
-export const wheelStats = (id: PartId): WheelStats | undefined => WHEELS.find((p) => p.id === id)?.stats;
-export const junkStats = (id: PartId): JunkStats | undefined => JUNK.find((p) => p.id === id)?.stats;
-export const seatStats = (id: PartId): SeatStats | undefined => SEATS.find((p) => p.id === id)?.stats;
+const statsOf = <S>(list: ReadonlyArray<PartInfo & { stats: S }>): ((id: PartId) => S | undefined) => {
+  const map = new Map(list.map((part) => [part.id, part.stats]));
+  return (id) => map.get(id);
+};
+export const frameStats = statsOf(FRAMES);
+export const axleStats = statsOf(AXLES);
+export const wheelStats = statsOf(WHEELS);
+export const seatStats = statsOf(SEATS);
+export const junkStats = statsOf(JUNK);
+export const kindOf = (id: PartId): PartKind | undefined => BY_ID.get(id)?.kind;
 
-/** How many of each kind land in the pile. */
-const DUMP_SIZE = { frames: 6, axles: 5, wheels: 6, seats: 3, junk: 8 };
+/** How many of each kind land in the pile. Fewer than exist, so every dump forces different choices. */
+const DUMP_SIZE = { frames: 6, axles: 4, wheels: 6, seats: 3, junk: 8 };
 
 export const catalogue: PartCatalogue = {
   parts: (kind) => ALL.filter((part) => part.kind === kind).map(publicInfo),
