@@ -381,8 +381,8 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   /** Watching the truck back in, from beside the bay. */
   function dumpShot(): CameraShot {
     const aspect = camera.aspect || 9 / 16;
-    const back = THREE.MathUtils.clamp(0.8 / aspect, 1, 2.2);
-    const target = new THREE.Vector3(0, 1.2, BAY.front + 0.9);
+    const back = THREE.MathUtils.clamp(0.95 / aspect, 1, 2.4);
+    const target = new THREE.Vector3(0, 1.2, BAY.front + 1.6);
     const position = target.clone().add(new THREE.Vector3(8.2, 6.6, 6.2).multiplyScalar(back));
     return { position: position.add(ORIGIN), target: target.add(ORIGIN), fov: STAGE_FOV };
   }

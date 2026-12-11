@@ -20,7 +20,7 @@ Every area currently contains a small **placeholder** that proves the loop works
 | Foundation | `src/core`, `src/main.ts`, `index.html`, `src/style.css`, build config | | | Loop, physics world, renderer, state flow, events, rng, settings, build format, model loading |
 | Vehicle and parts | `src/vehicle` | `createVehicleModule` | `VehicleModule`, `Vehicle`, `PartCatalogue` | **Built.** 17 frames, 6 axles, 10 wheels, 5 seats, 25 junk items (12 of them useless rubbish) and 7 side planks ("wings") with hidden stats. One heavy rigid body; any number of wheels, each with its own spring, damper, grip and spin (see the top of `src/vehicle/vehicle.ts`) |
 | Track and gadgets | `src/track` | `createTrackModule` | `TrackModule`, `Track` | Built: seeded infinite hill, 13 gadgets, scenery. See "The track" below |
-| Build screen, HUD, menus | `src/ui` | `createUi` | `UiModule` | Built: menu, settings, the dumpster build yard (`build/yard.ts`), start pins and countdown, run HUD, results. Asks for the leaderboard with `leaderboard:open` |
+| Build screen, HUD, menus | `src/ui` | `createUi` | `UiModule` | Built: menu, settings, the dump truck build yard (`build/yard.ts`), start pins and countdown, run HUD, results. Asks for the leaderboard with `leaderboard:open` |
 | Cameras | `src/camera` | `createCameraRig` | `CameraRig` | Built: follow, director (cuts between side, trackside, drone and head-on shots) and free fly; holds a stage shot for the menu and build yard |
 | Nudge ("god finger flick") | `src/nudge` | `createNudgeController` | `NudgeController` | Built: HUD button or a swipe on the 3D view; a giant finger flicks the vehicle, the push lands when it connects |
 | Audio | `src/audio` | `createAudio` | `AudioModule` | Built: chiptune music per screen, synthesised effects for every event, and a speaker button (`#audio-controls`) for mute and volumes. See below |
@@ -57,7 +57,9 @@ Core owns the build session and the run (`ctx.game.build`, `ctx.game.run`); the 
 
 ### The build screen
 
-The player drags a frame from the dumped pile onto the turntable, then an axle, then wheels one at a time (any mix), optionally a seat, then long-presses loose junk and drags it onto the vehicle, where it glues at the spot and angle it touches. Dragging elsewhere turns the vehicle; pinch or the mouse wheel zooms. The yard measures parts from `createPartPreview` and finds glue spots by raycasting `createBuildPreview`, so it never needs a part's stats. Until all four wheels are on it shows axles and wheels from the loose part previews at estimated positions; after that `createBuildPreview` draws the real thing.
+A dump truck backs up to the pile bay and tips the round's parts into one heap. The heap is real physics (Rapier bodies in the shared world, parked far from any track, fenced in by invisible walls), so parts bury each other and the player digs: any item comes up with a plain drag, and dropped anywhere in the bay it simply falls there. Dropped on the turntable a frame goes on, then an axle, then wheels one at a time (any mix), optionally a seat. Once the four corners are on, more wheels can be dropped anywhere along either side (`mountExtraWheel`), plank wings go on the sides (`mountWing`), and loose junk glues at the spot and angle it touches. Wheels, wings and junk hop back into the pile after use, so each can be used again. Unstick takes the last of those off. Dragging elsewhere turns the vehicle; pinch or the mouse wheel zooms.
+
+The yard measures parts from `createPartPreview` and finds glue spots by raycasting `createBuildPreview`, so it never needs a part's stats. Until all four wheels are on it shows axles and wheels from the loose part previews at estimated positions; after that `createBuildPreview` draws the real thing. The overview camera is fitted (`build/framing.ts`) so the whole yard sits between the top and bottom HUD bars; nothing in the pile can end up under a button.
 
 ## Events
 
