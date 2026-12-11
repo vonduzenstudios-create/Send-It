@@ -1,0 +1,713 @@
+/**
+ * The physics vehicle.
+ *
+ * One heavy rigid body carries the frame, the seat, both axles, the wheels
+ * and every piece of glued-on junk, each as its own collider with its own
+ * real-world mass. Rapier works out the total mass, the centre of mass and
+ * the rotational inertia from those, so where junk is stuck changes how the
+ * vehicle balances, pitches and rolls.
+ *
+ * The wheels are not separate bodies on joints (light wheels jointed to a
+ * heavy fridge make a solver jitter and bounce like a toy). Instead each
+ * wheel is simulated directly, every physics step:
+ *
+ *   1. Suspension. A wheel-shaped probe is swept down from the axle to find
+ *      the ground. How far the wheel is pushed up gives a spring force (the
+ *      axle bending, in series with the tyre squashing) and a damper force,
+ *      with a dead, non-bouncy bump stop once the axle can bend no further.
+ *   2. Tyre. At the contact patch the wheel resists sliding sideways and
+ *      rolls freely forwards, limited by grip times the load it carries, so
+ *      a lightly loaded or slippery wheel lets go first. Rolling resistance
+ *      and bearing drag hold it back, and bring it to a true standstill.
+ *      Each wheel has its own spin, so heavy wheels take effort to spin up.
+ *   3. Air. Drag grows with the square of speed and with frontal area, so
+ *      heavy, slim vehicles keep their speed and light, boxy ones do not.
+ *
+ * When the vehicle is on its side or roof the wheels, axles, seat and junk
+ * are still solid: it tumbles on their colliders.
+ *
+ * Everything is a pure function of the build and the physics state: no
+ * randomness beyond `build.seed`, so a run replays exactly.
+ *
+ * For the later durability minigame nothing here breaks, but the pieces are
+ * separate colliders with known mass, so a piece can be removed from the
+ * body and respawned as its own rigid body when breakage is built.
+ */
+import RAPIER from '@dimforge/rapier3d-compat';
+import * as THREE from 'three';
+import { disposeObject } from '../core/assets';
+import type { BodyTag, GameContext, SpawnPoint, Vec3, Vehicle, VehicleBuild } from '../core/contracts';
+import type { Unsubscribe } from '../core/events';
+import { createRng } from '../core/rng';
+import { junkStats } from './catalogue';
+import type { Material } from './catalogue';
+import { layoutFor } from './layout';
+import type { WheelMount } from './layout';
+import { addRunningGear, bodyVisual, poseRunningGear } from './visuals';
+
+const GRAVITY = 9.81;
+const AIR_DENSITY = 1.2;
+/** Drag area of the bare running gear (axles, wheels) in square metres. */
+const BASE_DRAG_AREA = 0.06;
+/** Rapier cylinders and capsules stand along Y; wheels and axles lie along X. */
+const ALONG_X = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.PI / 2);
+/** The wheel colliders used for tumbling are a little smaller than the wheel, so a rolling wheel never scrapes on its own collider. */
+const HUB_SCALE = 0.86;
+/** Friction of the surface the grip numbers were tuned on. */
+const REFERENCE_SURFACE_FRICTION = 0.9;
+/** A contact this many times the vehicle's weight is a full-strength impact. */
+const IMPACT_FULL = 6;
+const IMPACT_GAP = 0.12;
+/** Passes over the wheels when solving their forces together. */
+const SOLVER_PASSES = 8;
+/**
+ * How far ahead the spring force looks within a step: 0 is explicit (lively, unstable when stiff),
+ * 1 fully implicit (always stable, but soaks up bounce the tyres are meant to have).
+ */
+const SPRING_IMPLICITNESS = 0.6;
+
+/** One direction a wheel can push the vehicle in: along the ground normal, forwards, or sideways. */
+interface ContactAxis {
+  dir: THREE.Vector3;
+  /** Lever arm: (patch - centre of mass) x dir. */
+  arm: THREE.Vector3;
+  /** Change in spin of the body per unit of impulse. */
+  turn: THREE.Vector3;
+  /** 1 / (how heavy the vehicle feels to a push here). */
+  invMass: number;
+  groundSpeed: number;
+  /** Impulse applied so far this step, N s. */
+  impulse: number;
+}
+
+/** A wheel's contact with the ground for the current step. */
+interface WheelContact {
+  n: THREE.Vector3;
+  f: THREE.Vector3;
+  s: THREE.Vector3;
+  patch: THREE.Vector3;
+  groundVelocity: THREE.Vector3;
+  /** Set when the wheel stands on something that can be pushed. */
+  ground: RAPIER.RigidBody | null;
+  /** Grip multiplier of the surface. */
+  surface: number;
+  /** False when the wheel has no forward direction on this surface (it is pointing straight into it). */
+  rolls: boolean;
+  bias: number;
+  softness: number;
+  spin: number;
+  drive: number;
+  resist: number;
+  rollSpeed: number;
+  axes: [ContactAxis, ContactAxis, ContactAxis];
+}
+
+function createContact(): WheelContact {
+  const axis = (dir: THREE.Vector3): ContactAxis => ({ dir, arm: new THREE.Vector3(), turn: new THREE.Vector3(), invMass: 0, groundSpeed: 0, impulse: 0 });
+  const n = new THREE.Vector3();
+  const f = new THREE.Vector3();
+  const s = new THREE.Vector3();
+  return {
+    n, f, s,
+    patch: new THREE.Vector3(),
+    groundVelocity: new THREE.Vector3(),
+    ground: null,
+    surface: 1,
+    rolls: true,
+    bias: 0,
+    softness: 0,
+    spin: 0,
+    drive: 0,
+    resist: 0,
+    rollSpeed: 2,
+    axes: [axis(n), axis(f), axis(s)],
+  };
+}
+
+interface WheelState {
+  contact: WheelContact;
+  /** Sideways stiffness of the tyre and axle together, per radian of slip angle, as a multiple of load. */
+  cornering: number;
+  mount: WheelMount;
+  shape: RAPIER.Cylinder;
+  hub: RAPIER.Collider;
+  /** Spring rate (N/m), damping (N s/m) and total travel (m) at this wheel. */
+  stiffness: number;
+  damping: number;
+  travel: number;
+  /** Moment of inertia around the spin axis. */
+  inertia: number;
+  /** Rolling resistance plus bearing drag, as a fraction of load. */
+  resistance: number;
+  /** Built-in misalignment, radians. */
+  toe: number;
+  wobblePhase: number;
+  /** rad/s, positive rolling forwards. */
+  spin: number;
+  angle: number;
+  /** How far the wheel is pushed up from full extension, metres. */
+  compression: number;
+  grounded: boolean;
+  load: number;
+  hubY: number;
+}
+
+const _q = new THREE.Quaternion();
+const _up = new THREE.Vector3();
+const _fwd = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _top = new THREE.Vector3();
+const _r = new THREE.Vector3();
+const _v = new THREE.Vector3();
+const _w = new THREE.Vector3();
+const _tmp = new THREE.Vector3();
+const _impulse = new THREE.Vector3();
+const _linear = new THREE.Vector3();
+const _angular = new THREE.Vector3();
+const _com = new THREE.Vector3();
+const _patch = new THREE.Vector3();
+const _v0 = new THREE.Vector3();
+const _shapeRot = new THREE.Quaternion();
+const _ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
+const invInertia = new Float64Array(6);
+
+/** out = (inverse inertia) * c, with the symmetric matrix given as m11 m12 m13 m22 m23 m33. */
+function applyInverseInertia(e: ArrayLike<number>, c: THREE.Vector3, out: THREE.Vector3): void {
+  out.set(e[0]! * c.x + e[1]! * c.y + e[2]! * c.z, e[1]! * c.x + e[3]! * c.y + e[4]! * c.z, e[2]! * c.x + e[4]! * c.y + e[5]! * c.z);
+}
+
+/** Speed of the contact patch along one of its directions, relative to the ground, with every push so far included. */
+const speedAlong = (axis: ContactAxis): number => _v.dot(axis.dir) + _w.dot(axis.arm) - axis.groundSpeed;
+
+/** Adds an impulse along a contact direction and updates the working velocities. */
+function push(axis: ContactAxis, impulse: number, invMass: number): void {
+  axis.impulse += impulse;
+  _v.addScaledVector(axis.dir, impulse * invMass);
+  _w.addScaledVector(axis.turn, impulse);
+}
+
+export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoint): Vehicle {
+  const layout = layoutFor(build);
+  // A vehicle may be missing wheels (a corner left empty), but not all of them.
+  if (!layout || !layout.axle || layout.wheels.length === 0) {
+    throw new Error(`Unknown parts in build: ${build.frame}, ${build.axle}, ${build.wheels}`);
+  }
+  const { world } = ctx.physics;
+  const { frame, axle, seat } = layout;
+  const [hx, hy, hz] = frame.half;
+  const rng = createRng(build.seed).fork('vehicle');
+
+  // ------------------------------------------------------------ mass budget
+  let totalMass = frame.mass + axle.mass * 2 + (seat?.mass ?? 0);
+  let dragArea = BASE_DRAG_AREA + frame.cd * (hx * 2) * (hy * 2);
+  if (seat) dragArea += 0.5 * (seat.half[0] * 2) * (seat.half[1] * 2);
+  for (const mount of layout.wheels) totalMass += mount.wheel.mass;
+  for (const attachment of build.attachments) {
+    const junk = junkStats(attachment.part);
+    if (!junk) continue;
+    totalMass += junk.mass;
+    dragArea += junk.dragArea ?? 0.5 * (junk.half[0] * 2) * (junk.half[1] * 2);
+  }
+  /** The share of the vehicle one corner carries. */
+  const cornerMass = totalMass / 4;
+  /** The bump stop, once an axle can bend no further: stiff, and damped so it gives nothing back. */
+  const bumpStiffness = totalMass * 1500;
+  const bumpDamping = 2 * Math.sqrt(bumpStiffness * cornerMass);
+
+  // ------------------------------------------------------------ suspension set-up
+  const wheelSetups = layout.wheels.map((mount) => {
+    const { wheel } = mount;
+    // Axle bending and tyre squashing are two springs in a row.
+    const series = wheel.firmness ? 1 / (1 / axle.stiffness + 1 / wheel.firmness) : axle.stiffness;
+    const stiffness = series;
+    const travel = mount.travel;
+    // Bouncy tyres give energy back; everything else is fairly dead, like real heavy junk.
+    const ratio = 0.15 + axle.damping * (1.1 - 0.7 * wheel.bounce);
+    const damping = 2 * ratio * Math.sqrt(stiffness * cornerMass);
+    return { stiffness, travel, damping };
+  });
+
+  // ------------------------------------------------------------ pose on the start line
+  const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), at.pitch);
+  const normal = new THREE.Vector3(0, 1, 0).applyQuaternion(tilt);
+  // Sit at the height where the springs already carry the weight, so it does not drop or hop when released.
+  let rideHeight = 0;
+  layout.wheels.forEach((mount, i) => {
+    const setup = wheelSetups[i]!;
+    const sag = Math.min(setup.travel, (cornerMass * GRAVITY * Math.cos(at.pitch)) / setup.stiffness);
+    rideHeight = Math.max(rideHeight, mount.wheel.radius - mount.y - sag);
+  });
+  const centre = new THREE.Vector3(at.position.x, at.position.y, at.position.z).addScaledVector(normal, rideHeight + 0.005);
+
+  // ------------------------------------------------------------ body and colliders
+  const chassis = world.createRigidBody(
+    RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(centre.x, centre.y, centre.z)
+      .setRotation(tilt)
+      .setAngularDamping(0.05)
+      .setCcdEnabled(true)
+      .setCanSleep(false),
+  );
+  const colliders: RAPIER.Collider[] = [];
+  const forceThreshold = totalMass * GRAVITY * 1.5;
+  /** What each collider is made of, so an impact can say what got hit. */
+  const materials = new Map<number, Material>();
+  const add = (desc: RAPIER.ColliderDesc, material: Material): RAPIER.Collider => {
+    const collider = world.createCollider(desc.setContactForceEventThreshold(forceThreshold), chassis);
+    colliders.push(collider);
+    materials.set(collider.handle, material);
+    return collider;
+  };
+
+  // Frame: a box, with its mass centre moved if the part says so (a bathtub is bottom-heavy).
+  add(
+    RAPIER.ColliderDesc.cuboid(hx, hy, hz)
+      .setMassProperties(
+        frame.mass,
+        { x: 0, y: (frame.comY ?? 0) * hy, z: 0 },
+        { x: (frame.mass / 3) * (hy * hy + hz * hz), y: (frame.mass / 3) * (hx * hx + hz * hz), z: (frame.mass / 3) * (hx * hx + hy * hy) },
+        { x: 0, y: 0, z: 0, w: 1 },
+      )
+      .setFriction(frame.friction)
+      .setRestitution(frame.restitution),
+    frame.material,
+  );
+  if (seat) {
+    add(
+      RAPIER.ColliderDesc.cuboid(seat.half[0], seat.half[1], seat.half[2])
+        .setTranslation(...layout.seatPosition)
+        .setMass(seat.mass)
+        .setFriction(0.6)
+        .setRestitution(seat.restitution),
+      seat.material,
+    );
+  }
+  for (const z of layout.axleZ) {
+    add(
+      RAPIER.ColliderDesc.capsule(Math.max(0.01, layout.axleLength / 2 - axle.radius), axle.radius)
+        .setTranslation(0, layout.axleY + axle.travel / 2, z)
+        .setRotation(ALONG_X)
+        .setMass(axle.mass)
+        .setFriction(0.5)
+        .setRestitution(0.1),
+      axle.material,
+    );
+  }
+  // Glued junk: extra colliders on the same body, so their weight shifts the balance.
+  for (const attachment of build.attachments) {
+    const junk = junkStats(attachment.part);
+    if (!junk) continue;
+    const [px, py, pz] = attachment.position;
+    const rotation = new THREE.Quaternion().fromArray(attachment.rotation).normalize();
+    const shape = junk.shape === 'ball' ? RAPIER.ColliderDesc.ball(junk.half[0]) : RAPIER.ColliderDesc.cuboid(junk.half[0], junk.half[1], junk.half[2]);
+    add(shape.setTranslation(px, py, pz).setRotation(rotation).setMass(junk.mass).setFriction(junk.friction).setRestitution(junk.restitution), junk.material);
+  }
+
+  const wheels: WheelState[] = layout.wheels.map((mount, i) => {
+    const { wheel } = mount;
+    const setup = wheelSetups[i]!;
+    const tolerance = rng.fork(`wheel-${mount.index}`);
+    const hub = add(
+      RAPIER.ColliderDesc.cylinder(Math.max(wheel.width / 2, 0.01), wheel.radius * HUB_SCALE)
+        .setTranslation(mount.x, mount.y, mount.z)
+        .setRotation(ALONG_X)
+        .setMass(wheel.mass)
+        .setFriction(wheel.grip)
+        // A wheel is only as grippy as what it touches: it slides along a smooth wall.
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
+        .setRestitution(wheel.bounce * 0.5),
+      wheel.material,
+    );
+    return {
+      mount,
+      shape: new RAPIER.Cylinder(Math.max(wheel.width / 2, 0.02), wheel.radius),
+      hub,
+      contact: createContact(),
+      cornering: 10 * (1 - 0.65 * axle.flex),
+      ...setup,
+      inertia: Math.max(1e-4, wheel.hoop * wheel.mass * wheel.radius * wheel.radius),
+      resistance: wheel.roll + axle.drag + (wheel.lumps ? wheel.lumps[1] * 0.08 : 0),
+      // Nothing home-made is perfectly straight, and bendy axles hold alignment worse.
+      toe: tolerance.range(-1, 1) * 0.0004 * (1 + 3 * axle.flex),
+      wobblePhase: tolerance.range(0, Math.PI * 2),
+      spin: 0,
+      angle: 0,
+      compression: 0,
+      grounded: false,
+      load: 0,
+      hubY: mount.y,
+    };
+  });
+
+  // ------------------------------------------------------------ visuals
+  const root = new THREE.Group();
+  root.name = 'vehicle';
+  const body = bodyVisual(ctx.assets, layout, build.attachments);
+  const gear = addRunningGear(ctx.assets, body, layout);
+  root.add(body);
+  ctx.scene.add(root);
+
+  // ------------------------------------------------------------ state
+  const own = new Set(colliders.map((c) => c.handle));
+  /** How far each corner's wheel is pushed up, by mount index, for the visuals. */
+  const lifts = [0, 0, 0, 0];
+  const unsubscribes: Unsubscribe[] = [];
+  let held = false;
+  let airborne = false;
+  let airTime = 0;
+  /** Seconds with nothing touching, before we call it airborne (lumpy wheels skip for a frame or two). */
+  let looseFor = 0;
+  let sinceImpact = 1;
+  let pendingImpact = 0;
+  let pendingMaterial: Material = frame.material;
+
+  const bodyTouchingSomething = (): boolean => {
+    let touching = false;
+    for (const collider of colliders) {
+      world.contactPairsWith(collider, (other) => {
+        if (touching || own.has(other.handle)) return;
+        world.contactPair(collider, other, (manifold) => {
+          if (manifold.numContacts() > 0) touching = true;
+        });
+      });
+      if (touching) break;
+    }
+    return touching;
+  };
+
+  const reportImpact = (force: number, material: Material): void => {
+    const strength = Math.min(1, force / (totalMass * GRAVITY * IMPACT_FULL));
+    if (strength <= pendingImpact) return;
+    pendingImpact = strength;
+    pendingMaterial = material;
+  };
+
+  /**
+   * Suspension and tyre forces for every wheel. Returns how many wheels are on the ground.
+   *
+   * All the wheels push on the same body, so their forces are solved together,
+   * a few passes over the wheels each step, the way a physics engine solves
+   * contacts. Springs and dampers are solved implicitly (as "soft" contacts),
+   * which keeps a stiff axle under a heavy load rock steady instead of buzzing.
+   */
+  function stepWheels(dt: number): number {
+    const rotation = chassis.rotation();
+    _q.set(rotation.x, rotation.y, rotation.z, rotation.w);
+    _up.set(0, 1, 0).applyQuaternion(_q);
+    _fwd.set(0, 0, 1).applyQuaternion(_q);
+    _right.set(1, 0, 0).applyQuaternion(_q);
+    _shapeRot.copy(_q).multiply(ALONG_X);
+    const position = chassis.translation();
+    const linvel = chassis.linvel();
+    const angvel = chassis.angvel();
+    _v.set(linvel.x, linvel.y, linvel.z);
+    _v0.copy(_v);
+    _w.set(angvel.x, angvel.y, angvel.z);
+    const com = chassis.worldCom();
+    _com.set(com.x, com.y, com.z);
+    const mass = chassis.mass();
+    const invMass = 1 / mass;
+    // Copied at once: Rapier hands back a view of its own memory, which the sweeps below overwrite.
+    const inertiaView = chassis.effectiveWorldInvInertia().elements;
+    for (let k = 0; k < 6; k++) invInertia[k] = inertiaView[k]!;
+    const speed = _v.length();
+    const castDirection = { x: -_up.x, y: -_up.y, z: -_up.z };
+    const shimmy = axle.flex * 0.05 * Math.min(1, (speed / (8 + 22 * (1 - axle.flex))) ** 2);
+
+    // ---- find the ground under each wheel and set up its contact
+    let grounded = 0;
+    for (const wheel of wheels) {
+      const { mount, contact } = wheel;
+      const radius = mount.wheel.radius;
+      // Start above the highest the wheel can go, so a bottomed-out wheel is still found.
+      const margin = Math.min(radius * 0.5, 0.15);
+      _top.set(mount.x, mount.y + wheel.travel + margin, mount.z).applyQuaternion(_q);
+      _top.x += position.x;
+      _top.y += position.y;
+      _top.z += position.z;
+      const reach = wheel.travel + margin;
+      const hit = world.castShape(_top, _shapeRot, castDirection, wheel.shape, 0, reach, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, chassis);
+      // A ray straight down through the wheel's centre as well. It gives a dependable ground
+      // normal (the sweep's own is not, when a flat tread lands square on a flat surface), and
+      // it catches the ground on the rare step where the sweep misses it altogether.
+      _ray.origin.x = _top.x;
+      _ray.origin.y = _top.y;
+      _ray.origin.z = _top.z;
+      _ray.dir = castDirection;
+      const below = world.castRayAndGetNormal(_ray, reach + radius * 1.5, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, chassis);
+      wheel.grounded = false;
+      wheel.compression = 0;
+      wheel.load = 0;
+      contact.ground = null;
+      const n = contact.n;
+      let fall = Infinity; // how far the wheel can drop from the top of its travel before it touches
+      let under: RAPIER.Collider | null = null;
+      if (below && below.timeOfImpact > 0) {
+        n.set(below.normal.x, below.normal.y, below.normal.z);
+        const facing = n.dot(_up);
+        if (facing > 0.35) {
+          fall = below.timeOfImpact - radius / facing;
+          under = below.collider;
+        }
+      }
+      if (hit && hit.time_of_impact <= fall) {
+        fall = hit.time_of_impact;
+        under = hit.collider;
+        // Nothing flat under the centre (the wheel is on an edge or a bump): take the sweep's normal.
+        if (!below || below.timeOfImpact <= 0 || below.timeOfImpact - radius > fall + radius * 0.5) n.set(hit.normal1.x, hit.normal1.y, hit.normal1.z);
+      }
+      if (!under || fall >= reach) continue;
+      // Walls, and anything the wheel only brushes sideways, are left to the solid colliders.
+      if (n.dot(_up) < 0.35) continue;
+      const drop = reach - Math.max(fall, 0);
+      // A wheel that is not round sits lower when a flat spot is underneath.
+      const lumps = mount.wheel.lumps;
+      const dip = lumps ? (lumps[1] * radius * (1 - Math.cos(lumps[0] * wheel.angle))) / 2 : 0;
+      const compression = drop - dip;
+      if (compression <= 0) continue;
+      wheel.grounded = true;
+      wheel.compression = compression;
+      grounded++;
+
+      // The contact patch: straight below the middle of the wheel, along the ground normal.
+      // (The sweep's own contact point wanders across the width of the tread, which would rock the vehicle.)
+      _patch.set(mount.x, mount.y + drop, mount.z).applyQuaternion(_q);
+      _patch.x += position.x;
+      _patch.y += position.y;
+      _patch.z += position.z;
+      _patch.addScaledVector(n, -radius);
+      contact.patch.copy(_patch);
+      const r = _r.copy(_patch).sub(_com);
+
+      // Forward and sideways along the ground, with this wheel's misalignment and wobble.
+      const steer = wheel.toe + shimmy * Math.sin(wheel.wobblePhase);
+      const f = contact.f.copy(_fwd).addScaledVector(_right, Math.tan(steer));
+      f.addScaledVector(n, -f.dot(n));
+      contact.rolls = f.lengthSq() > 1e-6;
+      if (contact.rolls) f.normalize();
+      else f.copy(_fwd);
+      contact.s.crossVectors(n, f);
+
+      // What the ground itself is doing there (a conveyor, a moving platform, a loose crate).
+      const ground = under.parent();
+      contact.groundVelocity.set(0, 0, 0);
+      if (ground && !ground.isFixed()) {
+        const gv = ground.linvel();
+        const gw = ground.angvel();
+        const gp = ground.translation();
+        _tmp.set(_patch.x - gp.x, _patch.y - gp.y, _patch.z - gp.z);
+        contact.groundVelocity.set(gw.x, gw.y, gw.z).cross(_tmp);
+        contact.groundVelocity.x += gv.x;
+        contact.groundVelocity.y += gv.y;
+        contact.groundVelocity.z += gv.z;
+        if (ground.isDynamic()) contact.ground = ground;
+      }
+      contact.surface = Math.min(1.3, Math.max(0.15, under.friction() / REFERENCE_SURFACE_FRICTION));
+
+      // For each direction: how a push there turns the body, and how heavy the body feels to it.
+      for (const axis of contact.axes) {
+        axis.arm.crossVectors(r, axis.dir);
+        applyInverseInertia(invInertia, axis.arm, axis.turn);
+        axis.invMass = invMass + axis.arm.dot(axis.turn);
+        axis.groundSpeed = contact.groundVelocity.dot(axis.dir);
+        axis.impulse = 0;
+      }
+
+      // Spring and damper for this step, folded into one soft contact.
+      const closing = -(_v.dot(n) + _w.dot(contact.axes[0].arm) - contact.axes[0].groundSpeed);
+      const lumpRate = lumps ? (-lumps[1] * radius * lumps[0] * Math.sin(lumps[0] * wheel.angle) * wheel.spin) / 2 : 0;
+      let stiffness = wheel.stiffness;
+      // Rebound is damped harder than compression, as on any real suspension: it settles instead of pogoing.
+      let damping = closing + lumpRate > 0 ? wheel.damping : wheel.damping * 1.6;
+      let preload = wheel.stiffness * Math.min(compression, wheel.travel);
+      if (compression > wheel.travel) {
+        // Bottomed out. The stop is stiff and dead: it stops the fall and gives nothing back.
+        preload += bumpStiffness * Math.min(compression - wheel.travel, 0.03);
+        stiffness += bumpStiffness;
+        damping += bumpDamping;
+      }
+      contact.bias = dt * (preload + damping * lumpRate);
+      contact.softness = dt * (SPRING_IMPLICITNESS * stiffness * dt + damping);
+      contact.spin = wheel.spin;
+      contact.drive = 0;
+      contact.resist = 0;
+      contact.rollSpeed = Math.max(Math.abs(_v.dot(f) + _w.dot(contact.axes[1].arm) - contact.axes[1].groundSpeed), 2);
+    }
+
+    // ---- solve
+    for (let pass = 0; pass < SOLVER_PASSES; pass++) {
+      for (const wheel of wheels) {
+        if (!wheel.grounded) continue;
+        const { contact, mount } = wheel;
+        const [normal, along, across] = contact.axes;
+        const radius = mount.wheel.radius;
+
+        // Suspension: load = spring + damper, using the speed the wheel will have after the push.
+        const closing = -speedAlong(normal);
+        const load = Math.max(0, normal.impulse + (contact.bias + contact.softness * closing - normal.impulse) / (1 + contact.softness * normal.invMass));
+        push(normal, load - normal.impulse, invMass);
+        if (!contact.rolls) continue;
+
+        // Tyre, part 1: spin the wheel up (or down) to match the ground. This costs the vehicle real momentum.
+        const spinNow = contact.spin - (contact.drive * radius) / wheel.inertia;
+        const slip = speedAlong(along) - spinNow * radius;
+        const driveChange = -slip / (along.invMass + (radius * radius) / wheel.inertia);
+        contact.drive += driveChange;
+        push(along, driveChange, invMass);
+
+        // Part 2: rolling resistance and bearing drag. Never more than it takes to stop,
+        // which is what lets a vehicle truly come to rest.
+        const resistLimit = wheel.resistance * load;
+        const resist = Math.max(-resistLimit, Math.min(resistLimit, contact.resist - speedAlong(along) / along.invMass));
+        push(along, resist - contact.resist, invMass);
+        contact.resist = resist;
+
+        // Part 3: sideways. A tyre pushes back in proportion to how far it is being dragged off its
+        // line (its slip angle), so the faster it rolls, the less it resists a given sideways speed.
+        const cornering = (wheel.cornering * load) / contact.rollSpeed;
+        const side = across.impulse + (-cornering * speedAlong(across) - across.impulse) / (1 + cornering * across.invMass);
+        push(across, side - across.impulse, invMass);
+
+        // All of it has to come out of the grip the load allows.
+        const limit = mount.wheel.grip * contact.surface * load;
+        const wanted = Math.hypot(along.impulse, across.impulse);
+        if (wanted > limit) {
+          const scale = limit / wanted;
+          contact.drive *= scale;
+          contact.resist *= scale;
+          push(along, along.impulse * (scale - 1), invMass);
+          push(across, across.impulse * (scale - 1), invMass);
+        }
+      }
+    }
+
+    // ---- hand the result to the physics engine
+    _linear.set(0, 0, 0);
+    _angular.set(0, 0, 0);
+    for (const wheel of wheels) {
+      if (!wheel.grounded) {
+        // Spinning freely in the air: only the bearings slow it.
+        wheel.spin *= Math.exp(-(0.2 + axle.drag * 25) * dt);
+        continue;
+      }
+      const { contact } = wheel;
+      wheel.load = contact.axes[0].impulse / dt;
+      // Slamming onto the stops is an impact, even though no solid part touched the ground.
+      if (wheel.compression > wheel.travel && wheel.load > cornerMass * GRAVITY * 4) reportImpact(wheel.load, wheel.mount.wheel.material);
+      wheel.spin = contact.spin - (contact.drive * wheel.mount.wheel.radius) / wheel.inertia;
+      _impulse.set(0, 0, 0);
+      for (const axis of contact.axes) {
+        _impulse.addScaledVector(axis.dir, axis.impulse);
+        _angular.addScaledVector(axis.arm, axis.impulse);
+      }
+      _linear.add(_impulse);
+      // Whatever the wheel stands on gets pushed back just as hard.
+      if (contact.ground) contact.ground.applyImpulseAtPoint({ x: -_impulse.x, y: -_impulse.y, z: -_impulse.z }, contact.patch, true);
+    }
+
+    // Air drag, through the centre of mass.
+    if (speed > 0.01) {
+      const k = -0.5 * AIR_DENSITY * dragArea * speed * dt;
+      _linear.addScaledVector(_v0, Math.max(k, -mass)); // never enough to reverse it
+    }
+    chassis.applyImpulse(_linear, true);
+    chassis.applyTorqueImpulse(_angular, true);
+
+    // Bookkeeping for looks, and keep each solid wheel where its wheel really is.
+    for (const wheel of wheels) {
+      wheel.angle += wheel.spin * dt;
+      wheel.wobblePhase += wheel.spin * 0.3 * dt;
+      const y = wheel.mount.y + Math.min(wheel.compression, wheel.travel);
+      if (Math.abs(y - wheel.hubY) > 0.002) {
+        wheel.hubY = y;
+        wheel.hub.setTranslationWrtParent({ x: wheel.mount.x, y, z: wheel.mount.z });
+      }
+    }
+    return grounded;
+  }
+
+  const vehicle: Vehicle = {
+    build,
+    object: root,
+    chassis,
+    bodies: [chassis],
+    position: () => {
+      const t = chassis.translation();
+      return { x: t.x, y: t.y, z: t.z };
+    },
+    velocity: () => {
+      const v = chassis.linvel();
+      return { x: v.x, y: v.y, z: v.z };
+    },
+    speed: () => {
+      const v = chassis.linvel();
+      return Math.hypot(v.x, v.y, v.z);
+    },
+    isAirborne: () => airborne,
+    setHeld(value) {
+      if (held === value) return;
+      held = value;
+      chassis.setBodyType(value ? RAPIER.RigidBodyType.Fixed : RAPIER.RigidBodyType.Dynamic, true);
+    },
+    applyImpulse(impulse: Vec3) {
+      if (!held) chassis.applyImpulse(impulse, true);
+    },
+    applyTorqueImpulse(impulse: Vec3) {
+      if (!held) chassis.applyTorqueImpulse(impulse, true);
+    },
+    fixedUpdate(dt) {
+      if (held) return;
+      const grounded = stepWheels(dt);
+      sinceImpact += dt;
+      if (pendingImpact > 0.05 && sinceImpact >= IMPACT_GAP) {
+        ctx.bus.emit('vehicle:impact', { strength: pendingImpact, position: vehicle.position(), material: pendingMaterial });
+        sinceImpact = 0;
+      }
+      pendingImpact = 0;
+
+      const loose = grounded === 0 && !bodyTouchingSomething();
+      looseFor = loose ? looseFor + dt : 0;
+      if (loose) airTime += dt;
+      const nowAirborne = looseFor > 0.06;
+      if (nowAirborne !== airborne) {
+        airborne = nowAirborne;
+        if (airborne) ctx.bus.emit('vehicle:airborne', { position: vehicle.position() });
+        else ctx.bus.emit('vehicle:landed', { position: vehicle.position(), airTime });
+      }
+      if (!loose) airTime = 0;
+    },
+    update() {
+      const t = chassis.translation();
+      const r = chassis.rotation();
+      body.position.set(t.x, t.y, t.z);
+      body.quaternion.set(r.x, r.y, r.z, r.w);
+      wheels.forEach((wheel, i) => {
+        const visual = gear.wheels[i];
+        if (!visual) return;
+        const { mount } = wheel;
+        const lift = Math.min(wheel.compression, wheel.travel);
+        lifts[mount.index] = lift;
+        visual.position.set(mount.x, mount.y + lift, mount.z);
+        // A bendy axle lets a loaded wheel splay: bottom out, top in.
+        const lean = wheel.travel > 0 ? axle.flex * 0.3 * (lift / wheel.travel) : 0;
+        visual.rotation.set(0, wheel.toe, mount.side * lean);
+        visual.children[0]!.rotation.x = wheel.angle;
+      });
+      poseRunningGear(gear, layout, lifts);
+    },
+    dispose() {
+      for (const off of unsubscribes) off();
+      world.removeRigidBody(chassis); // also removes its colliders
+      ctx.scene.remove(root);
+      disposeObject(root);
+    },
+  };
+
+  chassis.userData = { kind: 'vehicle', vehicle } satisfies BodyTag;
+  for (const collider of colliders) {
+    unsubscribes.push(ctx.physics.onContactForce(collider, (_other, force) => reportImpact(force, materials.get(collider.handle) ?? frame.material)));
+  }
+
+  vehicle.update(0);
+  return vehicle;
+}

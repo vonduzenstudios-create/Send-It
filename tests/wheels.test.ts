@@ -76,7 +76,7 @@ describe('mounting wheels one at a time', () => {
 
     expect(game.state).toBe('run');
     expect((finished as unknown as VehicleBuild).wheelSet).toEqual([a, b, a, b]);
-    expect(game.run!.vehicle.bodies).toHaveLength(5);
+    expect(game.run!.vehicle.bodies).toHaveLength(1); // one body carries the frame, the wheels and everything glued on
     game.toMenu();
   });
 });
