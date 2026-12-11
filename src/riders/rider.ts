@@ -117,8 +117,11 @@ export class Rider {
     // Slid to one side: the body swings round the hands.
     _turn.setFromAxisAngle(_spine, (-1.6 * motion.offset.x) / size.height);
     _q.premultiply(_turn);
-    // The player's lean: roll the body that way about the vehicle's long axis, a few degrees at most.
+    // The player's weight shift: roll the body that way about the vehicle's long axis, ten degrees or so at most.
     _turn.setFromAxisAngle(Z, motion.lean * MOTION_TUNING.leanRoll);
+    _q.premultiply(_turn);
+    // And over the front (forward) or back towards the tail, about the vehicle's cross axis.
+    _turn.setFromAxisAngle(X, motion.forward * MOTION_TUNING.forePitch);
     _q.premultiply(_turn);
     this.body.quaternion.copy(_q);
     this.body.position.copy(rig.hips).multiplyScalar(this.scale).applyQuaternion(_q).negate().add(_hips);

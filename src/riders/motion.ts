@@ -25,7 +25,7 @@ export const MOTION_TUNING = {
   /** How much of a sideways or fore-aft shove reaches the hips. */
   slideGain: 0.45,
   /** How far the hips may slide across the seat, per metre of rider. */
-  slideLimit: 0.11,
+  slideLimit: 0.13,
   /** How fast fear builds and fades (1/s). */
   panicRise: 7,
   panicFade: 0.9,
@@ -33,10 +33,12 @@ export const MOTION_TUNING = {
   panicSpeed: 30,
   /** Chassis accelerations above this (m/s^2) are treated as this: keeps a crash from firing the rider into orbit. */
   maxShove: 55,
-  /** How far the hips shift sideways at a full player lean (tilt steering), per metre of rider. Very subtle on purpose. */
-  leanShift: 0.035,
-  /** How far the body rolls at a full player lean, in radians (about 6 degrees). */
-  leanRoll: 0.1,
+  /** How far the hips shift at a full player lean (tilt steering), per metre of rider: sideways, and fore-aft. */
+  leanShift: 0.07,
+  foreShift: 0.07,
+  /** How far the body rolls at a full sideways lean, and pitches at a full fore-aft one, in radians. */
+  leanRoll: 0.18,
+  forePitch: 0.2,
 };
 
 export interface ChassisSample {
@@ -79,8 +81,9 @@ export class RiderMotion {
   wind = 0;
   /** A quick nod after a jolt, decaying. */
   jolt = 0;
-  /** The player's lean from tilt steering: -1 left .. +1 right, as the player sees it. Set from outside. */
+  /** The player's weight shift from tilt steering: -1 left .. +1 right as the player sees it, and -1 back .. +1 forward. Set from outside. */
   lean = 0;
+  forward = 0;
 
   /** Resting hips and the point between the hands, vehicle space. Set by the rider when it finds its perch. */
   readonly rest = new THREE.Vector3();
@@ -161,7 +164,7 @@ export class RiderMotion {
       // The player's lean: right on screen is -X in the vehicle's space.
       const leanX = -this.lean * T.leanShift * size;
       s.x += (_dev.x * T.slideGain - T.slideSpring * (o.x - leanX) - slideDamp * s.x) * h;
-      s.z += (_dev.z * T.slideGain - T.slideSpring * o.z - slideDamp * s.z) * h;
+      s.z += (_dev.z * T.slideGain - T.slideSpring * (o.z - this.forward * T.foreShift * size) - slideDamp * s.z) * h;
       const spring = o.y > 0 ? T.liftSpring : T.seatSpring;
       const up = Math.max(0, o.y) / size;
       s.y += (_dev.y + shake - spring * o.y - T.liftHarden * up * up * up * size - liftDamp * s.y) * h;

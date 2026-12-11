@@ -8,7 +8,7 @@ import { createGame } from '../src/core/game';
 import { createPhysics } from '../src/core/physics';
 import { DEFAULT_SETTINGS, sanitizeSettings } from '../src/core/settings';
 import { createLocalLeaderboard } from '../src/leaderboard/local';
-import { createTiltControl, leanFromRoll, screenRoll, TILT_TUNING } from '../src/tilt';
+import { createTiltControl, forwardFromPitch, leanFromRoll, screenPitch, screenRoll, TILT_TUNING } from '../src/tilt';
 import { createTrackModule } from '../src/track';
 import { createVehicleModule } from '../src/vehicle';
 
@@ -28,6 +28,15 @@ describe('tilt input', () => {
     expect(leanFromRoll(-3, 1)).toBeLessThan(-0.2);
     expect(leanFromRoll(40, 1)).toBe(1);
     expect(leanFromRoll(3, 2)).toBeGreaterThan(leanFromRoll(3, 1));
+  });
+
+  it('reads lifting the phone upright as leaning back, laying it flatter as forward', () => {
+    expect(screenPitch(0, 0)).toBeCloseTo(0, 6);
+    expect(screenPitch(90, 0)).toBeCloseTo(90, 6);
+    expect(screenPitch(50, 0) - screenPitch(40, 0)).toBeCloseTo(10, 6);
+    expect(forwardFromPitch(10, 1)).toBeLessThan(-0.5); // lifted: back
+    expect(forwardFromPitch(-10, 1)).toBeGreaterThan(0.5); // laid down: forward
+    expect(forwardFromPitch(TILT_TUNING.pitchDeadZoneDegrees * 0.9, 1)).toBe(0);
   });
 
   it('keeps settings in range', () => {
