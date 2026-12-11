@@ -100,7 +100,7 @@ describe('a whole run', () => {
     const { bus, game, step } = await headlessGame();
     const gadgets: string[] = [];
     bus.on('gadget:trigger', ({ kind }) => gadgets.push(kind));
-    game.startRun(makeBuild('twin-bed-frame', 'rolling-pin', 'toilet-seat', null, 1), { trackSeed: 1 });
+    game.startRun(makeBuild('twin-bed-frame', 'rolling-pin', 'toy-wheel-large', null, 1), { trackSeed: 1 }); // round wheels, so it holds its line onto the pad
     game.launch();
     const before = { speed: 0 };
     for (let s = 0; s < 60 * 30 && gadgets.length === 0; s++) {

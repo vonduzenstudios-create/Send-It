@@ -18,7 +18,7 @@ Every area currently contains a small **placeholder** that proves the loop works
 | Area | Folders | Entry point | Contract | What the placeholder does |
 | --- | --- | --- | --- | --- |
 | Foundation | `src/core`, `src/main.ts`, `index.html`, `src/style.css`, build config | | | Loop, physics world, renderer, state flow, events, rng, settings, build format, model loading |
-| Vehicle and parts | `src/vehicle` | `createVehicleModule` | `VehicleModule`, `Vehicle`, `PartCatalogue` | 3 frames, 5 axles, 3 wheels, 2 seats, 4 junk items. A box on four hinged wheels, no suspension |
+| Vehicle and parts | `src/vehicle` | `createVehicleModule` | `VehicleModule`, `Vehicle`, `PartCatalogue` | **Built.** 8 frames, 6 axles, 10 wheels, 5 seats, 13 junk items with hidden stats. One heavy rigid body; each wheel has its own spring, damper, grip and spin (see the top of `src/vehicle/vehicle.ts`) |
 | Track and gadgets | `src/track` | `createTrackModule` | `TrackModule`, `Track` | Flat slabs, steep then flat, streamed around the vehicle. One sample gadget: a booster pad |
 | Build screen, HUD, menus | `src/ui` | `createUi` | `UiModule` | Built: menu, settings, the dumpster build yard (`build/yard.ts`), start pins and countdown, run HUD, results. Asks for the leaderboard with `leaderboard:open` |
 | Cameras | `src/camera` | `createCameraRig` | `CameraRig` | Built: follow, director (cuts between side, trackside, drone and head-on shots) and free fly; holds a stage shot for the menu and build yard |
@@ -130,7 +130,7 @@ The whole Kenney Toy Car Kit is not in the repository, only the pieces listed in
 
 ## Not built yet, on purpose
 
-- **Breakable vehicles** are for a later durability minigame. Nothing breaks today, but a vehicle is already a set of bodies held by joints and `Vehicle.bodies` exposes them all, so breaking joints later does not change the contract.
+- **Breakable vehicles** are for a later durability minigame. Nothing breaks today. A vehicle is one rigid body whose frame, seat, axles, wheels and glued junk are separate colliders with their own mass, so a piece can later be taken off the body and respawned as a loose body; `Vehicle.bodies` is already a list, so that does not change the contract.
 - **Several vehicles at once.** `Track.fixedUpdate` already takes a list of vehicles; core runs one for now.
 - **Hosted leaderboard.** `LeaderboardService` is async, and behind it `src/leaderboard` talks to a four-call `LeaderboardBackend`. The hosted one (Supabase) replaces `local.ts` there without touching anything else; the table is sketched in `docs/LEADERBOARD.md`.
 - **Which track a score counts on.** Each run currently gets a random track seed, stored with the score so a test run replays the same hill. Whether everyone should share one track is undecided.

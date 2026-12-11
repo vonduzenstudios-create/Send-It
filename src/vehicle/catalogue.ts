@@ -129,7 +129,7 @@ export const FRAMES: ReadonlyArray<Part<'frame', FrameStats>> = [
     half: [0.45, 0.28, 0.6], mass: 4, friction: 0.8, restitution: 0.1, cd: 1.05,
   }),
   frame('fridge', 'Refrigerator', { material: 'metal',
-    model: { name: 'frames/fridge', rotation: [Math.PI / 2, 0, 0] },
+    model: { name: 'frames/fridge', rotation: [-Math.PI / 2, 0, 0] },
     half: [0.42, 0.38, 0.95], mass: 62, friction: 0.35, restitution: 0.15, cd: 0.95,
   }),
   frame('twin-bed-frame', 'Twin Bed Frame', { material: 'wood',
