@@ -162,14 +162,34 @@ describe('lopsided builds', () => {
     expect(balanced.upright()).toBeGreaterThan(0.95);
   });
 
-  it('are not righted once they lie on their side', async () => {
-    const s = await sim(makeBuild('pallet', 'toy-wheel-large', 7));
+  /** Puts a vehicle down at an angle (radians around its length; PI is on its roof) and lets it go. */
+  async function knocked(build: VehicleBuild, roll: number) {
+    const s = await sim(build);
     s.run(0.6); // past the start
-    // Knocked over onto its side.
-    const side = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
-    s.vehicle.chassis.setRotation(side, true);
-    s.vehicle.chassis.setTranslation({ x: 0, y: 0.8, z: 0 }, true);
+    s.vehicle.chassis.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), roll), true);
+    s.vehicle.chassis.setTranslation({ x: 0, y: 1.2, z: 0 }, true);
     s.run(8);
-    expect(s.upright()).toBeLessThan(0.35);
+    return s.upright();
+  }
+
+  it('rock back onto their wheels from the side or the roof, if they are not absurd', async () => {
+    for (const frame of ['pallet', 'fridge', 'bathtub', 'twin-bed-frame', 'cardboard-box']) {
+      for (const roll of [Math.PI / 2, -Math.PI / 2, Math.PI * 0.97]) {
+        expect(await knocked(makeBuild(frame, 'toy-wheel-large', 7), roll), `${frame} ${roll}`).toBeGreaterThan(0.9);
+      }
+    }
+    // A bit top-heavy is still fine.
+    const tower = [makeAttachment('broom', { x: 0, y: 0.4, z: 0 }, { x: 0, y: 0, z: 0.707, w: 0.707 }), makeAttachment('cinder-block', { x: 0, y: 1.0, z: 0 }, undefined, 0)];
+    expect(await knocked(makeBuild('pallet', 'toy-wheel-large', 7, tower), Math.PI / 2)).toBeGreaterThan(0.9);
+  });
+
+  it('stay down when their weight hangs way out past the wheels', async () => {
+    const outrigger = [
+      makeAttachment('hockey-stick', { x: 0.65, y: 0.1, z: 0 }),
+      makeAttachment('anvil', { x: 1.3, y: 0.25, z: 0.2 }, undefined, 0),
+      makeAttachment('anvil', { x: 1.3, y: 0.25, z: -0.2 }, undefined, 0),
+    ];
+    // Knocked over onto the anvil side: it ends up leaning on them, not on its wheels.
+    expect(await knocked(makeBuild('pallet', 'toy-wheel-large', 7, outrigger), Math.PI / 2)).toBeLessThan(0.9);
   });
 });
