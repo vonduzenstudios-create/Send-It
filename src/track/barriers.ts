@@ -182,7 +182,7 @@ export function createBarriers(env: BarrierEnv): Barriers {
     }
     const z0 = index * STRETCH;
     const z1 = z0 + STRETCH;
-    const busy = env.layout.between(z0 - 40, z1).filter((p) => NEEDS_ROOM.has(p.kind));
+    const busy = env.layout.between(z0 - 40, z1).filter((p) => NEEDS_ROOM.has(p.kind as GadgetType));
     const { geometry, height, halfX } = prop(run.prop);
     const tints = run.tints ?? [0xffffff];
     const wobble = run.wobble ?? 0;

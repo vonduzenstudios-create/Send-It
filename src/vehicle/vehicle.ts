@@ -53,6 +53,7 @@ import { disposeObject } from '../core/assets';
 import type { BodyTag, GameContext, PartId, SpawnPoint, Vec3, Vehicle, VehicleBuild } from '../core/contracts';
 import type { Unsubscribe } from '../core/events';
 import { createRng } from '../core/rng';
+import { SOLID_ONLY } from '../core/physics';
 import { breakStrength, junkStats } from './catalogue';
 import type { JunkStats, Material, WingStats } from './catalogue';
 import { layoutFor } from './layout';
@@ -137,6 +138,8 @@ const MAX_DEBRIS = 32;
 const DEBRIS_BIT = 0x0002;
 const VEHICLE_GROUPS = ((0xffff << 16) | (0xffff & ~DEBRIS_BIT)) >>> 0;
 const DEBRIS_GROUPS = ((DEBRIS_BIT << 16) | 0xffff) >>> 0;
+/** What a wheel may stand on: not debris, and not the track's loose props either (a wheel on a bowling pin launches the vehicle). */
+const WHEEL_QUERY = (VEHICLE_GROUPS & SOLID_ONLY) >>> 0;
 
 const junkDragArea = (junk: JunkStats): number => junk.dragArea ?? 0.5 * (junk.half[0] * 2) * (junk.half[1] * 2);
 /** Edge on to the wind, plus whatever its tilt shows. */
@@ -596,7 +599,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       _top.y += position.y;
       _top.z += position.z;
       const reach = wheel.travel + margin;
-      const hit = world.castShape(_top, _shapeRot, castDirection, wheel.shape, 0, reach, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, VEHICLE_GROUPS, undefined, chassis);
+      const hit = world.castShape(_top, _shapeRot, castDirection, wheel.shape, 0, reach, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WHEEL_QUERY, undefined, chassis);
       // A ray straight down through the wheel's centre as well. It gives a dependable ground
       // normal (the sweep's own is not, when a flat tread lands square on a flat surface), and
       // it catches the ground on the rare step where the sweep misses it altogether.
@@ -604,7 +607,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       _ray.origin.y = _top.y;
       _ray.origin.z = _top.z;
       _ray.dir = castDirection;
-      const below = world.castRayAndGetNormal(_ray, reach + radius * 1.5, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, VEHICLE_GROUPS, undefined, chassis);
+      const below = world.castRayAndGetNormal(_ray, reach + radius * 1.5, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WHEEL_QUERY, undefined, chassis);
       wheel.grounded = false;
       wheel.compression = 0;
       wheel.load = 0;
@@ -990,7 +993,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     _ray.origin.y = position.y;
     _ray.origin.z = position.z;
     _ray.dir = { x: 0, y: -1, z: 0 };
-    const below = world.castRayAndGetNormal(_ray, 30, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, VEHICLE_GROUPS, undefined, chassis);
+    const below = world.castRayAndGetNormal(_ray, 30, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WHEEL_QUERY, undefined, chassis);
     const target = _tmp.set(0, 1, 0);
     if (below && below.normal.y > 0.5) target.set(below.normal.x, below.normal.y, below.normal.z);
     // The turn needed to bring "up" onto the target, as an axis scaled by the size of the turn.

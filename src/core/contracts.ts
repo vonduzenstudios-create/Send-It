@@ -318,7 +318,12 @@ export type BodyTag =
   | { kind: 'track' }
   /** A piece that broke off a vehicle and is rolling around on its own. */
   | { kind: 'debris'; partId: PartId }
-  | { kind: 'gadget'; gadget: GadgetKind };
+  | { kind: 'gadget'; gadget: GadgetKind }
+  /** A loose thing on the track that is there to be smashed through (bowling pin, cone ...). */
+  | { kind: 'prop'; prop: SmashKind };
+
+/** The loose things a vehicle can smash through. The track area may add more. */
+export type SmashKind = 'pin' | 'cone' | 'can' | 'jello' | 'box' | 'gnome' | 'domino' | 'ball' | 'glass';
 
 // ---------------------------------------------------------------- track  (src/track)
 
@@ -459,6 +464,8 @@ export interface RunResult {
   duration: number;
   /** m/s */
   topSpeed: number;
+  /** Smash points: knocked-over pins, cones and the like. Just for fun; never saved or ranked. */
+  smash: number;
   /** True when this was someone's leaderboard vehicle taken for a spin. */
   testRun: boolean;
 }
@@ -474,6 +481,8 @@ export interface RunInfo {
   readonly launched: boolean;
   readonly distance: number;
   readonly speed: number;
+  /** Smash points so far. */
+  readonly smash: number;
   /** Set once the vehicle has stopped. */
   readonly result: RunResult | null;
 }

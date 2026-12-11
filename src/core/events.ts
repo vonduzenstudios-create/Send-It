@@ -1,4 +1,4 @@
-import type { CameraMode, GadgetKind, GameState, PartId, PartKind, RunResult, Settings, Vec3, VehicleBuild, WeatherKind } from './contracts';
+import type { CameraMode, GadgetKind, GameState, PartId, PartKind, RunResult, Settings, SmashKind, Vec3, VehicleBuild, WeatherKind } from './contracts';
 
 /**
  * Every event that crosses a module boundary. Modules react to each other
@@ -53,6 +53,14 @@ export interface GameEvents {
 
   /** track: a gadget acted on the vehicle. */
   'gadget:trigger': { kind: GadgetKind; position: Vec3 };
+
+  /**
+   * track: something loose was smashed (a pin went down, a gnome shattered).
+   * `points` already includes the combo `multiplier`; core adds them up into
+   * `run.smash`. `material` picks the sound. `shout` is set for a special
+   * moment worth a banner ("STRIKE!").
+   */
+  'smash:score': { kind: SmashKind; points: number; multiplier: number; position: Vec3; material: string; shout?: string };
 
   /** nudge: a god-finger flick was spent. */
   'nudge:used': { remaining: number; position: Vec3 };

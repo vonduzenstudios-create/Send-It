@@ -195,7 +195,7 @@ function playEverything(bus: EventBus): void {
   bus.emit('nudge:used', { remaining: 2, position });
   bus.emit('nudge:denied', {});
   bus.emit('camera:mode', { mode: 'free' });
-  bus.emit('run:end', { build, trackSeed: 1, distance: 400, duration: 30, topSpeed: 30, testRun: false });
+  bus.emit('run:end', { build, trackSeed: 1, distance: 400, duration: 30, topSpeed: 30, smash: 0, testRun: false });
   bus.emit('state:change', { from: 'run', to: 'results' });
   bus.emit('leaderboard:submit', { entryId: 'a', distance: 400, rank: 1 });
   bus.emit('state:change', { from: 'results', to: 'menu' });

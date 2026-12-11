@@ -266,6 +266,7 @@ export function createUi(ctx: GameContext): UiModule {
        <div class="readout">
          <div class="distance"><b data-distance>0</b><small>m</small></div>
          <div class="speed"><b data-speed>0</b> km/h</div>
+         <div class="smash" data-smash-box><b data-smash>0</b> smash<span data-combo></span></div>
        </div>
        <div class="hud-buttons">
          <button class="pill-btn" data-action="camera"><span data-camera-icon></span><span data-camera-name></span></button>
@@ -298,6 +299,9 @@ export function createUi(ctx: GameContext): UiModule {
   );
   const distanceText = $(hud, '[data-distance]');
   const speedText = $(hud, '[data-speed]');
+  const smashBox = $(hud, '[data-smash-box]');
+  const smashText = $(hud, '[data-smash]');
+  const comboText = $(hud, '[data-combo]');
   const toasts = $(hud, '[data-toasts]');
   const pips = $(hud, '[data-pips]');
   const gate = $(hud, '[data-gate]');
@@ -366,6 +370,9 @@ export function createUi(ctx: GameContext): UiModule {
     toasts.innerHTML = '';
     distanceText.textContent = '0';
     speedText.textContent = '0';
+    smashText.textContent = '0';
+    comboText.textContent = '';
+    smashBox.classList.remove('is-on', 'pop');
     for (const light of lights) light.className = '';
     const launchButton = $(hud, '[data-action="launch"]');
     launchButton.removeAttribute('disabled');
@@ -403,6 +410,18 @@ export function createUi(ctx: GameContext): UiModule {
     flickButton.classList.add('denied');
   });
   bus.on('gadget:trigger', ({ kind }) => toast(GADGET_SHOUTS[kind] ?? `${kind.replace(/-/g, ' ').toUpperCase()}!`));
+  // Smash points: the counter by the speed ticks up and bumps; only the big moments get a banner.
+  bus.on('smash:score', ({ multiplier, shout, points }) => {
+    const run = game.run;
+    if (!run?.launched || run.result) return;
+    smashText.textContent = run.smash.toLocaleString('en');
+    comboText.textContent = multiplier > 1 ? ` x${multiplier}` : '';
+    smashBox.classList.add('is-on');
+    smashBox.classList.remove('pop');
+    void smashBox.offsetWidth;
+    smashBox.classList.add('pop');
+    if (shout) toast(`${shout} +${points}`, 'gold');
+  });
   bus.on('vehicle:landed', ({ airTime }) => {
     if (game.run?.launched && airTime >= 0.7) toast(`AIR ${airTime.toFixed(1)}s`, 'blue');
   });
@@ -419,6 +438,7 @@ export function createUi(ctx: GameContext): UiModule {
          <div><b data-top-speed>0</b><small>km/h top speed</small></div>
          <div><b data-duration>0</b><small>seconds rolling</small></div>
          <div><b data-flicks>0</b><small>flicks used</small></div>
+         <div><b data-smashed>0</b><small>smash points</small></div>
        </div>
        <div class="btn-row">
          <button class="btn" data-action="retry">Run it again</button>
@@ -442,6 +462,7 @@ export function createUi(ctx: GameContext): UiModule {
     $(results, '[data-new-best]').classList.toggle('is-on', isBest);
     $(results, '[data-top-speed]').textContent = (result.topSpeed * 3.6).toFixed(0);
     $(results, '[data-duration]').textContent = result.duration.toFixed(1);
+    $(results, '[data-smashed]').textContent = result.smash.toLocaleString('en');
     $(results, '[data-flicks]').textContent = `${game.settings.nudgeCount - game.nudges.remaining}/${game.settings.nudgeCount}`;
     countUp = { from: 0, to: result.distance, time: 0 };
   });

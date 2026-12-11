@@ -1,5 +1,5 @@
 import { mixSeed } from '../core/rng';
-import { GADGET_SPECS } from './layout';
+import { isObstacle, specOf } from './layout';
 import type { Layout } from './layout';
 import { logHeight, logShape, type LogShape } from './log';
 
@@ -106,7 +106,7 @@ export function createRelief(seed: number, layout: Layout, halfWidth: number): R
     if (!list) {
       list = layout
         .between(block * BLOCK - 40, (block + 1) * BLOCK + T.gadgetMargin + 1)
-        .filter((p) => GADGET_SPECS[p.kind].planar && p.kind !== 'log')
+        .filter((p) => (specOf(p.kind).planar && p.kind !== 'log') || isObstacle(p.kind))
         .map((p): [number, number] => [p.z, p.z + p.length]);
       calm.set(block, list);
       if (calm.size > 64) calm.delete(calm.keys().next().value!);

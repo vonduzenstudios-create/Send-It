@@ -58,6 +58,7 @@ interface MutableRun extends RunInfo {
   launched: boolean;
   distance: number;
   speed: number;
+  smash: number;
   result: RunResult | null;
   time: number;
   topSpeed: number;
@@ -125,6 +126,10 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
     game.startRun(finished);
   }
 
+  // Smash points are counted from the moment the gate drops until the vehicle stops.
+  bus.on('smash:score', ({ points }) => {
+    if (run && run.launched && !run.result) run.smash += points;
+  });
   /** How many copies of a part are still lying in the pile: each one in the dump is used once. */
   function spare(id: PartId): number {
     if (!build) return 0;
@@ -145,6 +150,7 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       distance: run.distance,
       duration: run.time,
       topSpeed: run.topSpeed,
+      smash: run.smash,
       testRun: run.testRun,
     };
     bus.emit('run:end', run.result);
@@ -316,6 +322,7 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
         launched: false,
         distance: 0,
         speed: 0,
+        smash: 0,
         result: null,
         time: 0,
         topSpeed: 0,

@@ -148,6 +148,25 @@ export function createSfx(e: Engine) {
   }
 
   /** `strength` 0..1. `at` delays it, for cascades. */
+  /**
+   * Something on the track was smashed: the knock of what it is made of, and
+   * a little chime that climbs with the combo. `big` is a strike or the like.
+   */
+  function smash(material: string, multiplier: number, big: boolean): void {
+    if (material === 'glass') {
+      noise({ dur: 0.35, vol: 0.4, filter: { type: 'highpass', freq: 3500 } });
+      for (let i = 0; i < 7; i++) tone({ wave: 'sine', freq: vary(2600 + i * 420, 0.2), dur: 0.12, vol: 0.09, at: 0.03 + i * 0.035 + rand() * 0.02 });
+    } else {
+      impact(MATERIALS.includes(material as Material) ? (material as Material) : 'plastic', 0.35 + rand() * 0.3);
+    }
+    const lift = 2 ** ((multiplier - 1) / 4);
+    tone({ wave: 'pulse25', freq: 988 * lift, to: 1319 * lift, dur: 0.06, vol: 0.06, at: 0.02 });
+    if (big) {
+      [523, 659, 784, 1047, 1319].forEach((freq, i) => tone({ wave: 'square', freq, dur: i === 4 ? 0.35 : 0.09, vol: 0.14, at: 0.08 + i * 0.07 }));
+      noise({ dur: 0.5, vol: 0.2, at: 0.05, filter: { type: 'bandpass', freq: 1800, q: 1 } });
+    }
+  }
+
   function impact(material: Material, strength: number, at = 0): void {
     const s = Math.min(1, Math.max(0.05, strength));
     const vol = 0.12 + s * 0.4;
@@ -347,7 +366,7 @@ export function createSfx(e: Engine) {
   };
 
   return {
-    click, dump, pick, attach, detach, tick, buildComplete, ready, launch, impact, breakOff, airborne, landed,
+    click, dump, pick, attach, detach, tick, buildComplete, ready, launch, impact, smash, breakOff, airborne, landed,
     nudge, nudgeDenied, stop, results, leaderboard, cameraMode,
     gadget: (sound: GadgetSound): void => gadgets[sound](),
   };
