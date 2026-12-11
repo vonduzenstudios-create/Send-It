@@ -45,7 +45,7 @@ const FALL_DEPTH = 20;
 interface MutableBuild extends BuildSession {
   dump: JunkDump;
   seed: number;
-  selection: { frame: PartId | null; axle: PartId | null; wheels: PartId | null; seat: PartId | null; attachments: Attachment[] };
+  selection: { frame: PartId | null; axle: PartId | null; wheels: PartId | null; wheelSet: (PartId | null)[]; seat: PartId | null; attachments: Attachment[] };
   remaining: number;
 }
 
@@ -103,11 +103,14 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       const rng = createRng(seed).fork('autofill');
       selection.frame ??= dump.frames.length ? rng.pick(dump.frames) : null;
       selection.axle ??= dump.axles.length ? rng.pick(dump.axles) : null;
-      selection.wheels ??= dump.wheels.length ? rng.pick(dump.wheels) : null;
+      // Bare corners get more of what is already on, or a lucky dip.
+      const spare = selection.wheelSet.find((id) => id !== null) ?? (dump.wheels.length ? rng.pick(dump.wheels) : null);
+      selection.wheelSet = selection.wheelSet.map((id) => id ?? spare);
+      selection.wheels = selection.wheelSet[0] ?? null;
       selection.seat ??= dump.seats.length ? rng.pick(dump.seats) : null;
     }
-    if (!selection.frame || !selection.axle || !selection.wheels) return;
-    const finished = makeBuild(selection.frame, selection.axle, selection.wheels, selection.seat, seed, selection.attachments);
+    if (!selection.frame || !selection.axle || !selection.wheels || selection.wheelSet.includes(null)) return;
+    const finished = makeBuild(selection.frame, selection.axle, selection.wheels, selection.seat, seed, selection.attachments, selection.wheelSet as PartId[]);
     build = null;
     bus.emit('build:complete', { build: finished, timedOut });
     game.startRun(finished);
@@ -159,10 +162,10 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       build = {
         dump,
         seed,
-        selection: { frame: null, axle: null, wheels: null, seat: null, attachments: [] },
+        selection: { frame: null, axle: null, wheels: null, wheelSet: [null, null, null, null], seat: null, attachments: [] },
         remaining: settings.buildSeconds,
         get ready() {
-          return this.selection.frame !== null && this.selection.axle !== null && this.selection.wheels !== null;
+          return this.selection.frame !== null && this.selection.axle !== null && !this.selection.wheelSet.includes(null);
         },
       };
       setState('build');
@@ -185,11 +188,21 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
         bus.emit('build:pick', { kind: 'axle', partId: id });
       } else if (dump.wheels.includes(id)) {
         selection.wheels = id;
+        selection.wheelSet = [id, id, id, id];
         bus.emit('build:pick', { kind: 'wheel', partId: id });
       } else if (dump.seats.includes(id)) {
         selection.seat = id;
         bus.emit('build:pick', { kind: 'seat', partId: id });
       }
+    },
+
+    mountWheel(id, corner) {
+      if (!build || !build.dump.wheels.includes(id) || !(corner >= 0 && corner < 4)) return false;
+      const { selection } = build;
+      selection.wheelSet[corner] = id;
+      selection.wheels = selection.wheelSet.find((wheel) => wheel !== null) ?? null;
+      bus.emit('build:pick', { kind: 'wheel', partId: id });
+      return true;
     },
 
     attachJunk(id, position, rotation) {

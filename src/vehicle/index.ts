@@ -16,6 +16,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { disposeObject } from '../core/assets';
+import { wheelAt } from '../core/build';
 import type { Assets } from '../core/assets';
 import type { Attachment, BodyTag, GameContext, PartId, SpawnPoint, Vec3, Vehicle, VehicleBuild, VehicleModule } from '../core/contracts';
 import type { Unsubscribe } from '../core/events';
@@ -73,9 +74,13 @@ function buildChassisVisual(assets: Assets, frame: FrameStats, seat: SeatStats |
   return group;
 }
 
-const wheelOffsets = (frame: FrameStats, axle: AxleStats, wheel: WheelStats): THREE.Vector3[] =>
-  [-1, 1].flatMap((sx) =>
-    [-1, 1].map((sz) => new THREE.Vector3(sx * (frame.half[0] + wheel.width / 2 + axle.reach), -frame.half[1], sz * frame.half[2] * 0.75)),
+/** Wheel positions in WheelSet order: front -X, front +X, rear -X, rear +X. `wheels` holds one entry per corner. */
+const wheelOffsets = (frame: FrameStats, axle: AxleStats, wheels: readonly WheelStats[]): THREE.Vector3[] =>
+  [1, -1].flatMap((sz, row) =>
+    [-1, 1].map((sx, column) => {
+      const wheel = wheels[row * 2 + column] as WheelStats;
+      return new THREE.Vector3(sx * (frame.half[0] + wheel.width / 2 + axle.reach), -frame.half[1], sz * frame.half[2] * 0.75);
+    }),
   );
 
 /** The two axles as bars across the underside of the frame, in frame-local space. */
@@ -98,7 +103,11 @@ const wheelGeometryFor = (wheel: WheelStats): THREE.BufferGeometry =>
 function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoint): Vehicle {
   const frame = frameStats(build.frame);
   const axle = axleStats(build.axle);
-  const wheel = wheelStats(build.wheels);
+  const corners = ([0, 1, 2, 3] as const).map((corner) => wheelStats(wheelAt(build, corner)));
+  if (corners.includes(undefined)) throw new Error(`Unknown wheels in build: ${build.wheelSet?.join(', ') ?? build.wheels}`);
+  const cornerWheels = corners as WheelStats[];
+  // The biggest wheel sets the ride height and the axle length.
+  const wheel = cornerWheels.reduce((a, b) => (b.radius > a.radius ? b : a));
   if (!frame || !axle || !wheel) throw new Error(`Unknown parts in build: ${build.frame}, ${build.axle}, ${build.wheels}`);
   const seat = build.seat ? seatStats(build.seat) : undefined;
   const { world } = ctx.physics;
@@ -155,7 +164,8 @@ function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoint): Ve
 
   // --- four wheels on hinges
   {
-    for (const local of wheelOffsets(frame, axle, wheel)) {
+    for (const [corner, local] of wheelOffsets(frame, axle, cornerWheels).entries()) {
+      const wheel = cornerWheels[corner] as WheelStats;
       const worldPos = local.clone().applyQuaternion(tilt).add(centre);
       const body = world.createRigidBody(
         RAPIER.RigidBodyDesc.dynamic()
@@ -298,11 +308,15 @@ function createBuildPreview(assets: Assets, parts: Parameters<VehicleModule['cre
   if (!frame) return new THREE.Group();
   const group = buildChassisVisual(assets, frame, parts.seat ? seatStats(parts.seat) : undefined, parts.attachments);
   const axle = parts.axle ? axleStats(parts.axle) : undefined;
-  const wheel = parts.wheels ? wheelStats(parts.wheels) : undefined;
-  if (axle && wheel) {
-    group.add(...axleVisuals(assets, frame, axle, wheel));
-    for (const offset of wheelOffsets(frame, axle, wheel)) {
-      const mesh = wheelVisual(assets, wheel);
+  const corners = ([0, 1, 2, 3] as const).map((corner) => {
+    const id = parts.wheelSet?.[corner] ?? parts.wheels;
+    return id ? wheelStats(id) : undefined;
+  });
+  if (axle && !corners.includes(undefined)) {
+    const cornerWheels = corners as WheelStats[];
+    group.add(...axleVisuals(assets, frame, axle, cornerWheels.reduce((a, b) => (b.radius > a.radius ? b : a))));
+    for (const [corner, offset] of wheelOffsets(frame, axle, cornerWheels).entries()) {
+      const mesh = wheelVisual(assets, cornerWheels[corner] as WheelStats);
       mesh.position.copy(offset);
       group.add(mesh);
     }

@@ -20,9 +20,9 @@ Every area currently contains a small **placeholder** that proves the loop works
 | Foundation | `src/core`, `src/main.ts`, `index.html`, `src/style.css`, build config | | | Loop, physics world, renderer, state flow, events, rng, settings, build format, model loading |
 | Vehicle and parts | `src/vehicle` | `createVehicleModule` | `VehicleModule`, `Vehicle`, `PartCatalogue` | 3 frames, 5 axles, 3 wheels, 2 seats, 4 junk items. A box on four hinged wheels, no suspension |
 | Track and gadgets | `src/track` | `createTrackModule` | `TrackModule`, `Track` | Built: seeded infinite hill, 13 gadgets, scenery. See "The track" below |
-| Build screen, HUD, menus | `src/ui` | `createUi` | `UiModule` | Plain buttons for the whole flow. Junk is glued at a random spot instead of dragged |
-| Cameras | `src/camera` | `createCameraRig` | `CameraRig` | Simple follow and side views; free mode only looks around |
-| Nudge ("god finger flick") | `src/nudge` | `createNudgeController` | `NudgeController` | A fixed forward-and-up shove from a button |
+| Build screen, HUD, menus | `src/ui` | `createUi` | `UiModule` | Built: menu, settings, the dumpster build yard (`build/yard.ts`), start pins and countdown, run HUD, results. Asks for the leaderboard with `leaderboard:open` |
+| Cameras | `src/camera` | `createCameraRig` | `CameraRig` | Built: follow, director (cuts between side, trackside, drone and head-on shots) and free fly; holds a stage shot for the menu and build yard |
+| Nudge ("god finger flick") | `src/nudge` | `createNudgeController` | `NudgeController` | Built: HUD button or a swipe on the 3D view; a giant finger flicks the vehicle, the push lands when it connects |
 | Audio | `src/audio` | `createAudio` | `AudioModule` | Built: chiptune music per screen, synthesised effects for every event, and a speaker button (`#audio-controls`) for mute and volumes. See below |
 | Leaderboard | `src/leaderboard` | `createLeaderboard` | `LeaderboardService` | Not a placeholder any more: leaderboard screen, save-score dialog and test drives, in its own layer above the UI. Scores stay in this browser until the hosted backend lands. See `docs/LEADERBOARD.md` |
 
@@ -46,13 +46,17 @@ Your `create…(ctx)` function runs before the other areas exist. Inside it you 
 `menu → build → run → results`, owned by `src/core/game.ts`. Areas ask for moves through `ctx.game` (`GameApi`):
 
 - `startBuild()` dumps a fresh pile of junk and starts the build timer (`settings.buildSeconds`).
-- `pickPart(id)` fills the frame, axle, wheels or seat slot. `attachJunk(id, position, rotation)` glues junk onto the frame once a frame, an axle and wheels are chosen; `removeAttachment()` pulls one off. Changing the frame clears the glued junk.
+- `pickPart(id)` fills the frame, axle, wheels (all four corners) or seat slot. `mountWheel(id, corner)` puts one wheel on one corner, so the four may differ; the build is ready once a frame, an axle and all four wheels are on. `attachJunk(id, position, rotation)` glues junk onto the frame once a frame, an axle and wheels are chosen; `removeAttachment()` pulls one off. Changing the frame clears the glued junk.
 - `finishBuild()` locks it in. If the timer runs out first, empty slots are filled at random.
 - `startRun(build, { trackSeed, testRun })` puts any build on the start line, held by the gate. This is how a leaderboard vehicle is test-driven.
 - `launch()` drops the gate. The run ends when the vehicle has been nearly still for 1.5 seconds, or falls off the world.
 - `retry()` repeats the same build on the same track. `toMenu()` goes home.
 
 Core owns the build session and the run (`ctx.game.build`, `ctx.game.run`); the UI only displays them.
+
+### The build screen
+
+The player drags a frame from the dumped pile onto the turntable, then an axle, then wheels one at a time (any mix), optionally a seat, then long-presses loose junk and drags it onto the vehicle, where it glues at the spot and angle it touches. Dragging elsewhere turns the vehicle; pinch or the mouse wheel zooms. The yard measures parts from `createPartPreview` and finds glue spots by raycasting `createBuildPreview`, so it never needs a part's stats. Until all four wheels are on it shows axles and wheels from the loose part previews at estimated positions; after that `createBuildPreview` draws the real thing.
 
 ## Events
 
@@ -105,6 +109,7 @@ A vehicle is stored as a `VehicleBuild` (`src/core/contracts.ts`): frame id, axl
 - Part ids are permanent. Leaderboards store them, so never rename one.
 - The same build must always assemble into the same vehicle. Draw any variation from `build.seed`.
 - Part stats are private to `src/vehicle`. `PartInfo` (id, kind, name) is all the rest of the game may see, because players are meant to discover stats by testing.
+- Wheels may differ per corner: `wheelSet` (`[front -X, front +X, rear -X, rear +X]`) is present only when they do, and `wheels` then equals `wheelSet[0]`. Read a corner with `wheelAt(build, corner)` from `src/core/build.ts`.
 - A build carries at most 64 pieces of junk (`MAX_ATTACHMENTS`). That is only a safety limit for physics and the leaderboard.
 
 ## Looks: models and code-drawn shapes

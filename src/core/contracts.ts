@@ -96,14 +96,30 @@ export interface VehicleBuild {
   frame: PartId;
   /** One axle type, used front and back. */
   axle: PartId;
-  /** One wheel type, used at every wheel position. */
+  /**
+   * The wheel type. With `wheelSet` absent it is used at all four corners;
+   * otherwise it equals `wheelSet[0]` (kept so older readers still work).
+   */
   wheels: PartId;
+  /**
+   * One wheel type per corner, when they are not all the same. Use
+   * `wheelAt(build, corner)` from core/build.ts instead of reading this.
+   */
+  wheelSet?: WheelSet;
   seat: PartId | null;
   /** Junk glued onto the frame, in the order it was stuck on. May be empty. */
   attachments: Attachment[];
   /** Seeds per-vehicle variation (cosmetics, small tolerances). */
   seed: number;
 }
+
+/**
+ * Wheels by corner, looking at the vehicle in its own space (+Z forward):
+ * `[front -X, front +X, rear -X, rear +X]`.
+ */
+export type WheelSet = [PartId, PartId, PartId, PartId];
+/** Index into a WheelSet. */
+export type WheelCorner = 0 | 1 | 2 | 3;
 
 /**
  * One piece of junk glued to the frame. The pose is in the frame's local
@@ -140,13 +156,16 @@ export interface BuildSession {
   readonly selection: {
     frame: PartId | null;
     axle: PartId | null;
+    /** The wheel on the first filled corner, or null with no wheels on yet. */
     wheels: PartId | null;
+    /** What is on each corner so far (see WheelSet for the order). */
+    readonly wheelSet: readonly (PartId | null)[];
     seat: PartId | null;
     readonly attachments: readonly Attachment[];
   };
   /** Seconds left on the build timer. */
   readonly remaining: number;
-  /** True once a frame, an axle and wheels are chosen (a seat is optional). */
+  /** True once a frame, an axle and all four wheels are on (a seat is optional). */
   readonly ready: boolean;
 }
 
@@ -209,7 +228,15 @@ export interface VehicleModule extends System {
    * raycast against it to find where a dragged piece of junk lands. Caller
    * disposes.
    */
-  createBuildPreview(parts: { frame: PartId; axle: PartId | null; wheels: PartId | null; seat: PartId | null; attachments: readonly Attachment[] }): THREE.Object3D;
+  createBuildPreview(parts: {
+    frame: PartId;
+    axle: PartId | null;
+    wheels: PartId | null;
+    /** Per-corner wheels, when they differ. Wins over `wheels`. */
+    wheelSet?: WheelSet;
+    seat: PartId | null;
+    attachments: readonly Attachment[];
+  }): THREE.Object3D;
 }
 
 /**
@@ -269,12 +296,32 @@ export interface TrackModule extends System {
 
 export type CameraMode = 'follow' | 'directed' | 'free';
 
+/**
+ * A fixed shot for screens that have no run to look at (the menu, the build
+ * yard). World space.
+ */
+export interface CameraShot {
+  position: Vec3;
+  target: Vec3;
+  /** Vertical field of view in degrees. Default 65. */
+  fov?: number;
+  /** Gentle side-to-side drift in metres, so a still screen feels alive. Default 0. */
+  sway?: number;
+}
+
 /** Drives `ctx.camera`. Finds its target through `ctx.game.run`. */
 export interface CameraRig extends System {
   readonly mode: CameraMode;
   setMode(mode: CameraMode): void;
   /** follow -> directed -> free -> follow. Returns the new mode. */
   cycleMode(): CameraMode;
+  /**
+   * Where the camera sits while there is no run (menu, build). The UI sets
+   * this; a run always takes over. `cut` jumps there instead of gliding.
+   */
+  setStage?(shot: CameraShot | null, cut?: boolean): void;
+  /** A jolt, 0..1. The rig already shakes on `vehicle:impact` by itself. */
+  shake?(strength: number): void;
 }
 
 /** The "god finger flick". Refills to `settings.nudgeCount` on every `run:ready`. */
@@ -381,11 +428,19 @@ export interface GameApi {
 
   /** menu/results -> build: dumps fresh junk and starts the timer. */
   startBuild(): void;
-  /** Put a part from the dump into its slot (replaces what was there). */
+  /**
+   * Put a part from the dump into its slot (replaces what was there). A
+   * wheel goes onto all four corners at once; use `mountWheel` for one.
+   */
   pickPart(id: PartId): void;
   /**
+   * Put one wheel from the dump on one corner (replacing what was there).
+   * Corners may carry different wheel types. Returns false if refused.
+   */
+  mountWheel(id: PartId, corner: WheelCorner): boolean;
+  /**
    * Glue a piece of junk from the dump onto the frame, at a pose in the
-   * frame's local space. Needs a frame, an axle and wheels first. Returns false if
+   * frame's local space. Needs a frame, an axle and all four wheels first. Returns false if
    * refused (wrong phase, not in the dump, or the build is full).
    */
   attachJunk(id: PartId, position: Vec3, rotation?: { x: number; y: number; z: number; w: number }): boolean;

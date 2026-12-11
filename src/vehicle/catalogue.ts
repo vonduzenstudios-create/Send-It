@@ -125,6 +125,7 @@ export const catalogue: PartCatalogue = {
     BY_ID.get(build.frame)?.kind === 'frame' &&
     BY_ID.get(build.axle)?.kind === 'axle' &&
     BY_ID.get(build.wheels)?.kind === 'wheel' &&
+    (build.wheelSet === undefined || build.wheelSet.every((id) => BY_ID.get(id)?.kind === 'wheel')) &&
     (build.seat === null || BY_ID.get(build.seat)?.kind === 'seat') &&
     build.attachments.every((a) => BY_ID.get(a.part)?.kind === 'junk'),
 };

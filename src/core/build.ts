@@ -1,4 +1,4 @@
-import type { Attachment, PartId, Vec3, VehicleBuild } from './contracts';
+import type { Attachment, PartId, Vec3, VehicleBuild, WheelCorner, WheelSet } from './contracts';
 
 const PART_ID = /^[a-z0-9-]+$/;
 
@@ -31,6 +31,7 @@ export function isVehicleBuild(value: unknown): value is VehicleBuild {
     isPartId(b.frame) &&
     isPartId(b.axle) &&
     isPartId(b.wheels) &&
+    (b.wheelSet === undefined || (Array.isArray(b.wheelSet) && b.wheelSet.length === 4 && b.wheelSet.every(isPartId) && b.wheelSet[0] === b.wheels)) &&
     (b.seat === null || isPartId(b.seat)) &&
     Array.isArray(b.attachments) &&
     b.attachments.length <= MAX_ATTACHMENTS &&
@@ -69,12 +70,16 @@ export function makeBuild(
   seat: PartId | null,
   seed: number,
   attachments: readonly Attachment[] = [],
+  wheelSet?: readonly PartId[],
 ): VehicleBuild {
+  // Four different corners only when they really differ, so plain builds keep their short form.
+  const mixed = wheelSet?.length === 4 && wheelSet.some((id) => id !== wheelSet[0]);
   return {
     v: 1,
     frame,
     axle,
-    wheels,
+    wheels: mixed ? (wheelSet[0] as PartId) : wheels,
+    ...(mixed ? { wheelSet: [...wheelSet] as WheelSet } : {}),
     seat,
     attachments: attachments.slice(0, MAX_ATTACHMENTS).map((a) => ({
       part: a.part,
@@ -85,19 +90,23 @@ export function makeBuild(
   };
 }
 
+/** The wheel type on one corner of a build (see WheelSet for the order). */
+export const wheelAt = (build: Pick<VehicleBuild, 'wheels' | 'wheelSet'>, corner: WheelCorner): PartId => build.wheelSet?.[corner] ?? build.wheels;
+
 /**
  * Compact text form, safe in a URL query value:
  *
  *   1.bed-frame.broom.pizza-pan.bucket.9f3a01c2.anvil:0,250,-400:0,0,0,1000;brick:...
  *
  * Fields are split by `.`; a missing seat or an empty attachment list is `_`.
+ * Four different wheels are written `a~b~c~d` in the wheels field.
  * Each attachment is `part:x,y,z:qx,qy,qz,qw` with whole numbers (millimetres,
  * and thousandths for the quaternion), so no decimal points appear.
  */
 export function encodeBuild(build: VehicleBuild): string {
   const ints = (values: readonly number[]): string => values.map((n) => Math.round(n * 1000)).join(',');
   const attachments = build.attachments.map((a) => `${a.part}:${ints(a.position)}:${ints(a.rotation)}`).join(';');
-  return [build.v, build.frame, build.axle, build.wheels, build.seat ?? '_', build.seed.toString(16), attachments || '_'].join('.');
+  return [build.v, build.frame, build.axle, build.wheelSet ? build.wheelSet.join('~') : build.wheels, build.seat ?? '_', build.seed.toString(16), attachments || '_'].join('.');
 }
 
 /** Reverse of encodeBuild. Returns null for anything malformed. */
@@ -120,6 +129,17 @@ export function decodeBuild(text: string): VehicleBuild | null {
       attachments.push({ part, position: position as Attachment['position'], rotation: rotation as Attachment['rotation'] });
     }
   }
-  const build = { v: 1, frame, axle, wheels, seat: seat === '_' ? null : seat, attachments, seed: parseInt(seedHex, 16) };
+  const set = wheels.split('~');
+  if (set.length !== 1 && set.length !== 4) return null;
+  const build = {
+    v: 1,
+    frame,
+    axle,
+    wheels: set[0],
+    ...(set.length === 4 ? { wheelSet: set } : {}),
+    seat: seat === '_' ? null : seat,
+    attachments,
+    seed: parseInt(seedHex, 16),
+  };
   return isVehicleBuild(build) ? build : null;
 }
