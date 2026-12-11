@@ -61,6 +61,8 @@ import { addRunningGear, bodyVisual, poseRunningGear } from './visuals';
 
 const GRAVITY = 9.81;
 const AIR_DENSITY = 1.2;
+/** Farther than the chassis can move in one physics step (200 m/s): a bigger jump is a teleport, not motion. */
+const MAX_STEP_JUMP = 200 / 60;
 /** Drag area of the bare running gear (axles, wheels) in square metres. */
 const BASE_DRAG_AREA = 0.12;
 /** Rapier cylinders and capsules stand along Y; wheels and axles lie along X. */
@@ -151,6 +153,9 @@ interface Piece {
 interface Debris {
   body: RAPIER.RigidBody;
   visual: THREE.Object3D | null;
+  /** Pose before the latest physics step, for drawing between steps. */
+  prevAt: THREE.Vector3;
+  prevTurn: THREE.Quaternion;
 }
 
 /** One direction a wheel can push the vehicle in: along the ground normal, forwards, or sideways. */
@@ -909,7 +914,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       piece.visual.position.set(position.x, position.y, position.z);
       piece.visual.quaternion.copy(bodyRotation);
     }
-    debris.push({ body: loose, visual: piece.visual });
+    debris.push({ body: loose, visual: piece.visual, prevAt: new THREE.Vector3().copy(position), prevTurn: bodyRotation.clone() });
     ctx.bus.emit('vehicle:break', { kind: piece.kind, partId: piece.partId, position, mass: piece.mass, material: piece.material });
   }
 
@@ -985,6 +990,39 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     if (inAir) chassis.applyImpulse({ x: 0, y: -AIR_WEIGHT * GRAVITY * chassis.mass() * dt, z: 0 }, true);
   }
 
+  // The chassis pose before the latest physics step, so frames drawn between
+  // steps can place the vehicle smoothly (see Physics.alpha).
+  const prevAt = new THREE.Vector3();
+  const prevTurn = new THREE.Quaternion();
+  const drawnAt = new THREE.Vector3();
+  const drawnTurn = new THREE.Quaternion();
+  let stepped = false;
+  function rememberPose(): void {
+    const t = chassis.translation();
+    const r = chassis.rotation();
+    prevAt.set(t.x, t.y, t.z);
+    prevTurn.set(r.x, r.y, r.z, r.w);
+    stepped = true;
+    for (const loose of debris) {
+      const lt = loose.body.translation();
+      const lr = loose.body.rotation();
+      loose.prevAt.set(lt.x, lt.y, lt.z);
+      loose.prevTurn.set(lr.x, lr.y, lr.z, lr.w);
+    }
+  }
+  /** Fills drawnAt/drawnTurn with the pose to draw this frame. */
+  function drawnPose(): void {
+    const t = chassis.translation();
+    const r = chassis.rotation();
+    drawnAt.set(t.x, t.y, t.z);
+    drawnTurn.set(r.x, r.y, r.z, r.w);
+    // Nothing to blend from yet, or the chassis jumped (more than any step could move it): draw it where it is.
+    if (!stepped || prevAt.distanceToSquared(drawnAt) > MAX_STEP_JUMP * MAX_STEP_JUMP) return;
+    const alpha = ctx.physics.alpha;
+    drawnAt.lerpVectors(prevAt, drawnAt, alpha);
+    drawnTurn.slerpQuaternions(prevTurn, drawnTurn, alpha);
+  }
+
   const vehicle: Vehicle = {
     build,
     object: root,
@@ -993,6 +1031,14 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     position: () => {
       const t = chassis.translation();
       return { x: t.x, y: t.y, z: t.z };
+    },
+    renderPosition: () => {
+      drawnPose();
+      return { x: drawnAt.x, y: drawnAt.y, z: drawnAt.z };
+    },
+    renderRotation: () => {
+      drawnPose();
+      return { x: drawnTurn.x, y: drawnTurn.y, z: drawnTurn.z, w: drawnTurn.w };
     },
     velocity: () => {
       const v = chassis.linvel();
@@ -1016,6 +1062,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       if (!held) chassis.applyTorqueImpulse(impulse, true);
     },
     fixedUpdate(dt) {
+      rememberPose(); // core steps the world right after this
       if (held) return;
       stepBreaks(dt);
       const grounded = stepWheels(dt);
@@ -1042,10 +1089,9 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       if (!loose) airTime = 0;
     },
     update() {
-      const t = chassis.translation();
-      const r = chassis.rotation();
-      body.position.set(t.x, t.y, t.z);
-      body.quaternion.set(r.x, r.y, r.z, r.w);
+      drawnPose();
+      body.position.copy(drawnAt);
+      body.quaternion.copy(drawnTurn);
       wheels.forEach((wheel, i) => {
         const visual = gear.wheels[i];
         if (!visual) return;
@@ -1064,8 +1110,10 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
         if (!loose.visual) continue;
         const dt = loose.body.translation();
         const dr = loose.body.rotation();
-        loose.visual.position.set(dt.x, dt.y, dt.z);
+        const alpha = ctx.physics.alpha;
+        loose.visual.position.set(dt.x, dt.y, dt.z).lerp(loose.prevAt, 1 - alpha);
         loose.visual.quaternion.set(dr.x, dr.y, dr.z, dr.w);
+        loose.visual.quaternion.slerpQuaternions(loose.prevTurn, loose.visual.quaternion, alpha);
       }
     },
     dispose() {

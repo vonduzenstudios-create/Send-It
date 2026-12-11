@@ -1,8 +1,12 @@
 export interface LoopCallbacks {
   /** One fixed physics step. */
   fixed(dt: number): void;
-  /** One rendered frame; `dt` is real elapsed time, capped. */
-  frame(dt: number): void;
+  /**
+   * One rendered frame; `dt` is real elapsed time, capped. `alpha` (0..1) is
+   * how far this frame sits between the last physics step and the next, for
+   * drawing moving bodies smoothly between steps.
+   */
+  frame(dt: number, alpha: number): void;
 }
 
 /** Most physics steps allowed in one frame before the game slows down instead of spiralling. */
@@ -25,7 +29,7 @@ export function createStepper(fixedDt: number, callbacks: LoopCallbacks): (elaps
       steps++;
     }
     if (steps === MAX_STEPS) accumulator = 0;
-    callbacks.frame(dt);
+    callbacks.frame(dt, Math.min(1, accumulator / fixedDt));
   };
 }
 

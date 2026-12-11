@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cameraMode: 'follow',
   tiltSteer: true,
   tiltSensitivity: 1,
+  quality: 'auto',
 };
 
 const KEY = 'send-it:settings:v1';
@@ -32,6 +33,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     cameraMode: r.cameraMode === 'directed' || r.cameraMode === 'free' ? r.cameraMode : 'follow',
     tiltSteer: r.tiltSteer !== false,
     tiltSensitivity: clamp(num(r.tiltSensitivity, d.tiltSensitivity), 0.25, 3),
+    quality: r.quality === 'low' || r.quality === 'medium' || r.quality === 'high' ? r.quality : 'auto',
   };
 }
 

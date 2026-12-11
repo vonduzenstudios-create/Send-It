@@ -254,7 +254,10 @@ export function createCameraRig(ctx: GameContext): CameraRig {
         want.fov = stage.fov ?? BASE_FOV;
         want.stiffness = 3.5;
       } else {
-        const p = run.vehicle.position();
+        // Frame where the vehicle is drawn, not where physics last put it: physics
+        // steps at 60 Hz, screens draw faster or unevenly, and chasing the raw pose
+        // makes the vehicle judder (looks blurry) against the smoothly moving camera.
+        const p = run.vehicle.renderPosition();
         anchor.set(p.x, p.y, p.z);
         const speed = run.speed;
         const live = run.launched && !run.result;

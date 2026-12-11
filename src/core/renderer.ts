@@ -10,8 +10,12 @@ export interface View {
 const SKY = 0x7ec8e3;
 
 /**
- * Renderer, scene, base lighting and the one camera, sized to the portrait
- * stage. The look is low-poly: use flat-shaded materials (`flatShading: true`).
+ * Renderer, scene and the one camera, sized to the portrait stage. The look
+ * is low-poly: use flat-shaded materials (`flatShading: true`).
+ *
+ * Sky, lights, shadows, fog, weather and post-processing belong to
+ * `src/atmosphere`, which also draws the frame; the plain background and fog
+ * here are only what shows before it takes over.
  */
 export function createView(canvas: HTMLCanvasElement, stage: HTMLElement): View {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -22,11 +26,6 @@ export function createView(canvas: HTMLCanvasElement, stage: HTMLElement): View 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SKY);
   scene.fog = new THREE.Fog(SKY, 80, 320);
-
-  scene.add(new THREE.HemisphereLight(0xdff4ff, 0x6b5a45, 1.6));
-  const sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
-  sun.position.set(30, 60, -20);
-  scene.add(sun);
 
   // Portrait: a tall, narrow frustum, so a wider vertical field of view.
   const camera = new THREE.PerspectiveCamera(65, 9 / 16, 0.1, 600);
