@@ -73,7 +73,7 @@ export function createCameraRig(ctx: GameContext): CameraRig {
   const free = createFreeFly(ctx.canvas, () => mode === 'free' && ctx.game.run !== null);
   const view = createOrbit(ctx.canvas, camera, () => {
     const run = ctx.game.run;
-    return run && mode !== 'free' && !cinema && ctx.game.state === 'run' ? run.vehicle.object : null;
+    return run && mode !== 'free' && !cinema && !beat.active && ctx.game.state === 'run' ? run.vehicle.object : null;
   });
 
   function measure(run: RunInfo): void {
@@ -373,7 +373,8 @@ export function createCameraRig(ctx: GameContext): CameraRig {
           // The beat has the camera.
         } else if (mode === 'follow') follow(run, anchor, speed);
         else directed(run, anchor, speed, dt);
-        if (!cinema) {
+        // The player's orbit, except while a film shot or the slingshot beat has the camera.
+        if (!cinema && !beat.active) {
           view.apply(want.position, want.look, anchor);
           if (view.active) clearOfTrack(run, want.position, 0.6);
           // Follow the finger closely while it drags.
