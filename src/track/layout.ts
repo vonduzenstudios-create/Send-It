@@ -63,7 +63,7 @@ export const LAYOUT_TUNING = {
   /** Clear track between gadgets, in metres ... */
   gap: [5, 13] as const,
   /** ... stretching by 100% every this many metres, so gadgets thin out and runs end. */
-  gapGrowth: 1200,
+  gapGrowth: 350,
   /** A drop counts as steep above this grade. */
   steepGrade: 0.1,
   /** "Planar" gadgets wait until the grade changes less than this over their length. */
