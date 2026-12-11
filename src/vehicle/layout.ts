@@ -7,10 +7,10 @@
  * centre, +Y up, +Z forward.
  */
 import type { PartId, SideMount } from '../core/contracts';
-import { axleStats, frameStats, wheelStats, wingStats } from './catalogue';
+import { BOLTED_ON, axleStats, frameStats, wheelStats, wingStats } from './catalogue';
 import type { AxleStats, FrameStats, WheelStats, WingStats } from './catalogue';
 
-/** Height of the bump stop between frame and axle. */
+/** Height of the bump stop between frame and wheel stub. */
 const SPRING_SEAT = 0.02;
 /** Gap between wheels stacked side by side on one stub. */
 const DUALLY_GAP = 0.015;
@@ -28,7 +28,7 @@ export interface WheelMount {
   wheel: WheelStats;
   /** -1 left, +1 right. */
   side: number;
-  /** Which axle it is on: 0 front, 1 rear, or -1 for an extra wheel on its own stub. */
+  /** Which end it is on: 0 front, 1 rear, or -1 for an extra wheel. (An old build's solid axle joins each end's pair.) */
   axleIndex: number;
   /** How far the wheel can rise before the suspension bottoms out: spring travel plus tyre squash. */
   travel: number;
@@ -53,22 +53,25 @@ export interface WingMount {
 export interface Layout {
   frameId: PartId;
   frame: FrameStats;
+  /** The solid axle an old build hangs its wheels from (see VehicleBuild.axle); null for every new build. */
   axleId: PartId | null;
-  axle: AxleStats | null;
-  /** Empty until both an axle and wheels are chosen. Corner wheels first, then extra ones. */
+  /** What the wheels hang from: the old build's axle, or the bolted-on stubs every new vehicle has. */
+  axle: AxleStats;
+  /** Corner wheels first, then extra ones. Only the wheels chosen so far. */
   wheels: WheelMount[];
   wings: WingMount[];
-  /** Height of the axle line with the suspension fully extended (the lowest wheel, if they differ). */
+  /** Height of the wheel centres with the suspension fully extended (the lowest wheel, if they differ). */
   axleY: number;
-  /** Front and rear axle positions along the frame. */
+  /** Front and rear wheel positions along the frame. */
   axleZ: [number, number];
-  /** Tip-to-tip length of one axle. */
+  /** Tip-to-tip length of an old build's axle. */
   axleLength: number;
 }
 
 export interface LayoutParts {
   frame: PartId;
-  axle: PartId | null;
+  /** Old builds only (see VehicleBuild.axle). */
+  axle?: PartId | null;
   /** The wheel type used at every corner that `wheelSet` does not name. */
   wheels: PartId | null;
   /**
@@ -85,18 +88,18 @@ export interface LayoutParts {
 export function layoutFor(parts: LayoutParts): Layout | null {
   const frame = frameStats(parts.frame);
   if (!frame) return null;
-  const axle = parts.axle ? (axleStats(parts.axle) ?? null) : null;
+  const legacy = parts.axle ? (axleStats(parts.axle) ?? null) : null;
+  const axle = legacy ?? BOLTED_ON;
   const [hx, hy, hz] = frame.half;
-  const axleRadius = axle?.radius ?? 0.03;
-  // The frame rides above the axle on springs: the gap is the suspension travel.
-  let axleY = -hy - axleRadius - SPRING_SEAT;
+  const axleRadius = axle.radius;
+  // The frame rides above the wheels on springs: the gap is the suspension travel.
+  let axleY = -hy - axleRadius - SPRING_SEAT - axle.travel;
   const az = hz * (frame.axleAt ?? 0.75);
-  const reach = axle?.reach ?? 0.1;
-  if (axle) axleY -= axle.travel;
+  const reach = axle.reach;
 
   const wheels: WheelMount[] = [];
   let widest = 0.05;
-  if (axle) {
+  {
     for (let index = 0; index < 4; index++) {
       const wheelId = parts.wheelSet?.[index] || parts.wheels;
       const wheel = wheelId ? wheelStats(wheelId) : undefined;
@@ -109,7 +112,7 @@ export function layoutFor(parts: LayoutParts): Layout | null {
       axleY = Math.min(axleY, y);
       wheels.push({ index, wheelId, wheel, side, axleIndex, travel, x: side * (hx + reach + wheel.width / 2), y, z: axleIndex === 0 ? az : -az });
     }
-    // Extra wheels: anywhere along either side, each on its own stub of the axle. One that
+    // Extra wheels: anywhere along either side, each on its own stub. One that
     // would run into a wheel already there goes outboard of it instead, like a lorry's twin wheels.
     (parts.extraWheels ?? []).forEach((extra, i) => {
       const wheel = wheelStats(extra.part);
@@ -144,7 +147,7 @@ export function layoutFor(parts: LayoutParts): Layout | null {
   return {
     frameId: parts.frame,
     frame,
-    axleId: axle ? parts.axle : null,
+    axleId: legacy ? parts.axle! : null,
     axle,
     wheels,
     wings,

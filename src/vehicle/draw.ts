@@ -528,7 +528,7 @@ const AXLE: Record<PartId, (length: number, r: number) => Prim[]> = {
   crowbar: (length, r) => [cylX(0x9b2226, r, r, length, 6), box(0x9b2226, [0.03, 0.03, 0.1], [length / 2 - 0.015, 0, 0.04]), box(0x9b2226, [0.03, 0.03, 0.08], [-length / 2 + 0.015, 0, -0.03])],
 };
 
-export function drawAxle(id: PartId, axle: AxleStats, length: number): THREE.Mesh {
+export function drawAxle(id: PartId, axle: Pick<AxleStats, 'radius'>, length: number): THREE.Mesh {
   const prims = AXLE[id]?.(length, axle.radius) ?? [cylX(STEEL, axle.radius, axle.radius, length, 6)];
   return build(prims);
 }

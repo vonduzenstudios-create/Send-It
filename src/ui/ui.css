@@ -374,9 +374,6 @@
   background: color-mix(in srgb, var(--c) 30%, var(--paper));
   opacity: 0.8;
 }
-.slot-axle {
-  --c: var(--purple);
-}
 .slot-wheel {
   --c: var(--orange);
 }

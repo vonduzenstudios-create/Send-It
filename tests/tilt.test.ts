@@ -68,7 +68,7 @@ async function runWithLean(build: VehicleBuild, trackSeed: number, hold: number,
 
 describe('tilt steering', () => {
   it('leaning right steers towards -X (the player\'s right), leaning left towards +X', async () => {
-    const builds = [makeBuild('fridge', 'rolling-pin', 'bike-tire', 3), makeBuild('bathtub', 'broom', 'pizza-pan', 1)];
+    const builds = [makeBuild('fridge', 'bike-tire', 3), makeBuild('bathtub', 'pizza-pan', 1)];
     let right = { x: 0, leans: [] as number[] };
     let left = right;
     for (const [i, build] of builds.entries()) {

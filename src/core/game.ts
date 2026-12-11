@@ -48,7 +48,7 @@ const FALL_DEPTH = 20;
 interface MutableBuild extends BuildSession {
   dump: JunkDump;
   seed: number;
-  selection: { frame: PartId | null; axle: PartId | null; wheels: PartId | null; wheelSet: (PartId | null)[]; extraWheels: ExtraWheel[]; wings: Wing[]; attachments: Attachment[] };
+  selection: { frame: PartId | null; wheels: PartId | null; wheelSet: (PartId | null)[]; extraWheels: ExtraWheel[]; wings: Wing[]; attachments: Attachment[] };
   remaining: number;
 }
 
@@ -105,7 +105,6 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       // Out of time: the pile decides for you.
       const rng = createRng(seed).fork('autofill');
       selection.frame ??= dump.frames.length ? rng.pick(dump.frames) : null;
-      selection.axle ??= dump.axles.length ? rng.pick(dump.axles) : null;
       // Bare corners get a lucky dip from the wheels still lying in the pile.
       const left = [...dump.wheels];
       for (const id of [...selection.wheelSet, ...selection.extraWheels.map((wheel) => wheel.part)]) {
@@ -116,8 +115,8 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       selection.wheelSet = selection.wheelSet.map((id) => id ?? spares.pop() ?? null);
       selection.wheels = selection.wheelSet[0] ?? null;
     }
-    if (!selection.frame || !selection.axle || !selection.wheels || selection.wheelSet.includes(null)) return;
-    const finished = makeBuild(selection.frame, selection.axle, selection.wheels, seed, selection.attachments, selection.wheelSet as PartId[], {
+    if (!selection.frame || !selection.wheels || selection.wheelSet.includes(null)) return;
+    const finished = makeBuild(selection.frame, selection.wheels, seed, selection.attachments, selection.wheelSet as PartId[], {
       extraWheels: selection.extraWheels,
       wings: selection.wings,
     });
@@ -184,10 +183,10 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       build = {
         dump,
         seed,
-        selection: { frame: null, axle: null, wheels: null, wheelSet: [null, null, null, null], extraWheels: [], wings: [], attachments: [] },
+        selection: { frame: null, wheels: null, wheelSet: [null, null, null, null], extraWheels: [], wings: [], attachments: [] },
         remaining: settings.buildSeconds,
         get ready() {
-          return this.selection.frame !== null && this.selection.axle !== null && !this.selection.wheelSet.includes(null);
+          return this.selection.frame !== null && !this.selection.wheelSet.includes(null);
         },
       };
       setState('build');
@@ -205,9 +204,6 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
         }
         selection.frame = id;
         bus.emit('build:pick', { kind: 'frame', partId: id });
-      } else if (dump.axles.includes(id)) {
-        selection.axle = id;
-        bus.emit('build:pick', { kind: 'axle', partId: id });
       } else if (dump.wheels.includes(id)) {
         const corner = selection.wheelSet.indexOf(null);
         if (corner >= 0) game.mountWheel(id, corner as WheelCorner);
@@ -228,7 +224,7 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
     mountExtraWheel(id, side, z) {
       if (!build || !build.dump.wheels.includes(id)) return false;
       const { selection } = build;
-      if (!selection.frame || !selection.axle || selection.extraWheels.length >= MAX_EXTRA_WHEELS || spare(id) < 1) return false;
+      if (!selection.frame || selection.extraWheels.length >= MAX_EXTRA_WHEELS || spare(id) < 1) return false;
       selection.extraWheels.push(makeSideMount(id, side, z));
       bus.emit('build:pick', { kind: 'wheel', partId: id });
       return true;
@@ -261,11 +257,12 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       bus.emit('build:detach', { count: attachments.length });
     },
 
-    attachJunk(id, position, rotation) {
+    attachJunk(id, position, rotation, on) {
       if (!build?.ready || !build.dump.junk.includes(id)) return false;
       const { attachments } = build.selection;
       if (attachments.length >= MAX_ATTACHMENTS || spare(id) < 1) return false;
-      attachments.push(makeAttachment(id, position, rotation));
+      if (on !== undefined && !(Number.isInteger(on) && on >= 0 && on < attachments.length)) return false;
+      attachments.push(makeAttachment(id, position, rotation, on));
       bus.emit('build:attach', { partId: id, count: attachments.length });
       return true;
     },
@@ -275,7 +272,21 @@ export function createGame(bus: EventBus, initialSettings: Settings): GameHost {
       const { attachments } = build.selection;
       const at = index ?? attachments.length - 1;
       if (at < 0 || at >= attachments.length) return;
-      attachments.splice(at, 1);
+      // It goes with everything stacked on it (and on those, and so on); the rest keep their links.
+      const gone = new Set([at]);
+      attachments.forEach((a, i) => {
+        if (a.on !== undefined && gone.has(a.on)) gone.add(i);
+      });
+      const kept = attachments.filter((_, i) => !gone.has(i));
+      const newIndex = new Map<number, number>();
+      attachments.forEach((_, i) => {
+        if (!gone.has(i)) newIndex.set(i, newIndex.size);
+      });
+      attachments.length = 0;
+      for (const a of kept) {
+        const { on: parent, ...rest } = a;
+        attachments.push(parent === undefined ? rest : { ...rest, on: newIndex.get(parent)! });
+      }
       bus.emit('build:detach', { count: attachments.length });
     },
 
