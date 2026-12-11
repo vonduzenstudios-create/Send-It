@@ -24,7 +24,7 @@ Every area currently contains a small **placeholder** that proves the loop works
 | Cameras | `src/camera` | `createCameraRig` | `CameraRig` | Simple follow and side views; free mode only looks around |
 | Nudge ("god finger flick") | `src/nudge` | `createNudgeController` | `NudgeController` | A fixed forward-and-up shove from a button |
 | Audio | `src/audio` | `createAudio` | `AudioModule` | One square-wave blip per event, no music |
-| Leaderboard | `src/leaderboard` | `createLeaderboard` | `LeaderboardService` | Works, in this browser's local storage only |
+| Leaderboard | `src/leaderboard` | `createLeaderboard` | `LeaderboardService` | Not a placeholder any more: leaderboard screen, save-score dialog and test drives, in its own layer above the UI. Scores stay in this browser until the hosted backend lands. See `docs/LEADERBOARD.md` |
 
 `src/ui`, `src/camera` and `src/nudge` are one work area and may be built together.
 
@@ -64,7 +64,8 @@ Areas react to each other through `ctx.bus`. The full typed list, with who emits
 - Nudge: `nudge:used`, `nudge:denied`
 - Camera: `camera:mode`
 - UI: `ui:click`
-- Leaderboard: `leaderboard:submit`
+- Leaderboard: `leaderboard:submit`, `leaderboard:close`
+- Anyone, to show the leaderboard screen: `leaderboard:open`
 
 Audio and the HUD should need nothing but these.
 
@@ -117,7 +118,7 @@ The whole Kenney Toy Car Kit is not in the repository, only the pieces listed in
 
 - **Breakable vehicles** are for a later durability minigame. Nothing breaks today, but a vehicle is already a set of bodies held by joints and `Vehicle.bodies` exposes them all, so breaking joints later does not change the contract.
 - **Several vehicles at once.** `Track.fixedUpdate` already takes a list of vehicles; core runs one for now.
-- **Hosted leaderboard.** `LeaderboardService` is async so a hosted backend can replace `src/leaderboard/local.ts` without touching anything else.
+- **Hosted leaderboard.** `LeaderboardService` is async, and behind it `src/leaderboard` talks to a four-call `LeaderboardBackend`. The hosted one (Supabase) replaces `local.ts` there without touching anything else; the table is sketched in `docs/LEADERBOARD.md`.
 - **Which track a score counts on.** Each run currently gets a random track seed, stored with the score so a test run replays the same hill. Whether everyone should share one track is undecided.
 
 ## Commands
