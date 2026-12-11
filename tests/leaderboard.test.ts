@@ -11,7 +11,7 @@ const memoryStore = () => {
   return { data, getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) };
 };
 
-const build = makeBuild('fridge', 'pool-noodle', 'bike-tire', 'bucket', 0xdeadbeef, [
+const build = makeBuild('fridge', 'pool-noodle', 'bike-tire', 0xdeadbeef, [
   makeAttachment('anvil', { x: 0.1234, y: 0.5, z: -0.25 }, { x: 0, y: 0.7071, z: 0, w: 0.7071 }),
 ]);
 

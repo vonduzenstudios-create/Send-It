@@ -8,7 +8,7 @@
  *   - a frame goes on the turntable, then an axle, then wheels one at a time
  *     (any mix of types; drop on a wheel to swap it),
  *   - once the four corners are on, more wheels can go anywhere along either
- *     side, plank wings stick out of the sides, a seat is optional,
+ *     side, plank wings stick out of the sides,
  *   - loose junk glues exactly where it touches the vehicle.
  * Dragging anywhere else turns the vehicle; pinch or the mouse wheel zooms.
  *
@@ -37,8 +37,8 @@ const BAY = { halfWidth: 2.45, back: -0.35, front: 4.7 };
 /** Where the truck sits behind the menu. */
 const TRUCK_PARKED = { x: 2.6, z: -6.4, yaw: -2.2 };
 /** Longest side of an item as it lies in the pile, by kind (metres). Real sizes return on the vehicle. */
-const PILE_SIZE: Record<string, number> = { frame: 1.6, axle: 1.3, wheel: 0.85, seat: 0.9, junk: 0.75, wing: 1.35 };
-export const KIND_COLOR: Record<string, number> = { frame: 0x3fa7d6, axle: 0x8b6cf0, wheel: 0xff7a1a, seat: 0xf25f9c, junk: 0x39d98a, wing: 0xffd23f };
+const PILE_SIZE: Record<string, number> = { frame: 1.6, axle: 1.3, wheel: 0.85, junk: 0.75, wing: 1.35 };
+export const KIND_COLOR: Record<string, number> = { frame: 0x3fa7d6, axle: 0x8b6cf0, wheel: 0xff7a1a, junk: 0x39d98a, wing: 0xffd23f };
 const pileSize = (kind: string): number => PILE_SIZE[kind] ?? 0.75;
 const kindColor = (kind: string): number => KIND_COLOR[kind] ?? 0x39d98a;
 const CARRY_HEIGHT = 2.1;
@@ -515,7 +515,6 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     };
     add('frame', dump.frames);
     add('axle', dump.axles);
-    add('seat', dump.seats);
     add('wheel', dump.wheels);
     add('wing', dump.wings);
     add('junk', dump.junk);
@@ -637,7 +636,6 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       axle: complete ? s.axle : null,
       wheels: complete ? s.wheels : null,
       ...(complete ? { wheelSet: [...s.wheelSet] as WheelSet } : {}),
-      seat: s.seat,
       attachments: s.attachments,
       ...(complete ? { extraWheels: s.extraWheels } : {}),
       wings: s.wings,
@@ -697,8 +695,8 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     if (!s) return;
     const standLocal = STAND.clone().setY(1.4);
     for (const item of items) {
-      if (item.kind !== 'frame' && item.kind !== 'axle' && item.kind !== 'seat') continue;
-      const chosen = item.id === s.frame || item.id === s.axle || item.id === s.seat;
+      if (item.kind !== 'frame' && item.kind !== 'axle') continue;
+      const chosen = item.id === s.frame || item.id === s.axle;
       if (chosen && item.state !== 'stowed' && item.state !== 'held') stow(item);
       else if (!chosen && item.state === 'stowed') flyTo(item, onTop(), standLocal);
     }
@@ -853,7 +851,6 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         endCarry(carry, 'stow');
         break;
       case 'axle':
-      case 'seat':
         if (!s.frame) return refuse(carry, 'Frame first!');
         game.pickPart(item.id);
         endCarry(carry, 'stow');

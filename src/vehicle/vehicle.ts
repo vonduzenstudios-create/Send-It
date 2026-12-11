@@ -1,7 +1,7 @@
 /**
  * The physics vehicle.
  *
- * One heavy rigid body carries the frame, the seat, both axles, the wheels
+ * One heavy rigid body carries the frame, both axles, the wheels
  * and every piece of glued-on junk, each as its own collider with its own
  * real-world mass. Rapier works out the total mass, the centre of mass and
  * the rotational inertia from those, so where junk is stuck changes how the
@@ -29,7 +29,7 @@
  * solid outrigger, and a damper: a broad board resists being swung through
  * the air, so they slow rolling and pitching, more so at speed.
  *
- * When the vehicle is on its side or roof the wheels, axles, seat and junk
+ * When the vehicle is on its side or roof the wheels, axles and junk
  * are still solid: it tumbles on their colliders.
  *
  * Everything is a pure function of the build and the physics state: no
@@ -216,14 +216,13 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     throw new Error(`Unknown parts in build: ${build.frame}, ${build.axle}, ${build.wheels}`);
   }
   const { world } = ctx.physics;
-  const { frame, axle, seat } = layout;
+  const { frame, axle } = layout;
   const [hx, hy, hz] = frame.half;
   const rng = createRng(build.seed).fork('vehicle');
 
   // ------------------------------------------------------------ mass budget
-  let totalMass = frame.mass + axle.mass * 2 + (seat?.mass ?? 0);
+  let totalMass = frame.mass + axle.mass * 2;
   let dragArea = BASE_DRAG_AREA + frame.cd * (hx * 2) * (hy * 2);
-  if (seat) dragArea += 0.5 * (seat.half[0] * 2) * (seat.half[1] * 2);
   for (const mount of layout.wheels) totalMass += mount.wheel.mass;
   for (const attachment of build.attachments) {
     const junk = junkStats(attachment.part);
@@ -300,16 +299,6 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       .setRestitution(frame.restitution),
     frame.material,
   );
-  if (seat) {
-    add(
-      RAPIER.ColliderDesc.cuboid(seat.half[0], seat.half[1], seat.half[2])
-        .setTranslation(...layout.seatPosition)
-        .setMass(seat.mass)
-        .setFriction(0.6)
-        .setRestitution(seat.restitution),
-      seat.material,
-    );
-  }
   for (const z of layout.axleZ) {
     add(
       RAPIER.ColliderDesc.capsule(Math.max(0.01, layout.axleLength / 2 - axle.radius), axle.radius)

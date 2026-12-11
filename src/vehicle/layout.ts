@@ -7,8 +7,8 @@
  * centre, +Y up, +Z forward.
  */
 import type { PartId, SideMount } from '../core/contracts';
-import { axleStats, frameStats, seatStats, wheelStats, wingStats } from './catalogue';
-import type { AxleStats, FrameStats, SeatStats, WheelStats, WingStats } from './catalogue';
+import { axleStats, frameStats, wheelStats, wingStats } from './catalogue';
+import type { AxleStats, FrameStats, WheelStats, WingStats } from './catalogue';
 
 /** Height of the bump stop between frame and axle. */
 const SPRING_SEAT = 0.02;
@@ -55,8 +55,6 @@ export interface Layout {
   frame: FrameStats;
   axleId: PartId | null;
   axle: AxleStats | null;
-  seatId: PartId | null;
-  seat: SeatStats | null;
   /** Empty until both an axle and wheels are chosen. Corner wheels first, then extra ones. */
   wheels: WheelMount[];
   wings: WingMount[];
@@ -66,8 +64,6 @@ export interface Layout {
   axleZ: [number, number];
   /** Tip-to-tip length of one axle. */
   axleLength: number;
-  /** Centre of the seat. */
-  seatPosition: [number, number, number];
 }
 
 export interface LayoutParts {
@@ -84,14 +80,12 @@ export interface LayoutParts {
   /** Wheels beyond the four corners. */
   extraWheels?: readonly SideMount[] | null;
   wings?: readonly SideMount[] | null;
-  seat: PartId | null;
 }
 
 export function layoutFor(parts: LayoutParts): Layout | null {
   const frame = frameStats(parts.frame);
   if (!frame) return null;
   const axle = parts.axle ? (axleStats(parts.axle) ?? null) : null;
-  const seat = parts.seat ? (seatStats(parts.seat) ?? null) : null;
   const [hx, hy, hz] = frame.half;
   const axleRadius = axle?.radius ?? 0.03;
   // The frame rides above the axle on springs: the gap is the suspension travel.
@@ -152,13 +146,10 @@ export function layoutFor(parts: LayoutParts): Layout | null {
     frame,
     axleId: axle ? parts.axle : null,
     axle,
-    seatId: seat ? parts.seat : null,
-    seat,
     wheels,
     wings,
     axleY,
     axleZ: [az, -az],
     axleLength: (hx + reach + widest) * 2 + 0.04,
-    seatPosition: [0, hy + (seat?.half[1] ?? 0), hz * (frame.seatAt ?? -0.2)],
   };
 }
