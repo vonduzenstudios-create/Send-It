@@ -48,6 +48,7 @@ import { disposeObject } from '../core/assets';
 import type { BodyTag, GameContext, SpawnPoint, Vec3, Vehicle, VehicleBuild } from '../core/contracts';
 import type { Unsubscribe } from '../core/events';
 import { createRng } from '../core/rng';
+import { SOLID_ONLY } from '../core/physics';
 import { junkStats } from './catalogue';
 import type { Material } from './catalogue';
 import { layoutFor } from './layout';
@@ -496,7 +497,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       _top.y += position.y;
       _top.z += position.z;
       const reach = wheel.travel + margin;
-      const hit = world.castShape(_top, _shapeRot, castDirection, wheel.shape, 0, reach, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, chassis);
+      const hit = world.castShape(_top, _shapeRot, castDirection, wheel.shape, 0, reach, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, SOLID_ONLY, undefined, chassis);
       // A ray straight down through the wheel's centre as well. It gives a dependable ground
       // normal (the sweep's own is not, when a flat tread lands square on a flat surface), and
       // it catches the ground on the rare step where the sweep misses it altogether.
@@ -504,7 +505,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       _ray.origin.y = _top.y;
       _ray.origin.z = _top.z;
       _ray.dir = castDirection;
-      const below = world.castRayAndGetNormal(_ray, reach + radius * 1.5, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, chassis);
+      const below = world.castRayAndGetNormal(_ray, reach + radius * 1.5, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, SOLID_ONLY, undefined, chassis);
       wheel.grounded = false;
       wheel.compression = 0;
       wheel.load = 0;
@@ -772,7 +773,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     _ray.origin.y = position.y;
     _ray.origin.z = position.z;
     _ray.dir = { x: 0, y: -1, z: 0 };
-    const below = world.castRayAndGetNormal(_ray, 30, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, chassis);
+    const below = world.castRayAndGetNormal(_ray, 30, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, SOLID_ONLY, undefined, chassis);
     const target = _tmp.set(0, 1, 0);
     if (below && below.normal.y > 0.5) target.set(below.normal.x, below.normal.y, below.normal.z);
     // The turn needed to bring "up" onto the target, as an axis scaled by the size of the turn.

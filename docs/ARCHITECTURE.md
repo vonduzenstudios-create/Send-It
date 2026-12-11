@@ -68,7 +68,7 @@ Areas react to each other through `ctx.bus`. The full typed list, with who emits
 
 - Core: `state:change`, `build:start`, `build:tick`, `build:pick`, `build:attach`, `build:detach`, `build:complete`, `run:ready`, `run:launch`, `run:progress`, `run:end`, `settings:change`
 - Vehicle: `vehicle:impact`, `vehicle:airborne`, `vehicle:landed`
-- Track: `gadget:trigger`
+- Track: `gadget:trigger`, `smash:score`
 - Nudge: `nudge:used`, `nudge:denied`
 - Camera: `camera:mode`
 - UI: `ui:click`
@@ -97,7 +97,7 @@ Audio needs no calls from other areas: emit the events and the sound follows.
 
 ## The track
 
-`src/track` is a pure function of the track seed, split into `profile.ts` (the shape of the hill), `layout.ts` (which gadget goes where), `gadgets.ts` (what each one does), `solid.ts` (colliders), `scenery.ts` and `fx.ts`. All the tuning numbers sit at the top of those files (`PROFILE_TUNING`, `LAYOUT_TUNING`, `GADGET_SPECS`, `GADGET_TUNING`).
+`src/track` is a pure function of the track seed, split into `profile.ts` (the shape of the hill), `layout.ts` (which gadget and obstacle goes where), `gadgets.ts` (what each gadget does), `obstacles.ts` and `props.ts` (loose things to smash through), `solid.ts` (colliders), `scenery.ts` and `fx.ts`. All the tuning numbers sit at the top of those files (`PROFILE_TUNING`, `LAYOUT_TUNING`, `GADGET_SPECS`, `GADGET_TUNING`).
 
 - **Shape:** steep drop, smooth curve, nearly flat run-out, crest, steep drop again. Drops get gentler and run-outs longer with distance, and gadgets thin out, until the hill is a plain. That is what makes every run end.
 - **Gadgets** (`gadget:trigger` carries the kind): `booster`, `ramp`, `bump`, `dynamite`, `conveyor`, `trampoline`, `fan` (wind tunnel), `cannon`, `geyser`, `bumper` (pinball), `slick` (oil or ice), `slingshot`, `barrel` (propane chain: one event per blast).
@@ -106,6 +106,8 @@ Audio needs no calls from other areas: emit the events and the sound follows.
 - **Grip:** the track surface has friction 0.3 with the `Min` combine rule, so nothing grips it harder than that. This is deliberate: a wreck on its roof keeps sliding down the drops. The side walls are frictionless.
 - **No seams:** flat colliders laid flush end to end snag thin wheels and sliding wrecks ("ghost collisions"), and one huge convex hull makes resting wrecks jitter forever. So every straight stretch is one box, and curves are short boxes laid like roof tiles (tucked under each other in dips, overhanging by a couple of centimetres over crests). Each wall is one slab. Use `addSurface` in `solid.ts` when adding anything solid to the track.
 - **Lumps:** the road is bumpy, but the solid track is not. `relief.ts` describes the lumps as a height above the smooth surface (a fine ripple everywhere, lazier swells in rough stretches, single mounds, and ridges across the track, all different left to right), smoothed out at the start and under flat gadgets. The track hands it to `ctx.physics.relief`; each wheel's suspension rides over it (a rigid wheel stands on the highest point under its rim, a squishy tyre flattens and takes the average, by its `squish`), and `index.ts` draws it as the road's skin. Only wheels feel it, so nothing can snag. Heights are in `RELIEF_TUNING`. Measured over 128 runs it leaves airtime (about 6%) and run lengths where they were; `tests/relief.test.ts` has a bump rig for comparing set-ups.
+- **Things to smash through** (`obstacles.ts`, `props.ts`): bowling pins, traffic cones, trash cans, a pool of jello cubes, a wall of cardboard boxes, garden gnomes, giant dominoes, beach balls and a pane of glass. They are extra: `layout.ts` slots one into the gap after a gadget (`OBSTACLE_SPECS`, `obstacleChance`), from its own random stream, so they never replace a gadget. Each is a patch of loose rigid bodies, never a wall, and nothing pushes the vehicle: it loses only the momentum it gives away, so a heavy build ploughs through and a light one is slowed (masses in `OBSTACLE_TUNING`). Props stand frozen until a vehicle is about to arrive (Rapier will not keep a new body asleep, and a stack on a slope would slide off), then the whole obstacle is let loose; after that `props.ts` owns them and drops them one by one far behind, with a cap on how many are loose. Wheels ignore props (`SOLID_ONLY` in `core/physics.ts`; props are in their own collision group), otherwise a wheel would stand on a pin and launch the vehicle; frames, hubs and junk hit them. A prop's look is one painted geometry through `ctx.assets.visual`; name a model in `PROP_MODELS` to replace it.
+- **Smash points:** `props.ts` emits `smash:score` when a prop is knocked over, carried off or broken (points per kind in `OBSTACLE_TUNING`, a combo multiplier for quick chains, 100 for all ten pins of a rack). Core adds them into `run.smash` and `RunResult.smash`; the HUD shows a counter and the results screen a total. They are for fun only (the person's decision): never saved, never on the leaderboard.
 - **Looks:** the surface is the Toy Car Kit's straight piece stretched over 5.5 m slabs; ramps and bumps use its hill and bump pieces; supports, trees and the gates are from the kit too. Everything else is code-drawn and can be swapped for a model through `ctx.assets.visual`.
 
 ## Riders

@@ -6,6 +6,16 @@ import type { Unsubscribe } from './events';
 export const FIXED_DT = 1 / 60;
 export const GRAVITY = { x: 0, y: -9.81, z: 0 };
 
+/**
+ * Collision groups. Loose props (bowling pins, cones ...) are members of
+ * `PROP` only, and collide with everything. A query that should see solid
+ * ground but not props (a wheel looking for the road) passes `SOLID_ONLY` as
+ * its groups: otherwise a wheel would try to stand on a pin.
+ */
+const PROP_BIT = 0x0002;
+export const PROP_GROUPS = (PROP_BIT << 16) | 0xffff;
+export const SOLID_ONLY = (0xffff << 16) | (0xffff & ~PROP_BIT);
+
 type CollisionHandler = (other: Collider, started: boolean) => void;
 type ForceHandler = (other: Collider, force: number) => void;
 

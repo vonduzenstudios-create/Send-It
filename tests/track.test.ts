@@ -12,7 +12,8 @@ import { createEventBus } from '../src/core/events';
 import { createPhysics } from '../src/core/physics';
 import { createTrackModule } from '../src/track';
 import { buildGadget, type GadgetEnv } from '../src/track/gadgets';
-import { createLayout, GADGET_SPECS } from '../src/track/layout';
+import { createLayout, GADGET_SPECS, OBSTACLE_SPECS } from '../src/track/layout';
+import { createPropWorld } from '../src/track/props';
 import { createProfile, type Profile } from '../src/track/profile';
 
 describe('track profile', () => {
@@ -58,7 +59,7 @@ describe('gadget layout', () => {
       expect(a[i]!.z).toBeGreaterThan(a[i - 1]!.z + a[i - 1]!.length);
       expect(a[i]!.kind).not.toBe(a[i - 1]!.kind);
     }
-    expect(new Set(a.map((p) => p.kind))).toEqual(new Set(Object.keys(GADGET_SPECS)));
+    expect(new Set(a.map((p) => p.kind))).toEqual(new Set([...Object.keys(GADGET_SPECS), ...Object.keys(OBSTACLE_SPECS)]));
   });
 
   it('thins out with distance', () => {
@@ -128,7 +129,7 @@ describe('the slingshot and the cannon', () => {
     const material = new THREE.MeshStandardMaterial();
     const root = new THREE.Group();
     scene.add(root);
-    const env: GadgetEnv = { ctx, profile, root, fx: { burst() {}, update() {}, dispose() {} }, halfWidth: 5, mat: () => material };
+    const env: GadgetEnv = { ctx, profile, root, fx: { burst() {}, update() {}, dispose() {} }, props: createPropWorld(ctx, root), halfWidth: 5, mat: () => material };
     const gadget = buildGadget(env, { index: 1, kind, z: 20, length: GADGET_SPECS[kind].length, seed });
     const hits: string[] = [];
     bus.on('gadget:trigger', (hit) => hits.push(hit.kind));

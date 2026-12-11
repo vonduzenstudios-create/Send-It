@@ -5,6 +5,8 @@
  *   relief.ts    the lumps in the road (pure maths)
  *   layout.ts    which gadget goes where (pure maths)
  *   gadgets.ts   what each gadget looks like and does
+ *   obstacles.ts loose things to smash through (pins, cones ...)
+ *   props.ts     the loose bodies themselves, and smash points
  *   scenery.ts   hillside, supports, trees, rocks, clouds
  *   fx.ts        blast and steam puffs
  *
@@ -19,6 +21,7 @@ import { buildGadget } from './gadgets';
 import type { Gadget, GadgetEnv } from './gadgets';
 import { createLayout } from './layout';
 import { createProfile, START_RUNUP } from './profile';
+import { createPropWorld } from './props';
 import { createRelief, RELIEF_MAX } from './relief';
 import { createScenery } from './scenery';
 import { addSurface, samples } from './solid';
@@ -135,7 +138,8 @@ function createTrack(ctx: GameContext, seed: number): Track {
 
   const fx = createFx(root, seed);
   const scenery = createScenery({ ctx, profile, seed, halfWidth: HALF_WIDTH, mat });
-  const gadgetEnv: GadgetEnv = { ctx, profile, root, fx, halfWidth: HALF_WIDTH, mat };
+  const props = createPropWorld(ctx, root);
+  const gadgetEnv: GadgetEnv = { ctx, profile, root, fx, props, halfWidth: HALF_WIDTH, mat };
 
   /** A sign with the distance on it. Needs a browser; skipped in headless tests. */
   function distanceSign(metres: number, textures: THREE.Texture[]): THREE.Object3D | null {
@@ -362,14 +366,17 @@ function createTrack(ctx: GameContext, seed: number): Track {
     slopeAt: profile.slopeAt,
     fixedUpdate(dt, vehicles) {
       for (const chunk of chunks.values()) for (const gadget of chunk.gadgets) gadget.fixedUpdate?.(dt, vehicles);
+      props.fixedUpdate(dt, vehicles);
     },
     update(dt, focusZ) {
       stream(focusZ);
       for (const chunk of chunks.values()) for (const gadget of chunk.gadgets) gadget.update?.(dt);
+      props.update(dt, focusZ);
       fx.update(dt);
     },
     dispose() {
       for (const index of [...chunks.keys()]) dropChunk(index);
+      props.dispose();
       for (const span of spans.values()) world.removeRigidBody(span.body);
       spans.clear();
       for (const body of wallSections.values()) world.removeRigidBody(body);

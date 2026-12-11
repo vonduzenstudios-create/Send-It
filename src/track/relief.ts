@@ -1,5 +1,5 @@
 import { mixSeed } from '../core/rng';
-import { GADGET_SPECS } from './layout';
+import { isObstacle, specOf } from './layout';
 import type { Layout } from './layout';
 
 /**
@@ -85,7 +85,7 @@ export function createRelief(seed: number, layout: Layout, halfWidth: number): R
     if (!list) {
       list = layout
         .between(block * BLOCK - 40, (block + 1) * BLOCK + T.gadgetMargin + 1)
-        .filter((p) => GADGET_SPECS[p.kind].planar)
+        .filter((p) => specOf(p.kind).planar || isObstacle(p.kind))
         .map((p): [number, number] => [p.z, p.z + p.length]);
       calm.set(block, list);
       if (calm.size > 64) calm.delete(calm.keys().next().value!);

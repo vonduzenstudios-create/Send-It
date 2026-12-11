@@ -18,7 +18,9 @@ import type { Unsubscribe } from '../core/events';
 import { createRng } from '../core/rng';
 import type { Fx } from './fx';
 import type { GadgetType, Placement } from './layout';
+import { OBSTACLES } from './obstacles';
 import type { Profile } from './profile';
+import type { PropWorld } from './props';
 import { addSurface, samples } from './solid';
 
 /** Every number that decides how hard the toys push. Speeds in m/s, accelerations in m/s². */
@@ -55,6 +57,8 @@ export interface GadgetEnv {
   profile: Profile;
   root: THREE.Group;
   fx: Fx;
+  /** The loose props on this track (pins, cones ...). */
+  props: PropWorld;
   halfWidth: number;
   /** A shared flat-shaded material. Do not dispose it. */
   mat(color: number, emissive?: number): THREE.MeshStandardMaterial;
@@ -102,7 +106,7 @@ function prismGeometry(points: Array<[number, number]>, width: number): THREE.Bu
 }
 
 /** A gadget's tilted space, its fixed body and the helpers every toy uses. */
-function createBase(env: GadgetEnv, placement: Placement) {
+export function createBase(env: GadgetEnv, placement: Placement) {
   const { world } = env.ctx.physics;
   const y0 = env.profile.heightAt(placement.z);
   const y1 = env.profile.heightAt(placement.z + placement.length);
@@ -113,7 +117,7 @@ function createBase(env: GadgetEnv, placement: Placement) {
   const up = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
 
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(origin.x, origin.y, origin.z).setRotation(quat));
-  body.userData = { kind: 'gadget', gadget: placement.kind } satisfies BodyTag;
+  body.userData = { kind: 'gadget', gadget: placement.kind as GadgetType } satisfies BodyTag;
   const group = new THREE.Group();
   group.name = `gadget-${placement.kind}`;
   group.position.copy(origin);
@@ -148,7 +152,7 @@ function createBase(env: GadgetEnv, placement: Placement) {
       const { easeFrom, topSpeed } = GADGET_TUNING;
       return push * Math.min(1, Math.max(0, (topSpeed - this.along(vehicle)) / (topSpeed - easeFrom)));
     },
-    emit: (position: Vec3): void => env.ctx.bus.emit('gadget:trigger', { kind: placement.kind, position }),
+    emit: (position: Vec3): void => env.ctx.bus.emit('gadget:trigger', { kind: placement.kind as GadgetType, position }),
     mesh(geometry: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0, parent: THREE.Object3D = group): THREE.Mesh {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(x, y, z);
@@ -175,8 +179,8 @@ function createBase(env: GadgetEnv, placement: Placement) {
   };
 }
 
-type Base = ReturnType<typeof createBase>;
-type Builder = (b: Base) => Omit<Gadget, 'placement' | 'dispose'> | void;
+export type Base = ReturnType<typeof createBase>;
+export type Builder = (b: Base) => Omit<Gadget, 'placement' | 'dispose'> | void;
 
 /** True the first step a vehicle is inside; false while it stays or is out. */
 function entering(): (vehicle: Vehicle, inside: boolean) => boolean {
@@ -870,6 +874,8 @@ const BUILDERS: Record<GadgetType, Builder> = { booster, ramp, bump, dynamite, c
 
 export function buildGadget(env: GadgetEnv, placement: Placement): Gadget {
   const base = createBase(env, placement);
-  const behaviour = BUILDERS[placement.kind](base) ?? {};
+  // Looked up here, not when the file loads: obstacles.ts and this file import each other.
+  const builder = placement.kind in BUILDERS ? BUILDERS[placement.kind as GadgetType] : OBSTACLES[placement.kind as keyof typeof OBSTACLES];
+  const behaviour = builder(base) ?? {};
   return { placement, ...behaviour, dispose: () => base.dispose() };
 }
