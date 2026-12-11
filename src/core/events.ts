@@ -59,6 +59,19 @@ export interface GameEvents {
   /** nudge: the player tried to flick with none left. */
   'nudge:denied': Record<string, never>;
 
+  /**
+   * riders: the walk-around intro started. The rider admires the vehicle on
+   * the start line for about `seconds` before climbing on; the gate should
+   * wait until `intro:end`. Not sent when no rider could be loaded.
+   */
+  'intro:start': { seconds: number };
+  /** riders: the intro cut to a new shot. `caption` is a short line to show over it ('' for none). */
+  'intro:shot': { caption: string };
+  /** riders: the rider is on and holding on (`skipped` if the player tapped through). */
+  'intro:end': { skipped: boolean };
+  /** ui (or anyone): cut the intro short. */
+  'intro:skip': Record<string, never>;
+
   /** camera: mode switched. */
   'camera:mode': { mode: CameraMode };
 

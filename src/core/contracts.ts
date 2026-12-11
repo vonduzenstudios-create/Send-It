@@ -369,6 +369,8 @@ export interface CameraShot {
   fov?: number;
   /** Gentle side-to-side drift in metres, so a still screen feels alive. Default 0. */
   sway?: number;
+  /** How quickly the camera catches up with this shot (1/s). Default 3.5. */
+  glide?: number;
 }
 
 /** Drives `ctx.camera`. Finds its target through `ctx.game.run`. */
@@ -382,6 +384,13 @@ export interface CameraRig extends System {
    * this; a run always takes over. `cut` jumps there instead of gliding.
    */
   setStage?(shot: CameraShot | null, cut?: boolean): void;
+  /**
+   * A film shot that takes over the run camera, whatever the mode, until it is
+   * set back to null (the riders' walk-around intro). Set it again every frame
+   * to move the camera. `cut` jumps there instead of gliding; with null it cuts
+   * straight back to the mode's own shot.
+   */
+  direct?(shot: CameraShot | null, cut?: boolean): void;
   /** A jolt, 0..1. The rig already shakes on `vehicle:impact` by itself. */
   shake?(strength: number): void;
 }

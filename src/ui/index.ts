@@ -269,6 +269,10 @@ export function createUi(ctx: GameContext): UiModule {
      <div class="banner" data-banner></div>
      <div class="toasts" data-toasts></div>
      <p class="camera-help" data-camera-help>Drag to look · two fingers to slide · pinch to fly</p>
+     <button class="intro-skip" data-action="skip-intro" aria-label="Skip the intro">
+       <span class="intro-caption" data-intro-caption></span>
+       <span class="intro-hint">Tap to skip ▸▸</span>
+     </button>
      <div class="gate" data-gate>
        <p class="gate-note" data-gate-note></p>
        <div class="lights"><i></i><i></i><i></i></div>
@@ -300,6 +304,8 @@ export function createUi(ctx: GameContext): UiModule {
   const stall = $(hud, '[data-stall]');
   const lights = [...hud.querySelectorAll<HTMLElement>('.lights i')];
   let countdown = -1;
+  /** The rider is showing the vehicle off; the gate waits. */
+  let introPlaying = false;
   let lastHundred = 0;
   let slowFor = 0;
 
@@ -328,7 +334,8 @@ export function createUi(ctx: GameContext): UiModule {
   function renderRunPhase(): void {
     const run = game.run;
     const launched = !!run?.launched;
-    show(gate, !!run && !launched);
+    show(gate, !!run && !launched && !introPlaying);
+    hud.classList.toggle('intro', !!run && !launched && introPlaying);
     show(live, launched);
     hud.classList.toggle('waiting', !launched);
   }
@@ -340,6 +347,7 @@ export function createUi(ctx: GameContext): UiModule {
     button.setAttribute('disabled', '');
     button.textContent = 'READY…';
   });
+  actions.on('skip-intro', () => bus.emit('intro:skip', {}));
   actions.on('nudge', () => void game.nudges.flick());
   actions.on('pause', () => show(pause, true));
   actions.on('resume', () => show(pause, false));
@@ -353,8 +361,26 @@ export function createUi(ctx: GameContext): UiModule {
   });
 
   bus.on('camera:mode', renderCamera);
+  const introCaption = $(hud, '[data-intro-caption]');
+  bus.on('intro:start', () => {
+    introPlaying = true;
+    introCaption.textContent = '';
+    renderRunPhase();
+  });
+  bus.on('intro:shot', ({ caption }) => {
+    // Restart the pop-in for every new line.
+    introCaption.textContent = caption;
+    introCaption.classList.remove('pop');
+    void introCaption.offsetWidth;
+    introCaption.classList.add('pop');
+  });
+  bus.on('intro:end', () => {
+    introPlaying = false;
+    renderRunPhase();
+  });
   bus.on('run:ready', ({ testRun }) => {
     countdown = -1;
+    introPlaying = false;
     lastHundred = 0;
     slowFor = 0;
     toasts.innerHTML = '';
@@ -465,6 +491,7 @@ export function createUi(ctx: GameContext): UiModule {
     if (event.code === 'Space') {
       event.preventDefault();
       if (game.run.launched) void game.nudges.flick();
+      else if (introPlaying) bus.emit('intro:skip', {});
       else $(hud, '[data-action="launch"]').click();
     } else if (event.key.toLowerCase() === 'c') {
       game.updateSettings({ cameraMode: game.camera.cycleMode() });

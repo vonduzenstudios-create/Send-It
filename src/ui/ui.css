@@ -584,6 +584,61 @@
 .hud.free-camera .swipe-tip {
   visibility: hidden;
 }
+/* The rider's walk-around before the gate: the whole screen is the skip button. */
+.intro-skip {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: auto;
+  cursor: pointer;
+  border: 0;
+  background: none;
+  padding: 0 16px calc(env(safe-area-inset-bottom) + 22px);
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+}
+.hud.intro .intro-skip {
+  display: flex;
+}
+.hud.intro .hud-top {
+  position: relative;
+  z-index: 1;
+}
+.intro-caption {
+  font-size: 34px;
+  font-style: italic;
+  color: #fff;
+  -webkit-text-stroke: 6px var(--ink);
+  paint-order: stroke fill;
+  text-align: center;
+  transform: rotate(-3deg);
+}
+.intro-caption.pop {
+  animation: caption-pop 0.35s ease-out;
+}
+@keyframes caption-pop {
+  0% {
+    transform: scale(0.4) rotate(-9deg);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.12) rotate(-2deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(-3deg);
+  }
+}
+.intro-hint {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(27, 32, 48, 0.75);
+  color: var(--paper);
+  font-size: 13px;
+}
 .gate,
 .hud-bottom {
   display: none;

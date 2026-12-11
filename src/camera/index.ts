@@ -53,6 +53,8 @@ export function createCameraRig(ctx: GameContext): CameraRig {
 
   // Stage (menu, build).
   let stage: CameraShot | null = null;
+  // A film shot someone else is directing during a run (the riders' intro).
+  let cinema: CameraShot | null = null;
 
   // Shake.
   let trauma = 0;
@@ -88,6 +90,7 @@ export function createCameraRig(ctx: GameContext): CameraRig {
     measure(run);
     rng = createRng(run.trackSeed).fork('camera');
     sinceLaunch = 0;
+    cinema = null;
     orbit = 0;
     zoom = 1;
     trauma = 0;
@@ -239,6 +242,13 @@ export function createCameraRig(ctx: GameContext): CameraRig {
       stage = next;
       if (snap) cut = true;
     },
+    direct(next, snap = false) {
+      const was = cinema;
+      cinema = next;
+      if (snap) cut = true;
+      // Free fly picks up from wherever the film left the camera.
+      if (was && !next && mode === 'free' && ctx.game.run) free.enter(camera, anchor);
+    },
     shake(strength) {
       trauma = Math.min(1, trauma + strength);
     },
@@ -263,13 +273,17 @@ export function createCameraRig(ctx: GameContext): CameraRig {
         const live = run.launched && !run.result;
         if (live) sinceLaunch += dt;
 
-        if (mode === 'free') {
+        if (cinema) {
+          want.position.set(cinema.position.x, cinema.position.y, cinema.position.z);
+          want.look.set(cinema.target.x, cinema.target.y, cinema.target.z);
+          want.fov = cinema.fov ?? BASE_FOV;
+          want.stiffness = cinema.glide ?? 3.5;
+        } else if (mode === 'free') {
           setFov(BASE_FOV, 1 - Math.exp(-dt * 6));
           free.apply(camera, anchor, dt, (_x, z) => run.track.heightAt(z) + 0.4);
           cut = false;
           return;
-        }
-        if (run.result) circle(run, anchor, dt);
+        } else if (run.result) circle(run, anchor, dt);
         else if (!run.launched) showOff(run, anchor);
         else if (mode === 'follow') follow(run, anchor, speed);
         else directed(run, anchor, speed, dt);
