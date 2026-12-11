@@ -57,6 +57,8 @@ import { breakStrength, junkStats } from './catalogue';
 import type { JunkStats, Material, WingStats } from './catalogue';
 import { layoutFor } from './layout';
 import type { WheelMount } from './layout';
+import { createCorner, tyreFeel } from './tyre';
+import type { Corner, TyreFeel } from './tyre';
 import { addRunningGear, bodyVisual, poseRunningGear } from './visuals';
 
 const GRAVITY = 9.81;
@@ -238,14 +240,23 @@ interface WheelState {
   hub: RAPIER.Collider;
   /** Set for an extra wheel, which can break off. */
   piece: Piece | null;
-  /** Spring rate (N/m), damping (N s/m) and total travel (m) at this wheel. */
-  stiffness: number;
-  damping: number;
+  /** The spring above the wheel and its tyre, sharing the load (src/vehicle/tyre.ts). */
+  corner: Corner;
+  /** Total travel (m) at this wheel: spring plus tyre squash. */
   travel: number;
+  /** How flat the tyre is right now decides its grip, bounce, drag and sideways stiffness. */
+  feel: TyreFeel;
+  /** Burst: it runs on the rim for the rest of the run. */
+  popped: boolean;
+  /** How far the spring is compressed and the tyre squashed, metres, for the looks. */
+  springSquash: number;
+  tyreSquash: number;
+  /** On its bump stop this step. */
+  bottomed: boolean;
   /** Moment of inertia around the spin axis. */
   inertia: number;
-  /** Rolling resistance plus bearing drag, as a fraction of load. */
-  resistance: number;
+  /** Bearing drag plus the knock of a lumpy wheel, as a fraction of load (the tyre's own rolling resistance is in `feel`). */
+  drag: number;
   /** Built-in misalignment, radians. */
   toe: number;
   /** How far ahead of and behind its middle the wheel feels the road, metres. */
@@ -340,17 +351,9 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
   const bumpDamping = 2 * Math.sqrt(bumpStiffness * cornerMass);
 
   // ------------------------------------------------------------ suspension set-up
-  const wheelSetups = layout.wheels.map((mount) => {
-    const { wheel } = mount;
-    // Axle bending and tyre squashing are two springs in a row.
-    const series = wheel.firmness ? 1 / (1 / axle.stiffness + 1 / wheel.firmness) : axle.stiffness;
-    const stiffness = series;
-    const travel = mount.travel;
-    // Bouncy tyres give energy back; everything else is fairly dead, like real heavy junk.
-    const ratio = DAMPING_FLOOR + axle.damping * (DAMPING_SPAN - 0.5 * wheel.bounce);
-    const damping = 2 * ratio * Math.sqrt(stiffness * cornerMass);
-    return { stiffness, travel, damping };
-  });
+  // The spring and the tyre are two springs in a row; how the squash splits between them,
+  // and so how the tyre behaves, depends on the load (src/vehicle/tyre.ts).
+  const wheelSetups = layout.wheels.map((mount) => ({ corner: createCorner(axle, mount.wheel, bumpStiffness), travel: mount.travel }));
 
   // ------------------------------------------------------------ pose on the start line
   const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), at.pitch);
@@ -359,7 +362,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
   let rideHeight = 0;
   layout.wheels.forEach((mount, i) => {
     const setup = wheelSetups[i]!;
-    const sag = Math.min(setup.travel, (cornerMass * GRAVITY * Math.cos(at.pitch)) / setup.stiffness);
+    const sag = Math.min(setup.travel, setup.corner.settle(cornerMass * GRAVITY * Math.cos(at.pitch)));
     rideHeight = Math.max(rideHeight, mount.wheel.radius - mount.y - sag);
   });
   const centre = new THREE.Vector3(at.position.x, at.position.y, at.position.z).addScaledVector(normal, rideHeight + 0.005);
@@ -472,8 +475,13 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       contact: createContact(),
       cornering: 10 * (1 - 0.65 * axle.flex),
       ...setup,
+      feel: tyreFeel(wheel, 0, false),
+      popped: false,
+      springSquash: 0,
+      tyreSquash: 0,
+      bottomed: false,
       inertia: Math.max(1e-4, wheel.hoop * wheel.mass * wheel.radius * wheel.radius),
-      resistance: wheel.roll + axle.drag + (wheel.lumps ? wheel.lumps[1] * 0.08 : 0),
+      drag: axle.drag + (wheel.lumps ? wheel.lumps[1] * 0.08 : 0),
       // Nothing home-made is perfectly straight, and bendy axles hold alignment worse.
       toe: tolerance.range(-1, 1) * 0.0004 * (1 + 3 * axle.flex),
       ...roadFeel(wheel),
@@ -607,6 +615,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       const below = world.castRayAndGetNormal(_ray, reach + radius * 1.5, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, VEHICLE_GROUPS, undefined, chassis);
       wheel.grounded = false;
       wheel.compression = 0;
+      wheel.bottomed = false;
       wheel.load = 0;
       contact.ground = null;
       const n = contact.n;
@@ -715,19 +724,24 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
         axis.impulse = 0;
       }
 
-      // Spring and damper for this step, folded into one soft contact.
+      // Spring and damper for this step, folded into one soft contact. The spring and the tyre
+      // share the squash; past the end of both, the stop is stiff and dead.
       const closing = -(_v.dot(n) + _w.dot(contact.axes[0].arm) - contact.axes[0].groundSpeed);
       const lumpRate = lumps ? (-lumps[1] * radius * lumps[0] * Math.sin(lumps[0] * wheel.angle) * wheel.spin) / 2 : 0;
-      let stiffness = wheel.stiffness;
+      const squash = wheel.corner.squash(Math.min(compression, wheel.travel + 0.03), wheel.popped);
+      wheel.springSquash = squash.spring;
+      wheel.tyreSquash = squash.tyre;
+      wheel.bottomed = squash.springBottomed;
+      const flat = mount.wheel.squish > 0 ? squash.tyre / mount.wheel.squish : 0;
+      wheel.feel = tyreFeel(mount.wheel, flat, wheel.popped);
+      const stiffness = squash.rate;
+      // Bouncy tyres give energy back; a squashed one is dead, like everything else heavy here.
+      const ratio = DAMPING_FLOOR + axle.damping * (DAMPING_SPAN - 0.5 * wheel.feel.bounce);
+      let damping = 2 * ratio * Math.sqrt((squash.springBottomed ? Math.min(stiffness, axle.stiffness) : stiffness) * cornerMass);
       // Rebound is damped harder than compression, as on any real suspension: it settles instead of pogoing.
-      let damping = closing + lumpRate > 0 ? wheel.damping : wheel.damping * REBOUND_DAMPING;
-      let preload = wheel.stiffness * Math.min(compression, wheel.travel);
-      if (compression > wheel.travel) {
-        // Bottomed out. The stop is stiff and dead: it stops the fall and gives nothing back.
-        preload += bumpStiffness * Math.min(compression - wheel.travel, 0.03);
-        stiffness += bumpStiffness;
-        damping += bumpDamping;
-      }
+      if (closing + lumpRate <= 0) damping *= REBOUND_DAMPING;
+      const preload = squash.force;
+      if (squash.springBottomed) damping += bumpDamping;
       contact.bias = dt * (preload + damping * lumpRate);
       contact.softness = dt * (SPRING_IMPLICITNESS * stiffness * dt + damping);
       contact.spin = wheel.spin;
@@ -759,19 +773,19 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
 
         // Part 2: rolling resistance and bearing drag. Never more than it takes to stop,
         // which is what lets a vehicle truly come to rest.
-        const resistLimit = wheel.resistance * load;
+        const resistLimit = (wheel.feel.roll + wheel.drag) * load;
         const resist = Math.max(-resistLimit, Math.min(resistLimit, contact.resist - speedAlong(along) / along.invMass));
         push(along, resist - contact.resist, invMass);
         contact.resist = resist;
 
         // Part 3: sideways. A tyre pushes back in proportion to how far it is being dragged off its
         // line (its slip angle), so the faster it rolls, the less it resists a given sideways speed.
-        const cornering = (wheel.cornering * load) / contact.rollSpeed;
+        const cornering = (wheel.cornering * wheel.feel.cornering * load) / contact.rollSpeed;
         const side = across.impulse + (-cornering * speedAlong(across) - across.impulse) / (1 + cornering * across.invMass);
         push(across, side - across.impulse, invMass);
 
         // All of it has to come out of the grip the load allows.
-        const limit = mount.wheel.grip * contact.surface * load;
+        const limit = mount.wheel.grip * wheel.feel.grip * contact.surface * load;
         const wanted = Math.hypot(along.impulse, across.impulse);
         if (wanted > limit) {
           const scale = limit / wanted;
@@ -794,8 +808,13 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       }
       const { contact } = wheel;
       wheel.load = contact.axes[0].impulse / dt;
+      // Flat on its rim and hit hard: an air tyre bursts, and runs on the rim from then on.
+      if (!wheel.popped && wheel.tyreSquash >= wheel.mount.wheel.squish * 0.98 && wheel.load > wheel.corner.burstLoad && sinceRelease > BREAK_GRACE) {
+        wheel.popped = true;
+        ctx.bus.emit('vehicle:impact', { strength: 0.9, position: { x: contact.patch.x, y: contact.patch.y, z: contact.patch.z }, material: 'rubber' });
+      }
       // Slamming onto the stops is an impact, even though no solid part touched the ground.
-      if (wheel.compression > wheel.travel && wheel.load > cornerMass * GRAVITY * 4) {
+      if (wheel.bottomed && wheel.load > cornerMass * GRAVITY * 4) {
         reportImpact(wheel.load, wheel.mount.wheel.material);
         if (wheel.piece) wheel.piece.knock = Math.max(wheel.piece.knock, wheel.load / (totalMass * GRAVITY));
       }
@@ -1138,8 +1157,14 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
         if (!visual) return;
         const { mount } = wheel;
         const lift = Math.min(wheel.compression, wheel.travel);
-        lifts[mount.index] = lift;
-        visual.position.set(mount.x, mount.y + lift, mount.z);
+        // The hub rides up as far as the spring gives; the rest is the tyre flattening on the road.
+        // Squashed from the bottom: the top stays put, the sides bulge.
+        const squash = wheel.grounded ? Math.min(wheel.tyreSquash, mount.wheel.squish) : 0;
+        const hub = Math.max(0, lift - squash);
+        lifts[mount.index] = hub;
+        const r = mount.wheel.radius;
+        visual.position.set(mount.x, mount.y + hub + squash / 2, mount.z);
+        visual.scale.set(1 + (0.6 * squash) / r, 1 - squash / (2 * r), 1 + (0.15 * squash) / r);
         // A bendy axle lets a loaded wheel splay: bottom out, top in.
         // (Twin wheels sit close together, so they stay straight.)
         const lean = wheel.travel > 0 && mount.axleIndex >= 0 ? axle.flex * 0.3 * (lift / wheel.travel) : 0;

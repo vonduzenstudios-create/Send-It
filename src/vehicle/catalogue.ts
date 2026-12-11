@@ -95,10 +95,22 @@ export interface WheelStats {
   bounce: number;
   /** Rolling resistance: the fraction of its load that holds it back. */
   roll: number;
-  /** How far the tyre itself squashes, in metres. 0 for rigid wheels. */
+  /**
+   * How far the tyre can squash before it is flat on its rim, in metres. 0 for rigid wheels.
+   * How far it actually squashes depends on the load it carries (see src/vehicle/tyre.ts).
+   */
   squish: number;
-  /** Tyre spring rate, N/m. Leave out for rigid wheels. */
+  /** Spring rate of solid rubber (or cheese), N/m. Air tyres can have a little too, for the carcass. */
   firmness?: number;
+  /**
+   * Air pressure in kPa, for inflated tyres and tubes. With the tyre's size this sets how much
+   * load it carries: a bike tyre at 300 shrugs off a fridge; a pool ring at 1 is flattened by
+   * one, unless it has plenty of friends sharing the weight. A squashed tyre loses its bounce,
+   * drags and squirms. (About 7 kPa is 1 psi.)
+   */
+  pressure?: number;
+  /** Inflated tyres only: flat on its rim and hit with more than this many kg of load, it bursts and runs on the rim. */
+  popsAt?: number;
   /** Not round: [number of flat spots or lobes per turn, depth as a fraction of the radius]. */
   lumps?: [number, number];
   /** Where the mass is: 0.5 for a solid disc, 1 for a hoop. Hoops take longer to spin up. */
@@ -309,7 +321,7 @@ export const LEGACY_AXLES: ReadonlyArray<LegacyAxle> = [
 
 export const WHEELS: ReadonlyArray<Part<'wheel', WheelStats>> = [
   wheel('bike-tire', 'Bike Tire', { material: 'rubber',
-    radius: 0.33, width: 0.05, mass: 5, grip: 1.0, bounce: 0.5, roll: 0.012, squish: 0.03, firmness: 25000, hoop: 0.95,
+    radius: 0.33, width: 0.05, mass: 5, grip: 1.0, bounce: 0.5, roll: 0.012, squish: 0.03, pressure: 300, firmness: 8000, popsAt: 600, hoop: 0.95,
   }),
   wheel('pizza-pan', 'Pizza Pan', { material: 'metal',
     radius: 0.2, width: 0.02, mass: 3, grip: 0.3, bounce: 0.05, roll: 0.02, squish: 0, hoop: 0.5,
@@ -333,7 +345,12 @@ export const WHEELS: ReadonlyArray<Part<'wheel', WheelStats>> = [
     radius: 0.3, width: 0.02, mass: 5, grip: 0.45, bounce: 0.05, roll: 0.028, squish: 0, lumps: [8, 0.076], hoop: 0.5,
   }),
   wheel('inner-tube', 'Inner Tube', { material: 'rubber',
-    radius: 0.28, width: 0.14, mass: 3.5, grip: 1.2, bounce: 0.9, roll: 0.04, squish: 0.08, firmness: 5000, hoop: 0.9,
+    radius: 0.28, width: 0.14, mass: 3.5, grip: 1.2, bounce: 0.9, roll: 0.04, squish: 0.08, pressure: 8, popsAt: 170, hoop: 0.9,
+  }),
+  // A big inflatable pool ring. Light as anything and bouncy under a cardboard box; squashed
+  // flat and draggy under a fridge, where a hard landing can burst it. Eight of them cope.
+  wheel('pool-donut', 'Inflatable Donut', { material: 'rubber',
+    radius: 0.42, width: 0.26, mass: 1.2, grip: 0.9, bounce: 0.95, roll: 0.03, squish: 0.2, pressure: 1.2, popsAt: 160, hoop: 0.95, breakAt: 20,
   }),
   wheel('vinyl-record', 'Vinyl Record', { material: 'plastic', breakAt: 15,
     radius: 0.15, width: 0.012, mass: 1.5, grip: 0.35, bounce: 0.02, roll: 0.016, squish: 0, hoop: 0.5,
