@@ -42,6 +42,10 @@ Only core steps the physics world.
 
 **Drawing between steps.** Screens draw at 60, 90, 120 Hz or unevenly, so a frame usually falls between two physics steps. Core puts how far between in `physics.alpha` (0..1) each frame. Anything drawn from a moving body blends its pose from before the last step to now by `alpha`; the vehicle does this for its chassis and broken-off pieces. Cameras and riders frame the vehicle with `vehicle.renderPosition()` / `renderRotation()`, never the raw `position()`, or it judders against the scenery and looks blurry. Game rules (distance, gadgets, triggers) keep using `position()`.
 
+### Full screen and portrait
+
+`src/core/screen.ts` (created first in `main.ts`). On phones every tap that finds the page out of full screen asks for it, then locks the rotation to portrait (Android Chrome). iPhone Safari allows neither for a web page, so `public/manifest.webmanifest` and the apple-mobile-web-app tags in `index.html` make an Add to Home Screen launch full screen and portrait. Wherever the phone is still held sideways, a turn-your-phone card (`#rotate-card`) covers the game and the loop is fed zero time, so everything stops. Desktops keep the portrait column.
+
 ### Starting up
 
 Your `create…(ctx)` function runs before the other areas exist. Inside it you may use `ctx.bus`, `ctx.physics`, `ctx.assets`, `ctx.scene`, `ctx.game.settings` and `ctx.game.state`. The other areas (`ctx.game.catalogue`, `.camera`, `.nudges`, `.leaderboard`, `.vehicles`) are available from your optional `start()` hook onwards, which core calls once everything is created.
