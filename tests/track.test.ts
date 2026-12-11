@@ -11,8 +11,9 @@ import type { GameContext, Vec3, Vehicle } from '../src/core/contracts';
 import { createEventBus } from '../src/core/events';
 import { createPhysics } from '../src/core/physics';
 import { createTrackModule } from '../src/track';
+import { buildGadget, type GadgetEnv } from '../src/track/gadgets';
 import { createLayout, GADGET_SPECS } from '../src/track/layout';
-import { createProfile } from '../src/track/profile';
+import { createProfile, type Profile } from '../src/track/profile';
 
 describe('track profile', () => {
   it('flattens out with distance, so every run can end', () => {
@@ -97,8 +98,8 @@ describe('a built track', () => {
       expect(Number.isFinite(position.x + position.y + position.z)).toBe(true);
     });
     for (let z = 0; z < 3000 && seen.size < Object.keys(GADGET_SPECS).length; z += 0.25) {
-      // Sweep side to side so the narrow gadgets are met too.
-      body.setTranslation({ x: Math.sin(z / 3) * 3.5, y: track.heightAt(z) + 0.6, z }, true);
+      // Sweep side to side, quickly, so the narrow gadgets are met too (the cannon only takes a vehicle lined up with its mouth).
+      body.setTranslation({ x: Math.sin(z / 0.7) * 3.5, y: track.heightAt(z) + 0.6, z }, true);
       body.setLinvel({ x: 0, y: 0, z: 15 }, true);
       track.fixedUpdate(physics.fixedDt, [vehicle]);
       physics.step();
@@ -112,4 +113,96 @@ describe('a built track', () => {
     expect(physics.world.colliders.len()).toBe(0);
     expect(scene.children).toHaveLength(0);
   }, 60_000);
+});
+
+describe('the slingshot and the cannon', () => {
+  /** One gadget on a flat floor, and a ball standing in for a vehicle. */
+  async function rig(kind: 'slingshot' | 'cannon', seed = 3) {
+    const bus = createEventBus();
+    const physics = await createPhysics();
+    const scene = new THREE.Scene();
+    const ctx = { bus, physics, assets: createNullAssets(), scene } as unknown as GameContext;
+    const floor = physics.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    physics.world.createCollider(RAPIER.ColliderDesc.cuboid(20, 0.5, 100).setTranslation(0, -0.5, 50).setFriction(0), floor);
+    const profile = { heightAt: () => 0, gradeAt: () => 0 } as unknown as Profile;
+    const material = new THREE.MeshStandardMaterial();
+    const root = new THREE.Group();
+    scene.add(root);
+    const env: GadgetEnv = { ctx, profile, root, fx: { burst() {}, update() {}, dispose() {} }, halfWidth: 5, mat: () => material };
+    const gadget = buildGadget(env, { index: 1, kind, z: 20, length: GADGET_SPECS[kind].length, seed });
+    const hits: string[] = [];
+    bus.on('gadget:trigger', (hit) => hits.push(hit.kind));
+
+    const send = (x: number, speed: number, seconds = 3) => {
+      const body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x, 0.5, 10).setLinvel(0, 0, speed));
+      physics.world.createCollider(RAPIER.ColliderDesc.ball(0.5).setMass(50).setFriction(0), body);
+      const vehicle = {
+        chassis: body,
+        bodies: [body],
+        position: (): Vec3 => body.translation(),
+        velocity: (): Vec3 => body.linvel(),
+        isAirborne: () => false,
+        applyTorqueImpulse: (impulse: Vec3) => body.applyTorqueImpulse(impulse, true),
+      } as unknown as Vehicle;
+      let minVz = Infinity;
+      let maxVz = -Infinity;
+      for (let t = 0; t < seconds; t += physics.fixedDt) {
+        gadget.fixedUpdate?.(physics.fixedDt, [vehicle]);
+        physics.step();
+        gadget.update?.(physics.fixedDt);
+        minVz = Math.min(minVz, body.linvel().z);
+        maxVz = Math.max(maxVz, body.linvel().z);
+      }
+      return { body, minVz, maxVz };
+    };
+    /** Where the gadget stands across the track: the middle of everything it draws. */
+    const centreX = new THREE.Box3().setFromObject(scene).getCenter(new THREE.Vector3()).x;
+    const width = new THREE.Box3().setFromObject(scene).getSize(new THREE.Vector3()).x;
+    return { send, hits, centreX, width };
+  }
+
+  it('slingshot covers part of the track and throws a vehicle that hits it back uphill, once', async () => {
+    const { send, hits, centreX, width } = await rig('slingshot');
+    expect(width).toBeLessThan(7);
+
+    // Past the posts on the open side: nothing happens.
+    const missX = centreX > 0 ? centreX - 3.6 : centreX + 3.6;
+    const miss = send(missX, 15);
+    expect(hits).toEqual([]);
+    expect(miss.body.translation().z).toBeGreaterThan(40);
+
+    // Into the band: thrown back the way it came.
+    const hit = send(centreX, 15);
+    expect(hits).toEqual(['slingshot']);
+    expect(hit.minVz).toBeLessThan(-8);
+    expect(hit.body.translation().z).toBeLessThan(20);
+
+    // The band is spent, so the next one rolls through.
+    const again = send(centreX, 15);
+    expect(hits).toEqual(['slingshot']);
+    expect(again.body.translation().z).toBeGreaterThan(40);
+  });
+
+  it('cannon is a pipe on one side: lined up you are fired out of the far end, otherwise you are shouldered past', async () => {
+    const { send, hits, centreX, width } = await rig('cannon');
+    expect(width).toBeLessThan(6);
+    expect(Math.abs(centreX)).toBeGreaterThan(2);
+
+    // Down the open lane: untouched.
+    const clear = send(-Math.sign(centreX) * 3, 8);
+    expect(hits).toEqual([]);
+    expect(clear.maxVz).toBeLessThan(8.5);
+
+    // Clipping the pipe without being lined up: pushed aside into the open lane, not fired.
+    const clip = send(centreX - Math.sign(centreX) * 1.8, 8);
+    expect(hits).toEqual([]);
+    expect(clip.maxVz).toBeLessThan(8.5);
+    expect(Math.abs(clip.body.translation().x - centreX)).toBeGreaterThan(2.8);
+
+    // Lined up with the mouth: carried through and shot out.
+    const shot = send(centreX + 0.6, 8);
+    expect(hits).toEqual(['cannon']);
+    expect(shot.maxVz).toBeGreaterThan(19);
+    expect(shot.body.translation().z).toBeGreaterThan(45);
+  });
 });
