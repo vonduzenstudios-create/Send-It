@@ -53,6 +53,8 @@ export function createCameraRig(ctx: GameContext): CameraRig {
 
   // Stage (menu, build).
   let stage: CameraShot | null = null;
+  // A film shot someone else is directing during a run (the riders' intro).
+  let cinema: CameraShot | null = null;
 
   // Shake.
   let trauma = 0;
@@ -96,6 +98,7 @@ export function createCameraRig(ctx: GameContext): CameraRig {
     rng = createRng(run.trackSeed).fork('camera');
     sinceLaunch = 0;
     beat.active = false;
+    cinema = null;
     orbit = 0;
     zoom = 1;
     trauma = 0;
@@ -229,7 +232,7 @@ export function createCameraRig(ctx: GameContext): CameraRig {
   /** The slingshot beat. Returns false once it is over. */
   function cinematic(run: RunInfo, p: THREE.Vector3, dt: number): boolean {
     beat.age += dt;
-    const over = (beat.landed >= 0 && beat.age - beat.landed > 0.8) || (beat.fired >= 0 && beat.age - beat.fired > 4.5) || beat.age > 8;
+    const over = (beat.landed >= 0 && beat.age - beat.landed > 0.6) || (beat.fired >= 0 && beat.age - beat.fired > 4) || beat.age > 7;
     if (over) {
       beat.active = false;
       if (mode === 'directed') startShot(run, 'side');
@@ -238,20 +241,20 @@ export function createCameraRig(ctx: GameContext): CameraRig {
     }
     const { side, at } = beat;
     if (beat.fired < 0) {
-      // Wind-up: side on to the band, low, framing the posts and the stretching vehicle.
-      const mid = (at.z + p.z) / 2;
-      const spread = Math.abs(p.z - at.z);
-      want.position.set(at.x + side * (5 + 2.5 * size + spread * 0.45), Math.max(at.y, p.y) + 1.2 + size * 0.6, mid - 1.5);
-      want.look.set(at.x * 0.5 + p.x * 0.5, (at.y + p.y) / 2 + 0.4, mid);
-      want.fov = 50;
+      // Wind-up: a three-quarter view from behind the band on the open side, the
+      // posts in the foreground and the vehicle out beyond them, stretching the rubber.
+      const spread = Math.max(0, p.z - at.z);
+      want.position.set(at.x + side * (5 + 1.5 * size + spread * 0.35), Math.max(at.y, p.y) + 2.2 + size * 0.6, at.z - 5 - spread * 0.4);
+      want.look.set(at.x * 0.4 + p.x * 0.6, (at.y + p.y) / 2 + 0.3, at.z * 0.35 + p.z * 0.65);
+      want.fov = 52;
       want.stiffness = 3;
     } else {
-      // Release: the camera pulls up and out, keeping the flying vehicle and the hill below it in frame.
+      // Release: side on to the flight, easing up and out a little to keep the hill it will land on in frame.
       const since = beat.age - beat.fired;
       const out = Math.min(1, since / 1.2);
-      want.position.set(p.x + side * (8 + 2.5 * size + 8 * out), p.y + 2 + 4 * out, p.z + 4 + 6 * out);
-      want.look.set(p.x, p.y - 0.5 * out, p.z - 2 * out);
-      want.fov = 52 + 10 * out;
+      want.position.set(p.x + side * (6 + 2 * size + 4 * out), p.y + 1.5 + 2 * out, p.z + 2 + 3 * out);
+      want.look.set(p.x, p.y - 0.3 * out, p.z - 1.5 * out);
+      want.fov = 55 + 5 * out;
       want.stiffness = 4;
     }
     clearOfTrack(run, want.position, 1);
@@ -298,6 +301,13 @@ export function createCameraRig(ctx: GameContext): CameraRig {
       stage = next;
       if (snap) cut = true;
     },
+    direct(next, snap = false) {
+      const was = cinema;
+      cinema = next;
+      if (snap) cut = true;
+      // Free fly picks up from wherever the film left the camera.
+      if (was && !next && mode === 'free' && ctx.game.run) free.enter(camera, anchor);
+    },
     shake(strength) {
       trauma = Math.min(1, trauma + strength);
     },
@@ -322,13 +332,17 @@ export function createCameraRig(ctx: GameContext): CameraRig {
         const live = run.launched && !run.result;
         if (live) sinceLaunch += dt;
 
-        if (mode === 'free') {
+        if (cinema) {
+          want.position.set(cinema.position.x, cinema.position.y, cinema.position.z);
+          want.look.set(cinema.target.x, cinema.target.y, cinema.target.z);
+          want.fov = cinema.fov ?? BASE_FOV;
+          want.stiffness = cinema.glide ?? 3.5;
+        } else if (mode === 'free') {
           setFov(BASE_FOV, 1 - Math.exp(-dt * 6));
           free.apply(camera, anchor, dt, (_x, z) => run.track.heightAt(z) + 0.4);
           cut = false;
           return;
-        }
-        if (run.result) circle(run, anchor, dt);
+        } else if (run.result) circle(run, anchor, dt);
         else if (!run.launched) showOff(run, anchor);
         else if (beat.active && cinematic(run, anchor, dt)) {
           // The beat has the camera.

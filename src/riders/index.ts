@@ -6,6 +6,8 @@
  *   mount.ts      finds where to sit and what to hold on a vehicle
  *   motion.ts     how the body is thrown about by the chassis
  *   rider.ts      the pose, every frame
+ *   intro.ts      the proud walk-around on the start line before each run
+ *   clips.glb     the walk, idle, kick, pat and wave the intro plays (Quaternius, shared by every character)
  *
  * Looks only. A rider weighs nothing and touches nothing: it reads the
  * chassis and never changes the run.
@@ -14,6 +16,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { GameContext, System, Vehicle } from '../core/contracts';
 import { createRng } from '../core/rng';
+import { Actor, Intro } from './intro';
 import { findMount, meshCount } from './mount';
 import { Rider } from './rider';
 import { createRig } from './rig';
@@ -23,6 +26,8 @@ export const RIDER_HEIGHT = 1.5;
 
 // Every .glb in characters/ is a rider. The file name is the character's name.
 const FILES = import.meta.glob<string>('./characters/*.glb', { query: '?url', import: 'default', eager: true });
+// Movements for the intro. Every character shares the Quaternius skeleton, so one set of clips fits them all.
+const CLIPS_URL = new URL('./clips.glb', import.meta.url).href;
 
 export const CHARACTERS: readonly string[] = Object.keys(FILES)
   .map((path) => path.slice(path.lastIndexOf('/') + 1, -'.glb'.length))
@@ -40,6 +45,21 @@ export function createRiders(ctx: GameContext): System {
   let rider: Rider | null = null;
   let meshes = -1;
   let sinceLook = 0;
+  let clips: Promise<THREE.AnimationClip[]> | null = null;
+  const actors = new WeakMap<Rider, Actor>();
+  let actor: Actor | null = null;
+  let intro: Intro | null = null;
+  /** The vehicle whose intro has been played (or given up on). */
+  let introduced: Vehicle | null = null;
+
+  const loadClips = (): Promise<THREE.AnimationClip[]> =>
+    (clips ??= loader.loadAsync(CLIPS_URL).then(
+      (gltf) => gltf.animations,
+      (error: unknown) => {
+        console.warn('[riders] intro clips did not load; riders will just hop on', error);
+        return [];
+      },
+    ));
 
   const load = (name: string): Promise<Rider | null> => {
     let pending = loading.get(name);
@@ -77,6 +97,9 @@ export function createRiders(ctx: GameContext): System {
   };
 
   const dismount = (): void => {
+    if (intro && !intro.done) intro.skip();
+    intro = null;
+    actor = null;
     if (rider) ctx.scene.remove(rider.group);
     rider = null;
     meshes = -1;
@@ -87,13 +110,32 @@ export function createRiders(ctx: GameContext): System {
     vehicle = next;
     const name = next && characterFor(next.build.seed);
     if (!next || !name) return;
-    void load(name).then((loaded) => {
+    void Promise.all([load(name), loadClips()]).then(([loaded, animations]) => {
       if (!loaded || vehicle !== next) return;
       rider = loaded;
       rider.motion.reset();
+      let cast = actors.get(loaded);
+      if (!cast && animations.length) actors.set(loaded, (cast = new Actor(loaded, animations)));
+      actor = cast?.complete ? cast : null;
       ctx.scene.add(rider.group);
     });
   };
+
+  const chassisOf = (current: Vehicle) => ({
+    // Drawn pose, not the raw physics pose, so the rider stays glued to the vehicle between physics steps.
+    position: current.renderPosition(),
+    rotation: current.renderRotation(),
+    velocity: current.chassis.linvel(),
+    spin: current.chassis.angvel(),
+    airborne: current.isAirborne(),
+  });
+
+  // Fetch the people and their moves while the player builds, so the intro is ready on the start line.
+  ctx.bus.on('build:start', () => {
+    void loadClips();
+    for (const name of CHARACTERS) void load(name);
+  });
+  ctx.bus.on('intro:skip', () => intro?.skip());
 
   ctx.bus.on('vehicle:impact', ({ strength }) => rider?.kick(strength * 0.8, Math.sin(strength * 91)));
   ctx.bus.on('nudge:used', () => rider?.kick(1));
@@ -123,16 +165,25 @@ export function createRiders(ctx: GameContext): System {
         }
       }
 
+      // On the start line for the first time: show it off before climbing on.
+      const run = ctx.game.run;
+      if (introduced !== vehicle && run && run.vehicle === vehicle && rider.seated) {
+        introduced = vehicle;
+        if (actor && !run.launched && !run.result) {
+          const current = vehicle;
+          const performer = rider;
+          intro = new Intro(ctx, run, actor, { cling: (step) => performer.update(step, chassisOf(current)) });
+          intro.start();
+        }
+      }
+      if (intro) {
+        intro.update(dt);
+        if (intro.done) intro = null;
+        return;
+      }
+
       rider.motion.lean = lean;
-      const chassis = vehicle.chassis;
-      rider.update(dt, {
-        // Drawn pose, not the raw physics pose, so the rider stays glued to the vehicle between physics steps.
-        position: vehicle.renderPosition(),
-        rotation: vehicle.renderRotation(),
-        velocity: chassis.linvel(),
-        spin: chassis.angvel(),
-        airborne: vehicle.isAirborne(),
-      });
+      rider.update(dt, chassisOf(vehicle));
     },
     dispose() {
       dismount();

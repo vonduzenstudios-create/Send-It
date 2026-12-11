@@ -75,8 +75,9 @@ async function boot(): Promise<void> {
     },
     frame(dt, alpha) {
       physics.alpha = alpha;
-      game.update(dt);
+      // Before the game, so a shot the rider's intro asks for is the one the camera frames this frame.
       riders.update?.(dt);
+      game.update(dt);
       atmosphere.update(dt);
       atmosphere.render();
     },
