@@ -1,11 +1,10 @@
 /**
  * CAMERA AREA (with src/ui and src/nudge).
  *
- * Three run cameras, switchable at any time:
+ * Two run cameras, switchable at any time:
  *   follow    chase camera behind the vehicle; pulls back and widens with speed.
  *   directed  a little film director: side, trackside, drone and head-on
  *             shots that zoom out with speed and air, cutting on events.
- *   free      free fly around the vehicle (see free.ts for the controls).
  *
  * In follow and directed the player can hold the vehicle and drag to swing the
  * camera round it (orbit.ts); `resetView()` puts it back.
@@ -18,10 +17,9 @@ import * as THREE from 'three';
 import type { CameraMode, CameraRig, CameraShot, GameContext, RunInfo } from '../core/contracts';
 import { createRng } from '../core/rng';
 import type { Rng } from '../core/rng';
-import { createFreeFly } from './free';
 import { createOrbit } from './orbit';
 
-const ORDER: CameraMode[] = ['follow', 'directed', 'free'];
+const ORDER: CameraMode[] = ['follow', 'directed'];
 const BASE_FOV = 65;
 
 type ShotKind = 'side' | 'trackside' | 'drone' | 'head-on';
@@ -64,16 +62,15 @@ export function createCameraRig(ctx: GameContext): CameraRig {
   let trauma = 0;
 
   /**
-   * A cinematic beat that takes over follow and directed (not free): the
+   * A cinematic beat that takes over follow and directed: the
    * slingshot. A wide side shot that watches the band stretch, then pulls out
    * to follow the vehicle flying back up the track, until it lands.
    */
   const beat = { active: false, side: 1, age: 0, fired: -1, landed: -1, at: new THREE.Vector3() };
 
-  const free = createFreeFly(ctx.canvas, () => mode === 'free' && ctx.game.run !== null);
   const view = createOrbit(ctx.canvas, camera, () => {
     const run = ctx.game.run;
-    return run && mode !== 'free' && !cinema && !beat.active && ctx.game.state === 'run' ? run.vehicle.object : null;
+    return run && !cinema && !beat.active && ctx.game.state === 'run' ? run.vehicle.object : null;
   });
 
   function measure(run: RunInfo): void {
@@ -103,6 +100,9 @@ export function createCameraRig(ctx: GameContext): CameraRig {
     const run = ctx.game.run;
     if (!run) return;
     measure(run);
+    // Every run starts in the Settings "Starting camera" (Follow unless chosen there);
+    // the HUD button only changes the camera for the run in progress.
+    mode = ctx.game.settings.cameraMode;
     rng = createRng(run.trackSeed).fork('camera');
     sinceLaunch = 0;
     beat.active = false;
@@ -112,14 +112,6 @@ export function createCameraRig(ctx: GameContext): CameraRig {
     trauma = 0;
     cut = true;
     view.reset();
-    if (mode === 'free') {
-      // Start free fly from a sensible spot instead of wherever the menu left the camera.
-      const p = run.vehicle.position();
-      anchor.set(p.x, p.y, p.z);
-      camera.position.set(p.x + size * 2.4, p.y + size * 1.6, p.z + size * 4.2);
-      camera.lookAt(anchor);
-      free.enter(camera, anchor);
-    }
   });
   bus.on('run:launch', () => {
     const run = ctx.game.run;
@@ -296,12 +288,6 @@ export function createCameraRig(ctx: GameContext): CameraRig {
     },
     resetView() {
       view.reset();
-      if (mode === 'free' && ctx.game.run) {
-        // Back to the spot free fly starts from: behind and above, looking at the vehicle.
-        camera.position.set(anchor.x + size * 2.4, anchor.y + size * 1.6, anchor.z - size * 4.2);
-        camera.lookAt(anchor);
-        free.enter(camera, anchor);
-      }
     },
     ownsPointer(id) {
       return view.owns(id);
@@ -312,8 +298,7 @@ export function createCameraRig(ctx: GameContext): CameraRig {
       view.reset();
       const run = ctx.game.run;
       if (run) {
-        if (mode === 'free') free.enter(camera, anchor);
-        else if (mode === 'directed') startShot(run, 'side');
+        if (mode === 'directed') startShot(run, 'side');
         else sinceLaunch = Math.min(sinceLaunch, 0.6); // glide back behind the vehicle
       }
       bus.emit('camera:mode', { mode });
@@ -327,11 +312,8 @@ export function createCameraRig(ctx: GameContext): CameraRig {
       if (snap) cut = true;
     },
     direct(next, snap = false) {
-      const was = cinema;
       cinema = next;
       if (snap) cut = true;
-      // Free fly picks up from wherever the film left the camera.
-      if (was && !next && mode === 'free' && ctx.game.run) free.enter(camera, anchor);
     },
     shake(strength) {
       trauma = Math.min(1, trauma + strength);
@@ -362,11 +344,6 @@ export function createCameraRig(ctx: GameContext): CameraRig {
           want.look.set(cinema.target.x, cinema.target.y, cinema.target.z);
           want.fov = cinema.fov ?? BASE_FOV;
           want.stiffness = cinema.glide ?? 3.5;
-        } else if (mode === 'free') {
-          setFov(BASE_FOV, 1 - Math.exp(-dt * 6));
-          free.apply(camera, anchor, dt, (_x, z) => run.track.heightAt(z) + 0.4);
-          cut = false;
-          return;
         } else if (run.result) circle(run, anchor, dt);
         else if (!run.launched) showOff(run, anchor);
         else if (beat.active && cinematic(run, anchor, dt)) {
@@ -392,7 +369,6 @@ export function createCameraRig(ctx: GameContext): CameraRig {
       applyShake(dt);
     },
     dispose() {
-      free.dispose();
       view.dispose();
     },
   };

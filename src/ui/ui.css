@@ -638,14 +638,31 @@
   transform: translateY(4px);
   box-shadow: 0 0 0 var(--ink);
 }
-/* After the player has turned the camera the button offers to put it back. */
-.cam-btn.is-reset .cam-face {
-  background: #fff;
-  animation: cam-reset-pulse 1.4s ease-in-out infinite;
+/* After the player has turned the camera, a thin ring flashes softly round the button. */
+.cam-face {
+  position: relative;
 }
-@keyframes cam-reset-pulse {
-  50% {
-    box-shadow: 0 4px 0 var(--ink), 0 0 0 6px rgba(255, 255, 255, 0.45);
+.cam-face::after {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+.cam-btn.is-reset .cam-face::after {
+  animation: cam-ring 1.8s ease-in-out infinite;
+}
+@keyframes cam-ring {
+  0%,
+  100% {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  45% {
+    opacity: 0.75;
+    transform: scale(1);
   }
 }
 .toasts {
@@ -697,24 +714,6 @@
     transform: translateY(-40px) rotate(-4deg);
     opacity: 0;
   }
-}
-.camera-help {
-  display: none;
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  top: 104px;
-  margin: 0;
-  text-align: center;
-  font-size: 12px;
-  color: var(--paper);
-  text-shadow: 0 1px 0 var(--ink), 0 0 6px var(--ink);
-}
-.hud.free-camera .camera-help {
-  display: block;
-}
-.hud.free-camera .swipe-tip {
-  visibility: hidden;
 }
 /* The rider's walk-around before the gate: the whole screen is the skip button. */
 .intro-skip {

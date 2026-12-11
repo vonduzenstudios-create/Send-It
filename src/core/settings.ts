@@ -30,12 +30,19 @@ export function sanitizeSettings(raw: unknown): Settings {
     musicVolume: clamp(num(r.musicVolume, d.musicVolume), 0, 1),
     sfxVolume: clamp(num(r.sfxVolume, d.sfxVolume), 0, 1),
     muted: r.muted === true,
-    cameraMode: r.cameraMode === 'directed' || r.cameraMode === 'free' ? r.cameraMode : 'follow',
+    cameraMode: r.cameraMode === 'directed' ? 'directed' : 'follow',
     tiltSteer: r.tiltSteer !== false,
     tiltSensitivity: clamp(num(r.tiltSensitivity, d.tiltSensitivity), 0.25, 3),
     quality: r.quality === 'low' || r.quality === 'medium' || r.quality === 'high' ? r.quality : 'auto',
   };
 }
+
+/**
+ * Set once a saved camera mode has been put back to Follow. Until 2026-12-11 the
+ * HUD camera button saved whatever mode it was cycled to; now it does not, and
+ * runs start in the Settings "Starting camera" (Follow unless chosen there).
+ */
+const CAMERA_MIGRATED = 'send-it:settings:camera-follow';
 
 /** Set once a saved 60 s build timer (the old default) has been moved up to the new one. */
 const TIMER_MIGRATED = 'send-it:settings:timer90';
@@ -48,6 +55,13 @@ export function loadSettings(): Settings {
       localStorage.setItem(TIMER_MIGRATED, '1');
       if (settings.buildSeconds === 60) {
         settings.buildSeconds = DEFAULT_SETTINGS.buildSeconds;
+        saveSettings(settings);
+      }
+    }
+    if (!localStorage.getItem(CAMERA_MIGRATED)) {
+      localStorage.setItem(CAMERA_MIGRATED, '1');
+      if (settings.cameraMode !== 'follow') {
+        settings.cameraMode = 'follow';
         saveSettings(settings);
       }
     }

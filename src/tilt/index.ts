@@ -158,13 +158,6 @@ export function createTiltControl(ctx: GameContext): TiltControl {
   let listening = false;
 
   const hasWindow = typeof window !== 'undefined';
-  const freeCamera = (): boolean => {
-    try {
-      return game.camera.mode === 'free';
-    } catch {
-      return false; // not created yet
-    }
-  };
 
   const onOrientation = (event: DeviceOrientationEvent): void => {
     if (event.beta === null || event.gamma === null) return;
@@ -222,8 +215,6 @@ export function createTiltControl(ctx: GameContext): TiltControl {
     const setKey = (event: KeyboardEvent, down: boolean): void => {
       if (event.target instanceof HTMLInputElement) return;
       const k = event.key.toLowerCase();
-      // The free camera flies on the same keys; leave them to it there.
-      if (down && freeCamera()) return;
       if (k === 'arrowleft' || k === 'a') keys.left = down;
       else if (k === 'arrowright' || k === 'd') keys.right = down;
       else if (k === 'arrowup' || k === 'w') keys.up = down;
