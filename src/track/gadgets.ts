@@ -1,0 +1,802 @@
+/**
+ * The track toys. Every gadget is built from one `Placement` and lives in
+ * its own tilted space: x across, y out of the surface, z down the track,
+ * with the origin on the surface where the gadget starts.
+ *
+ * Most gadgets find the vehicle by where it is (a box check each physics
+ * step) rather than by colliders, so they work with any vehicle shape. The
+ * solid ones (ramps, bumps, pinball bumpers, slicks) add real colliders.
+ *
+ * Pushes are given as a change of speed in m/s and scaled by each body's
+ * mass, so a fridge and a cardboard box get the same kick. Every hit is
+ * reported as `gadget:trigger` on the event bus.
+ */
+import RAPIER from '@dimforge/rapier3d-compat';
+import * as THREE from 'three';
+import type { BodyTag, GameContext, Vec3, Vehicle } from '../core/contracts';
+import type { Unsubscribe } from '../core/events';
+import { createRng } from '../core/rng';
+import type { Fx } from './fx';
+import type { GadgetType, Placement } from './layout';
+import type { Profile } from './profile';
+import { addCrest, addDip, samples } from './solid';
+
+/** Every number that decides how hard the toys push. Speeds in m/s, accelerations in m/s². */
+export const GADGET_TUNING = {
+  booster: { boost: [8, 11] as const },
+  ramp: { height: [1.0, 1.5] as const, assist: 3.5, minSpeed: 12 },
+  bump: { height: [0.6, 0.9] as const, minSpeed: 7 },
+  dynamite: { forward: [10, 15] as const, up: [5, 8] as const, spin: 6 },
+  conveyor: { beltSpeed: 24, grip: 4, maxAccel: 30 },
+  trampoline: { bounce: 9, forward: 4 },
+  fan: { push: 13, lift: 3 },
+  cannon: { hold: 0.7, speed: [24, 32] as const, elevation: 0.45 },
+  geyser: { lift: 38, forward: 12, duration: 1.6 },
+  bumper: { forward: 9, side: 3.5, up: 2.5 },
+  slick: { push: 3, spin: 1.5, glide: 2.9 },
+  slingshot: { stretch: 0.4, brake: 6, keep: 0.7, fling: [13, 18] as const, up: 3 },
+  barrel: { forward: 6.5, up: 3, radius: 8, fuse: 0.2, spin: 3 },
+  /** Turns a wanted spin (rad/s) into a torque impulse: a rough radius of gyration squared, m². */
+  spinInertia: 0.35,
+};
+
+export interface GadgetEnv {
+  ctx: GameContext;
+  profile: Profile;
+  root: THREE.Group;
+  fx: Fx;
+  halfWidth: number;
+  /** A shared flat-shaded material. Do not dispose it. */
+  mat(color: number, emissive?: number): THREE.MeshStandardMaterial;
+}
+
+export interface Gadget {
+  readonly placement: Placement;
+  fixedUpdate?(dt: number, vehicles: readonly Vehicle[]): void;
+  update?(dt: number): void;
+  dispose(): void;
+}
+
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const ZERO = { x: 0, y: 0, z: 0 };
+const scratch = new THREE.Vector3();
+
+const massOf = (vehicle: Vehicle): number => vehicle.bodies.reduce((sum, body) => sum + body.mass(), 0);
+
+/**
+ * Change the vehicle's speed by `dv` (world space, m/s). Every body gets the
+ * same change, like a gust of wind, so wheels are not left behind for the
+ * joints to drag along.
+ */
+function kick(vehicle: Vehicle, dv: THREE.Vector3): void {
+  for (const body of vehicle.bodies) {
+    const m = body.mass();
+    body.applyImpulse({ x: dv.x * m, y: dv.y * m, z: dv.z * m }, true);
+  }
+}
+
+/** Set the vehicle tumbling by roughly `w` (world space, rad/s). */
+function spin(vehicle: Vehicle, w: THREE.Vector3): void {
+  const k = massOf(vehicle) * GADGET_TUNING.spinInertia;
+  vehicle.applyTorqueImpulse({ x: w.x * k, y: w.y * k, z: w.z * k });
+}
+
+/** A solid whose side view is the polygon `points` ([z, y] pairs), `width` wide, centred on x = 0. */
+function prismGeometry(points: Array<[number, number]>, width: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape(points.map(([z, y]) => new THREE.Vector2(z, y)));
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: width, bevelEnabled: false });
+  geometry.rotateY(-Math.PI / 2);
+  geometry.translate(width / 2, 0, 0);
+  return geometry;
+}
+
+/** A gadget's tilted space, its fixed body and the helpers every toy uses. */
+function createBase(env: GadgetEnv, placement: Placement) {
+  const { world } = env.ctx.physics;
+  const y0 = env.profile.heightAt(placement.z);
+  const y1 = env.profile.heightAt(placement.z + placement.length);
+  const quat = new THREE.Quaternion().setFromAxisAngle(X_AXIS, Math.atan2(y0 - y1, placement.length));
+  const inverse = quat.clone().invert();
+  const origin = new THREE.Vector3(0, y0, placement.z);
+  const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(quat);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
+
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(origin.x, origin.y, origin.z).setRotation(quat));
+  body.userData = { kind: 'gadget', gadget: placement.kind } satisfies BodyTag;
+  const group = new THREE.Group();
+  group.name = `gadget-${placement.kind}`;
+  group.position.copy(origin);
+  group.quaternion.copy(quat);
+  env.root.add(group);
+
+  const offs: Unsubscribe[] = [];
+  const ownMaterials: THREE.Material[] = [];
+
+  return {
+    env,
+    placement,
+    rng: createRng(placement.seed),
+    body,
+    group,
+    forward,
+    up,
+    offs,
+    /** A world point in this gadget's space. */
+    local: (p: Vec3, out: THREE.Vector3): THREE.Vector3 => out.set(p.x - origin.x, p.y - origin.y, p.z - origin.z).applyQuaternion(inverse),
+    /** A direction given in this gadget's space, in world space. */
+    dir: (x: number, y: number, z: number, out = new THREE.Vector3()): THREE.Vector3 => out.set(x, y, z).applyQuaternion(quat),
+    /** A point given in this gadget's space, in world space. */
+    point: (x: number, y: number, z: number, out = new THREE.Vector3()): THREE.Vector3 => out.set(x, y, z).applyQuaternion(quat).add(origin),
+    /** Speed along the track, m/s. */
+    along: (vehicle: Vehicle): number => {
+      const v = vehicle.velocity();
+      return v.x * forward.x + v.y * forward.y + v.z * forward.z;
+    },
+    emit: (position: Vec3): void => env.ctx.bus.emit('gadget:trigger', { kind: placement.kind, position }),
+    mesh(geometry: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0, parent: THREE.Object3D = group): THREE.Mesh {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      parent.add(mesh);
+      return mesh;
+    },
+    box(w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0, parent: THREE.Object3D = group): THREE.Mesh {
+      return this.mesh(new THREE.BoxGeometry(w, h, d), env.mat(color), x, y, z, parent);
+    },
+    /** A material only this gadget uses (freed with it). */
+    own<M extends THREE.Material>(material: M): M {
+      ownMaterials.push(material);
+      return material;
+    },
+    dispose(): void {
+      for (const off of offs) off();
+      world.removeRigidBody(body);
+      env.root.remove(group);
+      group.traverse((child) => {
+        if (child instanceof THREE.Mesh && !child.userData.sharedAsset) child.geometry.dispose();
+      });
+      for (const material of ownMaterials) material.dispose();
+    },
+  };
+}
+
+type Base = ReturnType<typeof createBase>;
+type Builder = (b: Base) => Omit<Gadget, 'placement' | 'dispose'> | void;
+
+/** True the first step a vehicle is inside; false while it stays or is out. */
+function entering(): (vehicle: Vehicle, inside: boolean) => boolean {
+  const present = new Set<Vehicle>();
+  return (vehicle, inside) => {
+    if (!inside) {
+      present.delete(vehicle);
+      return false;
+    }
+    if (present.has(vehicle)) return false;
+    present.add(vehicle);
+    return true;
+  };
+}
+
+/** A ">" arrow lying on the surface, pointing down the track. */
+function chevron(b: Base, width: number, color: number, parent: THREE.Object3D, z: number): THREE.Group {
+  const arrow = new THREE.Group();
+  for (const side of [-1, 1]) {
+    const bar = b.box(width * 0.56, 0.05, 0.45, color, (side * width) / 4, 0, 0, arrow);
+    bar.rotation.y = side * 0.6;
+  }
+  arrow.position.set(0, 0.07, z);
+  parent.add(arrow);
+  return arrow;
+}
+
+// ---------------------------------------------------------------- the toys
+
+/** A glowing pad: an instant shove down the track. */
+const booster: Builder = (b) => {
+  const T = GADGET_TUNING.booster;
+  const width = 6.5;
+  const x = b.rng.range(-1.5, 1.5);
+  const pad = new THREE.Group();
+  pad.position.x = x;
+  b.group.add(pad);
+  b.box(width, 0.06, 4, 0xffd23f, 0, 0.03, 2, pad).material = b.env.mat(0xffd23f, 0x7a5200);
+  const arrows = [0, 1, 2].map((i) => chevron(b, width * 0.7, 0xff6b1a, pad, 0.7 + i * 1.3));
+  const enter = entering();
+  let time = 0;
+  return {
+    fixedUpdate(_dt, vehicles) {
+      for (const vehicle of vehicles) {
+        const p = b.local(vehicle.position(), scratch);
+        if (!enter(vehicle, Math.abs(p.x - x) < width / 2 + 0.6 && p.z > -0.5 && p.z < 4.5 && p.y > -1 && p.y < 1.6)) continue;
+        kick(vehicle, b.dir(0, 0, b.rng.range(...T.boost)));
+        b.emit(vehicle.position());
+        b.env.fx.burst(b.point(p.x, 0.3, p.z), { color: 0xffd23f, count: 6, speed: 6, size: 0.3 });
+      }
+    },
+    update(dt) {
+      time += dt;
+      arrows.forEach((arrow, i) => (arrow.position.z = 0.5 + ((time * 2.5 + i * 1.1) % 3.3)));
+    },
+  };
+};
+
+/** A curved launch ramp (the Toy Car Kit's hill piece) with a little run-up push so nothing stalls on it. */
+const ramp: Builder = (b) => {
+  const T = GADGET_TUNING.ramp;
+  const length = 7;
+  const width = b.env.halfWidth * 2;
+  const x = 0;
+  const height = b.rng.range(...T.height);
+  // The same curve as the model: gentle at first, steep at the lip.
+  const curve = (t: number): number => height * t * t * t;
+  // Starts a few centimetres under the track, so a wreck sliding along the
+  // ground rides up onto it instead of hitting a step.
+  addDip(b.env.ctx.physics.world, b.body, samples(0, length, length / 8), (z) => curve(z / length) - 0.05, { halfWidth: width / 2, friction: 0.3, thickness: 0.4, tuckEnd: false });
+
+  // The model's surface starts 8% up its box and ends 97.5% up it.
+  const boxHeight = height * 1.12;
+  const visual = b.env.ctx.assets.visual(
+    'kenney-toy-car-kit/track-wide-straight-hill-beginning',
+    () => {
+      const points: Array<[number, number]> = [];
+      for (let i = 0; i <= 8; i++) points.push([(i / 8) * length, curve(i / 8) - boxHeight * 0.42]);
+      points.push([length, -boxHeight * 0.42 - 0.25], [0, -boxHeight * 0.42 - 0.25]);
+      return new THREE.Mesh(prismGeometry(points, width).translate(0, 0, -length / 2), b.env.mat(0xff8a3c));
+    },
+    { size: [width, boxHeight, length] },
+  );
+  visual.position.set(x, boxHeight * 0.42, length / 2);
+  b.group.add(visual);
+  for (const side of [-1, 1]) b.box(0.3, 0.3, 0.3, 0x3c6ee0, x + (side * width) / 2, height - 0.2, length - 0.3);
+  const arrows = [0, 1].map((i) => chevron(b, Math.min(width, 6) * 0.6, 0xffffff, b.group, -3 + i * 1.4));
+  for (const arrow of arrows) arrow.position.x = x;
+
+  const enter = entering();
+  return {
+    fixedUpdate(_dt, vehicles) {
+      for (const vehicle of vehicles) {
+        const p = b.local(vehicle.position(), scratch);
+        if (!enter(vehicle, Math.abs(p.x - x) < width / 2 && p.z > -3 && p.z < length && p.y > -1 && p.y < 3)) continue;
+        // Rollers in the run-up: nothing arrives too slow to make the jump.
+        const speed = b.along(vehicle);
+        if (speed > -2) kick(vehicle, b.dir(0, 0, Math.max(T.assist, T.minSpeed - speed)));
+        b.emit(vehicle.position());
+      }
+    },
+  };
+};
+
+/** A hump across the whole track (the Toy Car Kit's bump piece): free air for anything going fast. */
+const bump: Builder = (b) => {
+  const length = 8;
+  const width = b.env.halfWidth * 2;
+  const height = b.rng.range(...GADGET_TUNING.bump.height);
+  const curve = (t: number): number => (height * (1 - Math.cos(t * Math.PI * 2))) / 2;
+  // Up, over, down: the rising and falling quarters sag (boxes), the top bulges (one solid).
+  const surface = (z: number): number => curve(z / length) - 0.05;
+  const solid = { halfWidth: width / 2, friction: 0.3, thickness: 0.4 };
+  addDip(b.env.ctx.physics.world, b.body, samples(0, length / 4, 0.5), surface, solid);
+  addCrest(b.env.ctx.physics.world, b.body, samples(length / 4, (length * 3) / 4, 0.5), surface, solid);
+  addDip(b.env.ctx.physics.world, b.body, samples((length * 3) / 4, length, 0.5), surface, solid);
+  // The model's surface starts 12% up its box and peaks 75% up it.
+  const boxHeight = height * 1.6;
+  const visual = b.env.ctx.assets.visual(
+    'kenney-toy-car-kit/track-wide-straight-bump-up',
+    () => {
+      const points: Array<[number, number]> = [];
+      for (let i = 0; i <= 12; i++) points.push([(i / 12) * length - length / 2, curve(i / 12) - boxHeight * 0.375]);
+      points.push([length / 2, -boxHeight * 0.375 - 0.25], [-length / 2, -boxHeight * 0.375 - 0.25]);
+      return new THREE.Mesh(prismGeometry(points, width), b.env.mat(0xff8a3c));
+    },
+    { size: [width, boxHeight, length] },
+  );
+  visual.position.set(0, boxHeight * 0.375, length / 2);
+  b.group.add(visual);
+  const enter = entering();
+  return {
+    fixedUpdate(_dt, vehicles) {
+      for (const vehicle of vehicles) {
+        const p = b.local(vehicle.position(), scratch);
+        if (!enter(vehicle, p.z > -1 && p.z < length && p.y > -1 && p.y < 3)) continue;
+        // A nudge for anything too slow to get over the top.
+        const speed = b.along(vehicle);
+        if (speed > -2 && speed < GADGET_TUNING.bump.minSpeed) kick(vehicle, b.dir(0, 0, GADGET_TUNING.bump.minSpeed - speed));
+        b.emit(vehicle.position());
+      }
+    },
+  };
+};
+
+/** A pile of dynamite. Goes off once and throws the vehicle forward, up and tumbling. */
+const dynamite: Builder = (b) => {
+  const T = GADGET_TUNING.dynamite;
+  const x = b.rng.range(-2.2, 2.2);
+  const pile = new THREE.Group();
+  pile.position.set(x, 0, 2);
+  b.group.add(pile);
+  b.box(1.5, 0.8, 1.1, 0xb5651d, 0, 0.4, 0, pile);
+  b.box(1.54, 0.25, 1.14, 0xffd23f, 0, 0.45, 0, pile);
+  for (let i = 0; i < 7; i++) {
+    const stick = b.mesh(new THREE.CylinderGeometry(0.13, 0.13, 1.1, 6), b.env.mat(0xd62828), b.rng.range(-1.6, 1.6), 0.14 + (i % 3) * 0.2, b.rng.range(-0.9, 0.9), pile);
+    stick.rotation.set(0, b.rng.range(0, Math.PI), Math.PI / 2);
+  }
+  for (let i = 0; i < 3; i++) {
+    b.mesh(new THREE.CylinderGeometry(0.13, 0.13, 1, 6), b.env.mat(0xd62828), -0.3 + i * 0.3, 1.3, 0, pile);
+    b.box(0.04, 0.3, 0.04, 0x222222, -0.3 + i * 0.3, 1.9, 0, pile);
+  }
+  let spent = false;
+  return {
+    fixedUpdate(_dt, vehicles) {
+      if (spent) return;
+      for (const vehicle of vehicles) {
+        const p = b.local(vehicle.position(), scratch);
+        if (Math.abs(p.x - x) > 3.2 || p.z < 0.3 || p.z > 3.7 || p.y < -1 || p.y > 2.6) continue;
+        spent = true;
+        pile.visible = false;
+        kick(vehicle, b.dir(b.rng.range(-1.5, 1.5), b.rng.range(...T.up), b.rng.range(...T.forward)));
+        spin(vehicle, b.dir(b.rng.range(0.4, 1) * T.spin, b.rng.range(-0.4, 0.4) * T.spin, b.rng.range(-0.4, 0.4) * T.spin));
+        b.emit(vehicle.position());
+        const at = b.point(x, 0.8, 2);
+        b.env.fx.burst(at, { color: 0xff7b00, count: 12, speed: 13, size: 0.9 });
+        b.env.fx.burst(at, { color: 0xffd23f, count: 8, speed: 8, size: 0.6 });
+        b.env.fx.burst(at, { color: 0x555555, count: 8, speed: 5, size: 1.1, life: 1.3, up: 1.2 });
+        return;
+      }
+    },
+  };
+};
+
+/** A fast conveyor belt: drags anything touching it up to belt speed. */
+const conveyor: Builder = (b) => {
+  const T = GADGET_TUNING.conveyor;
+  const length = b.placement.length;
+  const width = b.env.halfWidth * 2 - 1.2;
+  b.box(width, 0.08, length, 0x2f3542, 0, 0.04, length / 2);
+  for (const side of [-1, 1]) b.box(0.35, 0.4, length + 0.6, 0xe84545, (side * (width + 0.35)) / 2, 0.2, length / 2);
+  for (const z of [0, length]) {
+    const roller = b.mesh(new THREE.CylinderGeometry(0.3, 0.3, width, 8), b.env.mat(0x9aa5b1), 0, 0, z);
+    roller.rotation.z = Math.PI / 2;
+  }
+  const stripes = Array.from({ length: 9 }, (_, i) => chevron(b, width * 0.8, 0xf9f871, b.group, i * 2));
+  const enter = entering();
+  let travel = 0;
+  return {
+    fixedUpdate(dt, vehicles) {
+      for (const vehicle of vehicles) {
+        const p = b.local(vehicle.position(), scratch);
+        const inside = Math.abs(p.x) < width / 2 + 0.5 && p.z > 0 && p.z < length && p.y > -1 && p.y < 1.5;
+        if (enter(vehicle, inside)) b.emit(vehicle.position());
+        if (!inside) continue;
+        const accel = Math.min(T.maxAccel, (T.beltSpeed - b.along(vehicle)) * T.grip);
+        if (accel > 0) kick(vehicle, b.dir(0, 0, accel * dt));
+      }
+    },
+    update(dt) {
+      travel += dt * 9;
+      stripes.forEach((stripe, i) => (stripe.position.z = 0.4 + ((travel + i * 2) % (length - 0.8))));
+    },
+  };
+};
+
+/** A sunken trampoline: turns any landing into a bigger bounce, and bounces rolling vehicles too. */
+const trampoline: Builder = (b) => {
+  const T = GADGET_TUNING.trampoline;
+  const width = 6;
+  const length = 4.6;
+  const x = b.rng.range(-1.8, 1.8);
+  const bed = new THREE.Group();
+  bed.position.set(x, 0, length / 2);
+  b.group.add(bed);
+  b.box(width, 0.12, length, 0x2f6fde, 0, 0.06, 0, bed);
+  const sheet = b.box(width - 1, 0.1, length - 1, 0x1b1b2f, 0, 0.11, 0, bed);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(0.5, 0.2, 0.5, 0xffd23f, (sx * (width - 0.5)) / 2, 0.1, (sz * (length - 0.5)) / 2, bed);
+  const enter = entering();
+  let wobble = 0;
+  return {
+    fixedUpdate(_dt, vehicles) {
+      for (const vehicle of vehicles) {
+        const p = b.local(vehicle.position(), scratch);
+        if (!enter(vehicle, Math.abs(p.x - x) < width / 2 && p.z > 0 && p.z < length && p.y > -1 && p.y < 1.3)) continue;
+        const v = vehicle.velocity();
+        const falling = Math.max(0, -(v.x * b.up.x + v.y * b.up.y + v.z * b.up.z));
+        kick(vehicle, b.dir(0, T.bounce + falling, T.forward));
+        spin(vehicle, b.dir(b.rng.range(-2, 2), 0, b.rng.range(-1, 1)));
+        b.emit(vehicle.position());
+        wobble = 1;
+      }
+    },
+    update(dt) {
+      wobble = Math.max(0, wobble - dt * 1.8);
+      sheet.position.y = 0.11 + Math.sin(wobble * 18) * wobble * 0.35;
+    },
+  };
+};
+
+/** A wind tunnel: two giant fans and a row of hoops. Blows the vehicle along and makes it floaty. */
+const fan: Builder = (b) => {
+  const T = GADGET_TUNING.fan;
+  const length = b.placement.length;
+  const hw = b.env.halfWidth;
+  const rotors: THREE.Object3D[] = [];
+  for (const side of [-1, 1]) {
+    const tower = new THREE.Group();
+    tower.position.set(side * (hw + 2.4), 0, 0.5);
+    tower.rotation.y = -side * 0.55;
+    b.group.add(tower);
+    b.box(0.7, 3, 0.7, 0x57606f, 0, 1.5, 0, tower);
+    const cage = b.mesh(new THREE.TorusGeometry(2.6, 0.22, 5, 10), b.env.mat(0xe84545), 0, 4.2, 0.2, tower);
+    cage.name = 'cage';
+    const rotor = new THREE.Group();
+    rotor.position.set(0, 4.2, 0.2);
+    for (let i = 0; i < 4; i++) {
+      const blade = b.box(0.9, 2.3, 0.08, 0xf1f2f6, 0, 1.2, 0, rotor);
+      blade.position.set(Math.sin((i * Math.PI) / 2) * 1.2, Math.cos((i * Math.PI) / 2) * 1.2, 0);
+      blade.rotation.set(0, 0.35, (-i * Math.PI) / 2);
+    }
+    b.mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.5, 8), b.env.mat(0x2f3542), 0, 0, 0, rotor).rotation.x = Math.PI / 2;
+    tower.add(rotor);
+    rotors.push(rotor);
+  }
+  for (let z = 5, i = 0; z < length; z += 6, i++) {
+    // Each hoop sits on the real surface, so the tunnel follows a curve in the track.
+    const at = b.local({ x: 0, y: b.env.profile.heightAt(b.placement.z + z), z: b.placement.z + z }, new THREE.Vector3());
+    b.mesh(new THREE.TorusGeometry(hw + 1.2, 0.3, 5, 14), b.env.mat(i % 2 ? 0xf1f2f6 : 0x3fa7d6), 0, at.y + 0.8, at.z);
+  }
+  const streaks = Array.from({ length: 10 }, () => {
+    const streak = b.box(0.07, 0.07, 2.2, 0xffffff, b.rng.range(-hw + 0.5, hw - 0.5), b.rng.range(0.6, 4.5), 0);
+    streak.userData.offset = b.rng.range(0, length);
+    return streak;
+  });
+  const enter = entering();
+  let time = 0;
+  return {
+    fixedUpdate(dt, vehicles) {
+      for (const vehicle of vehicles) {
+        const p = b.local(vehicle.position(), scratch);
+        const inside = Math.abs(p.x) < hw + 1 && p.z > 0 && p.z < length && p.y > -3 && p.y < 7;
+        if (enter(vehicle, inside)) b.emit(vehicle.position());
+        if (inside) kick(vehicle, b.dir(0, T.lift * dt, T.push * dt));
+      }
+    },
+    update(dt) {
+      time += dt;
+      for (const rotor of rotors) rotor.rotation.z -= dt * 14;
+      for (const streak of streaks) streak.position.z = (streak.userData.offset + time * 30) % length;
+    },
+  };
+};
+
+/** A huge cannon: swallows the vehicle, holds it for a beat, then fires it downhill. */
+const cannon: Builder = (b) => {
+  const T = GADGET_TUNING.cannon;
+  const hw = b.env.halfWidth;
+  const aim = b.dir(0, Math.sin(T.elevation), Math.cos(T.elevation));
+  const barrelLength = 9;
+  const iron = b.own(new THREE.MeshStandardMaterial({ color: 0x3d4451, flatShading: true, side: THREE.DoubleSide }));
+  const barrel = new THREE.Group();
+  barrel.position.set(0, 1.2 + (Math.sin(T.elevation) * barrelLength) / 2, 0.8 + (Math.cos(T.elevation) * barrelLength) / 2);
+  barrel.rotation.x = Math.PI / 2 - T.elevation;
+  b.group.add(barrel);
+  b.mesh(new THREE.CylinderGeometry(2.7, 3.2, barrelLength, 10, 1, true), iron, 0, 0, 0, barrel);
+  for (const [y, r, color] of [[barrelLength / 2, 2.8, 0xffd23f], [0, 3.05, 0x57606f], [-barrelLength / 2, 3.3, 0xffd23f]] as const) {
+    b.mesh(new THREE.TorusGeometry(r, 0.28, 5, 10), b.env.mat(color), 0, y, 0, barrel).rotation.x = Math.PI / 2;
+  }
+  for (const side of [-1, 1]) {
+    const wheel = b.mesh(new THREE.CylinderGeometry(2.2, 2.2, 0.6, 10), b.env.mat(0x8d5524), side * (hw - 0.1), 2.2, 2.6);
+    wheel.rotation.z = Math.PI / 2;
+    b.mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.8, 8), b.env.mat(0xffd23f), side * (hw - 0.1), 2.2, 2.6).rotation.z = Math.PI / 2;
+  }
+  const loading = new Map<Vehicle, number>();
+  const cooling = new Map<Vehicle, number>();
+  let recoil = 0;
+  return {
+    fixedUpdate(dt, vehicles) {
+      for (const vehicle of vehicles) {
+        const cool = cooling.get(vehicle) ?? 0;
+        if (cool > 0) cooling.set(vehicle, cool - dt);
+        const left = loading.get(vehicle);
+        if (left !== undefined) {
+          // Hold everything still inside the barrel.
+          for (const body of vehicle.bodies) {
+            body.setLinvel(ZERO, true);
+            body.setAngvel(ZERO, true);
+          }
+          if (left > dt) {
+            loading.set(vehicle, left - dt);
+            continue;
+          }
+          loading.delete(vehicle);
+          cooling.set(vehicle, 2.5);
+          kick(vehicle, aim.clone().multiplyScalar(b.rng.range(...T.speed)));
+          spin(vehicle, b.dir(b.rng.range(-2, 2), b.rng.range(-1, 1), b.rng.range(-3, 3)));
+          b.emit(vehicle.position());
+          const muzzle = b.point(0, 1.2 + Math.sin(T.elevation) * barrelLength, 0.8 + Math.cos(T.elevation) * barrelLength);
+          b.env.fx.burst(muzzle, { color: 0xff7b00, count: 10, speed: 12, size: 0.9 });
+          b.env.fx.burst(muzzle, { color: 0xdddddd, count: 10, speed: 6, size: 1.2, life: 1.4 });
+          recoil = 1;
+          continue;
+        }
+        if (cool > 0) continue;
+        const p = b.local(vehicle.position(), scratch);
+        if (Math.abs(p.x) < hw && p.z > 0.5 && p.z < 4 && p.y > -1 && p.y < 3.5) loading.set(vehicle, T.hold);
+      }
+    },
+    update(dt) {
+      recoil = Math.max(0, recoil - dt * 2.5);
+      barrel.scale.setScalar(1 + Math.sin(recoil * Math.PI) * 0.12);
+    },
+  };
+};
+
+/** A geyser: erupts as the vehicle arrives and carries it up and along on a column of water. */
+const geyser: Builder = (b) => {
+  const T = GADGET_TUNING.geyser;
+  const x = b.rng.range(-2.5, 2.5);
+  const ventZ = 3;
+  const vent = new THREE.Group();
+  vent.position.set(x, 0, ventZ);
+  b.group.add(vent);
+  for (let i = 0; i < 7; i++) {
+    const rock = b.mesh(new THREE.IcosahedronGeometry(b.rng.range(0.45, 0.8), 0), b.env.mat(0x8d99ae), Math.cos(i * 0.9) * 2.1, 0.15, Math.sin(i * 0.9) * 2.1, vent);
+    rock.rotation.set(i, i * 2, 0);
+  }
+  b.mesh(new THREE.CylinderGeometry(1.8, 1.8, 0.1, 8), b.env.mat(0x48cae4), 0, 0.06, 0, vent);
+  const column = b.mesh(new THREE.CylinderGeometry(0.9, 1.5, 1, 7), b.env.mat(0xcaf0f8, 0x23606e), 0, 0, 0, vent);
+  column.visible = false;
+  let erupting = 0;
+  let cooldown = 0;
+  let spray = 0;
+  const pushed = new Set<Vehicle>();
+  return {
+    fixedUpdate(dt, vehicles) {
+      cooldown = Math.max(0, cooldown - dt);
+      erupting = Math.max(0, erupting - dt);
+      for (const vehicle of vehicles) {
+        const p = b.local(vehicle.position(), scratch);
+        const dx = Math.abs(p.x - x);
+        if (erupting <= 0 && cooldown <= 0 && dx < 3.4 && p.z > ventZ - 7 && p.z < ventZ + 2 && p.y < 4) {
+          erupting = T.duration;
+          cooldown = T.duration + 2.5;
+          pushed.clear();
+        }
+        if (erupting > 0 && dx < 3 && Math.abs(p.z - ventZ) < 3 && p.y > -1 && p.y < 16) {
+          kick(vehicle, b.dir(0, T.lift * dt, T.forward * dt));
+          if (!pushed.has(vehicle)) {
+            pushed.add(vehicle);
+            spin(vehicle, b.dir(b.rng.range(-2, 2), b.rng.range(-2, 2), b.rng.range(-2, 2)));
+            b.emit(vehicle.position());
+          }
+        }
+      }
+    },
+    update(dt) {
+      column.visible = erupting > 0;
+      if (erupting <= 0) return;
+      const rise = Math.min(1, (T.duration - erupting) * 5) * Math.min(1, erupting * 4);
+      column.scale.set(1, 13 * rise + 0.01, 1);
+      column.position.y = (13 * rise) / 2;
+      spray -= dt;
+      if (spray <= 0) {
+        spray = 0.07;
+        b.env.fx.burst(b.point(x, 12 * rise + 0.5, ventZ), { color: 0xe6fbff, count: 3, speed: 6, size: 0.5, life: 0.8, up: 0.8 });
+      }
+    },
+  };
+};
+
+/** Pinball bumpers: solid posts that punch whatever touches them sideways and onward. */
+const bumper: Builder = (b) => {
+  const T = GADGET_TUNING.bumper;
+  const hw = b.env.halfWidth;
+  const count = b.rng.int(3, 5);
+  let clock = 0;
+  const caps: Array<{ cap: THREE.Mesh; pulse: number }> = [];
+  for (let i = 0; i < count; i++) {
+    const z = b.placement.z + 1.5 + i * 2.6;
+    const side = i % 2 ? 1 : -1;
+    const at = b.local({ x: side * b.rng.range(1, hw - 1.3), y: b.env.profile.heightAt(z), z }, new THREE.Vector3());
+    const collider = b.env.ctx.physics.world.createCollider(
+      RAPIER.ColliderDesc.cylinder(0.7, 0.8).setTranslation(at.x, at.y + 0.7, at.z).setRestitution(0.8).setFriction(0.1),
+      b.body,
+    );
+    b.mesh(new THREE.CylinderGeometry(0.8, 0.9, 1.1, 10), b.env.mat(0xf1f2f6), at.x, at.y + 0.55, at.z);
+    b.mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.2, 10), b.env.mat(0xffd23f, 0x6b5200), at.x, at.y + 0.7, at.z);
+    const entry = { cap: b.mesh(new THREE.CylinderGeometry(0.6, 1.05, 0.45, 10), b.env.mat(0xe84545), at.x, at.y + 1.32, at.z), pulse: 0 };
+    caps.push(entry);
+    let lastHit = -1;
+    b.offs.push(
+      b.env.ctx.physics.onCollision(collider, (other, started) => {
+        const tag = other.parent()?.userData as BodyTag | undefined;
+        if (!started || tag?.kind !== 'vehicle' || clock - lastHit < 0.3) return;
+        lastHit = clock;
+        const { vehicle } = tag;
+        const p = b.local(vehicle.position(), scratch);
+        const away = Math.abs(p.x - at.x) > 0.15 ? Math.sign(p.x - at.x) : -Math.sign(at.x || 1);
+        kick(vehicle, b.dir(away * T.side, T.up, T.forward));
+        spin(vehicle, b.dir(0, away * 3, 0));
+        b.emit(vehicle.position());
+        b.env.fx.burst(b.point(at.x, at.y + 1, at.z), { color: 0xffd23f, count: 5, speed: 7, size: 0.3 });
+        entry.pulse = 1;
+      }),
+    );
+  }
+  return {
+    fixedUpdate(dt) {
+      clock += dt;
+    },
+    update(dt) {
+      for (const entry of caps) {
+        entry.pulse = Math.max(0, entry.pulse - dt * 4);
+        entry.cap.scale.setScalar(1 + entry.pulse * 0.5);
+      }
+    },
+  };
+};
+
+/**
+ * An oil spill or a sheet of ice. While the vehicle is on it, it is pushed
+ * along its own direction of travel just hard enough to cancel the track's
+ * grip, so it glides without slowing; it also gets a shove and a spin-out.
+ * (Done as a push, not as a slippery sheet: a sheet lying on the track
+ * leaves an edge that wrecks catch on.)
+ */
+const slick: Builder = (b) => {
+  const T = GADGET_TUNING.slick;
+  const length = b.placement.length;
+  const width = b.env.halfWidth * 2;
+  const ice = b.rng.chance(0.5);
+  const glossy = b.own(new THREE.MeshStandardMaterial({ color: ice ? 0xbfe9ff : 0x1d1a2b, flatShading: true, roughness: 0.15, metalness: ice ? 0.1 : 0.6 }));
+  b.mesh(new THREE.BoxGeometry(width - 0.6, 0.05, length), glossy, 0, 0.03, length / 2);
+  for (let i = 0; i < 9; i++) {
+    const blob = b.mesh(new THREE.CylinderGeometry(1, 1, 0.03, ice ? 5 : 8), b.env.mat(ice ? 0xffffff : 0x3a2f5b), b.rng.range(-width / 2 + 1.4, width / 2 - 1.4), 0.065, b.rng.range(1.5, length - 1.5));
+    blob.scale.set(b.rng.range(0.5, 1.2), 1, b.rng.range(0.5, 1.4));
+    blob.rotation.y = b.rng.range(0, 3);
+  }
+  const enter = entering();
+  const glide = new THREE.Vector3();
+  return {
+    fixedUpdate(dt, vehicles) {
+      for (const vehicle of vehicles) {
+        const p = b.local(vehicle.position(), scratch);
+        const inside = p.z > 0 && p.z < length && p.y > -1 && p.y < 1.5;
+        if (enter(vehicle, inside)) {
+          kick(vehicle, b.dir(0, 0, T.push));
+          spin(vehicle, b.dir(0, (b.rng.chance() ? 1 : -1) * b.rng.range(0.5, 1) * T.spin, 0));
+          b.emit(vehicle.position());
+        }
+        if (!inside || vehicle.isAirborne()) continue;
+        const v = vehicle.velocity();
+        glide.set(v.x, v.y, v.z);
+        if (glide.lengthSq() > 0.25) kick(vehicle, glide.normalize().multiplyScalar(T.glide * dt));
+      }
+    },
+  };
+};
+
+/** A giant slingshot band across the track: catches the vehicle, stretches, and flings it. */
+const slingshot: Builder = (b) => {
+  const T = GADGET_TUNING.slingshot;
+  const hw = b.env.halfWidth;
+  const postX = hw + 0.5;
+  const bandY = 1;
+  const bandZ = 1;
+  for (const side of [-1, 1]) {
+    const post = b.mesh(new THREE.CylinderGeometry(0.35, 0.5, 3.4, 7), b.env.mat(0x8d5524), side * postX, 1.7, bandZ);
+    post.rotation.z = -side * 0.12;
+    b.mesh(new THREE.IcosahedronGeometry(0.55, 0), b.env.mat(0xffd23f), side * (postX + 0.2), 3.5, bandZ);
+  }
+  const rubber = b.env.mat(0xe84545);
+  const bands = [-1, 1].map((side) => ({ side, mesh: b.mesh(new THREE.BoxGeometry(0.22, 0.4, 1), rubber) }));
+  const pouch = new THREE.Vector3(0, bandY, bandZ);
+  const rest = pouch.clone();
+  const layBands = (): void => {
+    for (const { side, mesh } of bands) {
+      const from = new THREE.Vector3(side * postX, bandY, bandZ);
+      const span = pouch.clone().sub(from);
+      mesh.position.copy(from).addScaledVector(span, 0.5);
+      mesh.scale.z = Math.max(0.01, span.length());
+      mesh.quaternion.setFromUnitVectors(Z_AXIS, span.normalize());
+    }
+  };
+  layBands();
+  const held = new Map<Vehicle, { time: number; speed: number }>();
+  const cooling = new Map<Vehicle, number>();
+  return {
+    fixedUpdate(dt, vehicles) {
+      for (const vehicle of vehicles) {
+        const cool = cooling.get(vehicle) ?? 0;
+        if (cool > 0) cooling.set(vehicle, cool - dt);
+        const p = b.local(vehicle.position(), scratch);
+        const state = held.get(vehicle);
+        if (!state) {
+          if (cool <= 0 && Math.abs(p.x) < hw && p.z > bandZ && p.z < bandZ + 2.5 && p.y > -1 && p.y < 3) {
+            held.set(vehicle, { time: 0, speed: Math.max(0, b.along(vehicle)) });
+          }
+          continue;
+        }
+        state.time += dt;
+        pouch.set(p.x, Math.max(0.4, p.y), p.z + 1);
+        if (state.time < T.stretch) {
+          // The band takes the speed away ...
+          kick(vehicle, b.dir(0, 0, -b.along(vehicle) * Math.min(1, T.brake * dt)));
+          continue;
+        }
+        // ... and gives it back with interest.
+        held.delete(vehicle);
+        cooling.set(vehicle, 2);
+        kick(vehicle, b.dir(0, T.up, state.speed * T.keep + b.rng.range(...T.fling)));
+        b.emit(vehicle.position());
+      }
+    },
+    update(dt) {
+      if (held.size === 0) pouch.lerp(rest, Math.min(1, dt * 14));
+      layBands();
+    },
+  };
+};
+
+/** A row of propane barrels: touch one and the whole chain goes off down the track, each blast shoving the vehicle on. */
+const barrel: Builder = (b) => {
+  const T = GADGET_TUNING.barrel;
+  const count = b.rng.int(4, 6);
+  const side = b.rng.chance() ? 1 : -1;
+  let clock = 0;
+  let lit = false;
+  const barrels = Array.from({ length: count }, (_, i) => {
+    const z = b.placement.z + 2 + i * 5.2;
+    const at = b.local({ x: (i % 2 ? side : -side) * b.rng.range(1.2, 3.4), y: b.env.profile.heightAt(z), z }, new THREE.Vector3());
+    const tank = new THREE.Group();
+    tank.position.copy(at);
+    b.group.add(tank);
+    b.mesh(new THREE.CylinderGeometry(0.6, 0.6, 1.3, 8), b.env.mat(i % 2 ? 0xf1f2f6 : 0xe84545), 0, 0.75, 0, tank);
+    b.mesh(new THREE.IcosahedronGeometry(0.6, 0), b.env.mat(i % 2 ? 0xf1f2f6 : 0xe84545), 0, 1.4, 0, tank);
+    b.mesh(new THREE.CylinderGeometry(0.64, 0.64, 0.25, 8), b.env.mat(0xffd23f), 0, 0.8, 0, tank);
+    b.mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.3, 6), b.env.mat(0x2f3542), 0, 2.05, 0, tank);
+    return { at, tank, time: Infinity, gone: false };
+  });
+  const offset = new THREE.Vector3();
+  return {
+    fixedUpdate(dt, vehicles) {
+      clock += dt;
+      if (!lit) {
+        for (const vehicle of vehicles) {
+          const p = b.local(vehicle.position(), scratch);
+          const first = barrels.findIndex(({ at }) => Math.abs(p.x - at.x) < 2.6 && Math.abs(p.z - at.z) < 2.6 && p.y - at.y > -1 && p.y - at.y < 3);
+          if (first < 0) continue;
+          lit = true;
+          barrels.forEach((entry, i) => (entry.time = clock + Math.abs(i - first) * T.fuse));
+          break;
+        }
+        if (!lit) return;
+      }
+      for (const entry of barrels) {
+        if (entry.gone || entry.time > clock) continue;
+        entry.gone = true;
+        entry.tank.visible = false;
+        const where = b.point(entry.at.x, entry.at.y + 0.8, entry.at.z);
+        b.env.fx.burst(where, { color: 0xff7b00, count: 9, speed: 11, size: 0.8 });
+        b.env.fx.burst(where, { color: 0x666666, count: 5, speed: 4, size: 1, life: 1.2, up: 1.2 });
+        let reported = false;
+        for (const vehicle of vehicles) {
+          const p = b.local(vehicle.position(), scratch);
+          const distance = offset.copy(p).sub(entry.at).length();
+          if (distance > T.radius) continue;
+          const power = 1 - (0.5 * distance) / T.radius;
+          kick(vehicle, b.dir(-Math.sign(entry.at.x) * 0.8 * power, T.up * power, T.forward * power));
+          spin(vehicle, b.dir(b.rng.range(-1, 1) * T.spin, b.rng.range(-1, 1) * T.spin, b.rng.range(-1, 1) * T.spin));
+          b.emit(vehicle.position());
+          reported = true;
+        }
+        if (!reported) b.emit({ x: where.x, y: where.y, z: where.z });
+      }
+    },
+  };
+};
+
+const BUILDERS: Record<GadgetType, Builder> = { booster, ramp, bump, dynamite, conveyor, trampoline, fan, cannon, geyser, bumper, slick, slingshot, barrel };
+
+export function buildGadget(env: GadgetEnv, placement: Placement): Gadget {
+  const base = createBase(env, placement);
+  const behaviour = BUILDERS[placement.kind](base) ?? {};
+  return { placement, ...behaviour, dispose: () => base.dispose() };
+}
