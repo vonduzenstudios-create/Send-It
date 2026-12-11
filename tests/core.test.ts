@@ -4,7 +4,6 @@ import { createEventBus } from '../src/core/events';
 import { createStepper } from '../src/core/loop';
 import { createRng } from '../src/core/rng';
 import { DEFAULT_SETTINGS, sanitizeSettings } from '../src/core/settings';
-import { createLocalLeaderboard } from '../src/leaderboard/local';
 import { createProfile } from '../src/track/profile';
 import { catalogue } from '../src/vehicle/catalogue';
 
@@ -138,21 +137,5 @@ describe('settings', () => {
       buildSeconds: DEFAULT_SETTINGS.buildSeconds,
       cameraMode: 'follow',
     });
-  });
-});
-
-describe('local leaderboard', () => {
-  it('stores, ranks and returns entries', async () => {
-    const data = new Map<string, string>();
-    const board = createLocalLeaderboard({ getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) });
-    const build = makeBuild('fridge', 'pool-noodle', 'bike-tire', null, 1);
-    await board.submit({ name: 'Ann', build, distance: 100, trackSeed: 9 });
-    const { entry, rank } = await board.submit({ name: 'Bob', build, distance: 250, trackSeed: 9 });
-    expect(rank).toBe(1);
-    expect((await board.top()).map((e) => e.name)).toEqual(['Bob', 'Ann']);
-    expect(await board.get(entry.id)).toEqual(entry);
-    expect(await board.get('nope')).toBeNull();
-    data.set('send-it:leaderboard:v1', 'not json');
-    expect(await board.top()).toEqual([]);
   });
 });

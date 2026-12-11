@@ -33,8 +33,13 @@ export interface GameEvents {
   /** core: the vehicle came to rest. */
   'run:end': RunResult;
 
-  /** vehicle: a hard contact. `strength` is 0..1, already normalised. */
-  'vehicle:impact': { strength: number; position: Vec3 };
+  /**
+   * vehicle: a hard contact. `strength` is 0..1, already normalised.
+   * `material` is optional and only picks the sound: what the part that got
+   * hit is made of ('metal', 'wood', 'plastic', 'rubber', 'cardboard',
+   * 'soft', 'ceramic'). Without it audio guesses from the frame's part id.
+   */
+  'vehicle:impact': { strength: number; position: Vec3; material?: string };
   /** vehicle: all wheels left the ground / touched down again. */
   'vehicle:airborne': { position: Vec3 };
   'vehicle:landed': { position: Vec3; airTime: number };
@@ -58,6 +63,10 @@ export interface GameEvents {
 
   /** leaderboard: a score was stored. */
   'leaderboard:submit': { entryId: string; distance: number; rank: number };
+  /** ui (or anyone): show the leaderboard screen, optionally opened on one entry. */
+  'leaderboard:open': { entryId?: string };
+  /** leaderboard: the leaderboard screen was closed. */
+  'leaderboard:close': Record<string, never>;
 }
 
 export type EventName = keyof GameEvents;

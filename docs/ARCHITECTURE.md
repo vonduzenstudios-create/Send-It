@@ -23,8 +23,8 @@ Every area currently contains a small **placeholder** that proves the loop works
 | Build screen, HUD, menus | `src/ui` | `createUi` | `UiModule` | Plain buttons for the whole flow. Junk is glued at a random spot instead of dragged |
 | Cameras | `src/camera` | `createCameraRig` | `CameraRig` | Simple follow and side views; free mode only looks around |
 | Nudge ("god finger flick") | `src/nudge` | `createNudgeController` | `NudgeController` | A fixed forward-and-up shove from a button |
-| Audio | `src/audio` | `createAudio` | `AudioModule` | One square-wave blip per event, no music |
-| Leaderboard | `src/leaderboard` | `createLeaderboard` | `LeaderboardService` | Works, in this browser's local storage only |
+| Audio | `src/audio` | `createAudio` | `AudioModule` | Built: chiptune music per screen, synthesised effects for every event, and a speaker button (`#audio-controls`) for mute and volumes. See below |
+| Leaderboard | `src/leaderboard` | `createLeaderboard` | `LeaderboardService` | Not a placeholder any more: leaderboard screen, save-score dialog and test drives, in its own layer above the UI. Scores stay in this browser until the hosted backend lands. See `docs/LEADERBOARD.md` |
 
 `src/ui`, `src/camera` and `src/nudge` are one work area and may be built together.
 
@@ -64,9 +64,19 @@ Areas react to each other through `ctx.bus`. The full typed list, with who emits
 - Nudge: `nudge:used`, `nudge:denied`
 - Camera: `camera:mode`
 - UI: `ui:click`
-- Leaderboard: `leaderboard:submit`
+- Leaderboard: `leaderboard:submit`, `leaderboard:close`
+- Anyone, to show the leaderboard screen: `leaderboard:open`
 
 Audio and the HUD should need nothing but these.
+
+### What audio does with them
+
+Audio needs no calls from other areas: emit the events and the sound follows.
+
+- `gadget:trigger` picks a sound from the gadget's `kind` by keyword, so `propane-barrel` or `conveyor_belt` work. Known sounds: ramp, booster, dynamite, conveyor, trampoline, fan, cannon, geyser, bumper, slick, slingshot, propane. Anything else gets a generic zap; add a line to `GADGET_PATTERNS` in `src/audio/sfx.ts` for a new one. It is safe to emit every frame while a gadget is acting; audio rate-limits.
+- `vehicle:impact` may carry an optional `material` (`metal`, `wood`, `plastic`, `rubber`, `cardboard`, `soft`, `ceramic`). Without it, audio guesses from the frame's part id.
+- Volumes and mute are `settings.musicVolume`, `settings.sfxVolume` and `settings.muted`. Audio adds its own small speaker button at the top right of `ctx.uiRoot`; the UI may hide `#audio-controls` and drive those settings itself.
+- Music follows `state:change`. The build tune speeds up through the second half of the timer, and the run tune holds its melody back until `run:launch`.
 
 ## World conventions
 
@@ -128,7 +138,7 @@ The whole Kenney Toy Car Kit is not in the repository, only the pieces listed in
 
 - **Breakable vehicles** are for a later durability minigame. Nothing breaks today, but a vehicle is already a set of bodies held by joints and `Vehicle.bodies` exposes them all, so breaking joints later does not change the contract.
 - **Several vehicles at once.** `Track.fixedUpdate` already takes a list of vehicles; core runs one for now.
-- **Hosted leaderboard.** `LeaderboardService` is async so a hosted backend can replace `src/leaderboard/local.ts` without touching anything else.
+- **Hosted leaderboard.** `LeaderboardService` is async, and behind it `src/leaderboard` talks to a four-call `LeaderboardBackend`. The hosted one (Supabase) replaces `local.ts` there without touching anything else; the table is sketched in `docs/LEADERBOARD.md`.
 - **Which track a score counts on.** Each run currently gets a random track seed, stored with the score so a test run replays the same hill. Whether everyone should share one track is undecided.
 
 ## Commands

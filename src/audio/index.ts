@@ -1,49 +1,239 @@
 /**
  * AUDIO AREA: chiptune music and synthesised sound effects, all WebAudio.
+ * No audio files: every sound is built from oscillators and noise.
  *
- * PLACEHOLDER implementation: one square-wave blip per event and no music.
- * It shows the pattern: audio imports nothing from other areas and only
- * listens to the event bus. Keep `createAudio` and the `AudioModule` contract.
+ *   engine.ts    the AudioContext, buses, and the two primitive voices
+ *   songs.ts     the tunes, as text, compiled to step data
+ *   music.ts     the sequencer that plays them
+ *   sfx.ts       every sound effect and the rolling loop
+ *   controls.ts  the speaker button (mute and two volume sliders)
+ *
+ * This file is the only part that knows about the game: it listens to the
+ * event bus and decides what to play. Audio imports nothing from other areas.
  */
-import type { AudioModule, GameContext } from '../core/contracts';
+import type { AudioModule, GameContext, GameState } from '../core/contracts';
+import { createAudioControls } from './controls';
+import { audioContextCtor, createEngine, type Engine } from './engine';
+import { createMusic, type Music } from './music';
+import type { SongName } from './songs';
+import { createRollLoop, createSfx, gadgetSound, guessMaterial, MATERIALS, type GadgetSound, type Material, type RollLoop, type Sfx } from './sfx';
+
+/** Seconds a gadget sound must wait before it may play again. Looping gadgets get longer. */
+const GADGET_COOLDOWN: Partial<Record<GadgetSound, number>> = { conveyor: 0.4, fan: 0.6, slick: 0.45, geyser: 0.6 };
+const BIG_BANGS: readonly GadgetSound[] = ['dynamite', 'propane', 'cannon'];
+/** Metres: a run past this gets the prouder results fanfare. */
+const FAR = 300;
 
 export function createAudio(ctx: GameContext): AudioModule {
-  let audio: AudioContext | null = null;
+  const { bus, game } = ctx;
 
-  function blip(frequency: number, seconds = 0.08, slideTo = frequency): void {
-    const volume = ctx.game.settings.sfxVolume;
-    if (!audio || volume <= 0) return;
-    const now = audio.currentTime;
-    const oscillator = audio.createOscillator();
-    const gain = audio.createGain();
-    oscillator.type = 'square';
-    oscillator.frequency.setValueAtTime(frequency, now);
-    oscillator.frequency.exponentialRampToValueAtTime(slideTo, now + seconds);
-    gain.gain.setValueAtTime(0.15 * volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
-    oscillator.connect(gain).connect(audio.destination);
-    oscillator.start(now);
-    oscillator.stop(now + seconds);
+  let engine: Engine | null = null;
+  let music: Music | null = null;
+  let sfx: Sfx | null = null;
+  let roll: RollLoop | null = null;
+
+  let state: GameState = game.state;
+  let launched = false;
+  let fast = false;
+  let buildSeconds = game.settings.buildSeconds;
+  let frameMaterial: Material = 'ground';
+  let lastImpact = 0;
+  let resultsTimer: ReturnType<typeof setTimeout> | null = null;
+  const gadgetLast = new Map<GadgetSound, number>();
+
+  const songFor = (s: GameState): SongName => (s === 'results' ? 'results' : s);
+
+  function applyLevels(): void {
+    const { musicVolume, sfxVolume, muted } = game.settings;
+    engine?.setLevels({ music: musicVolume, sfx: sfxVolume, muted });
   }
 
-  const { bus } = ctx;
-  bus.on('ui:click', () => blip(660, 0.04));
-  bus.on('build:pick', () => blip(440, 0.06, 660));
-  bus.on('build:attach', () => blip(300, 0.06, 200));
-  bus.on('run:launch', () => blip(220, 0.3, 880));
-  bus.on('gadget:trigger', () => blip(330, 0.25, 1320));
-  bus.on('nudge:used', () => blip(880, 0.12, 440));
-  bus.on('nudge:denied', () => blip(110, 0.1));
-  bus.on('vehicle:impact', ({ strength }) => blip(80 + strength * 80, 0.05 + strength * 0.1, 50));
-  bus.on('run:end', () => blip(523, 0.4, 262));
+  /** Runs `play` only once sound is unlocked and audible. */
+  function fx(play: (sfx: Sfx, engine: Engine) => void): void {
+    if (!engine || !sfx || engine.ctx.state !== 'running') return;
+    play(sfx, engine);
+  }
+
+  // ---------------------------------------------------------------- unlocking
+
+  function unlock(): void {
+    if (!engine) {
+      const Ctor = audioContextCtor();
+      if (!Ctor) return;
+      try {
+        engine = createEngine(Ctor);
+      } catch (error) {
+        console.warn('[audio] could not start WebAudio', error);
+        return;
+      }
+      music = createMusic(engine);
+      sfx = createSfx(engine);
+      roll = createRollLoop(engine);
+      applyLevels();
+      // iOS: play through the ringer switch like a game, where supported.
+      const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+      if (session) {
+        try {
+          session.type = 'playback';
+        } catch {
+          // Older Safari: the silent switch mutes us. Nothing to do.
+        }
+      }
+      // iOS only starts the clock once a source has played inside the gesture.
+      const blank = engine.ctx.createBufferSource();
+      blank.buffer = engine.ctx.createBuffer(1, 1, engine.ctx.sampleRate);
+      blank.connect(engine.ctx.destination);
+      blank.start();
+      music.setIntensity(state === 'run' ? 0 : 0.6);
+      music.play(songFor(state));
+    }
+    if (engine.ctx.state !== 'running' && !hidden()) void engine.ctx.resume().catch(() => {});
+  }
+
+  const hidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
+  // Core calls unlock() on the first tap. Phones can also re-lock audio later
+  // (a call, the app switcher), so every later gesture checks again.
+  const gestures = ['pointerdown', 'pointerup', 'touchend', 'keydown'] as const;
+  const onGesture = (): void => unlock();
+  const onVisibility = (): void => {
+    if (!engine) return;
+    if (hidden()) void engine.ctx.suspend().catch(() => {});
+    else void engine.ctx.resume().catch(() => {});
+  };
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    for (const name of gestures) window.addEventListener(name, onGesture, { capture: true, passive: true });
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+  }
+
+  const controls = createAudioControls(ctx);
+
+  // ---------------------------------------------------------------- events
+
+  const offs = [
+    bus.on('settings:change', applyLevels),
+
+    bus.on('state:change', ({ to }) => {
+      state = to;
+      if (resultsTimer !== null) clearTimeout(resultsTimer);
+      resultsTimer = null;
+      if (to !== 'run') roll?.silence();
+      if (to === 'results') {
+        // Let the "it stopped" sound finish, then fanfare, then the results tune.
+        music?.play(null);
+        const far = (game.run?.result?.distance ?? 0) >= FAR;
+        resultsTimer = setTimeout(() => {
+          fx((s) => s.results(far));
+          resultsTimer = setTimeout(() => {
+            music?.setIntensity(0.6);
+            music?.play('results');
+          }, far ? 1100 : 700);
+        }, 1500);
+        return;
+      }
+      music?.setIntensity(to === 'run' ? 0 : 0.6);
+      music?.play(songFor(to));
+    }),
+
+    bus.on('ui:click', () => fx((s) => s.click())),
+    bus.on('camera:mode', () => fx((s) => s.cameraMode())),
+
+    // Build phase.
+    bus.on('build:start', ({ seconds }) => {
+      buildSeconds = Math.max(1, seconds);
+      music?.setTempoScale(1);
+      music?.setIntensity(0.6);
+      fx((s) => s.dump());
+      music?.duck(1.4);
+    }),
+    bus.on('build:tick', ({ remaining }) => {
+      // The second half of the timer winds the tempo up; the last quarter adds the sparkle channel.
+      const used = 1 - remaining / buildSeconds;
+      music?.setTempoScale(1 + Math.max(0, used - 0.5) * 0.5 + (remaining <= 10 ? 0.08 : 0));
+      music?.setIntensity(used >= 0.75 || remaining <= 10 ? 1 : 0.6);
+      if (remaining > 0 && remaining <= 10) fx((s) => s.tick(remaining));
+    }),
+    bus.on('build:pick', ({ kind }) => fx((s) => s.pick(kind))),
+    bus.on('build:attach', ({ count }) => fx((s) => s.attach(count))),
+    bus.on('build:detach', () => fx((s) => s.detach())),
+    bus.on('build:complete', ({ timedOut }) => fx((s) => s.buildComplete(timedOut))),
+
+    // The run.
+    bus.on('run:ready', ({ build }) => {
+      launched = false;
+      fast = false;
+      frameMaterial = guessMaterial(build.frame);
+      music?.setIntensity(0);
+      music?.play('run');
+      fx((s) => s.ready());
+    }),
+    bus.on('run:launch', () => {
+      launched = true;
+      music?.setIntensity(0.6);
+      fx((s) => s.launch());
+    }),
+    bus.on('run:progress', ({ speed, airborne }) => {
+      if (!launched) return;
+      roll?.set(speed, airborne);
+      // Hysteresis, so the sparkle channel doesn't flicker around one speed.
+      if (!fast && speed > 22) fast = true;
+      else if (fast && speed < 15) fast = false;
+      music?.setIntensity(fast ? 1 : 0.6);
+    }),
+    bus.on('run:end', () => {
+      launched = false;
+      roll?.silence();
+      fx((s) => s.stop());
+    }),
+    bus.on('vehicle:impact', ({ strength, material }) => {
+      if (strength < 0.08) return;
+      fx((s, e) => {
+        const now = e.now();
+        // Contacts arrive in bursts; let only hard ones through quickly.
+        if (now - lastImpact < (strength > 0.6 ? 0.05 : 0.11)) return;
+        lastImpact = now;
+        const known = MATERIALS.includes(material as Material) ? (material as Material) : frameMaterial;
+        s.impact(known, strength);
+      });
+    }),
+    bus.on('vehicle:airborne', () => {
+      if (launched) fx((s) => s.airborne());
+    }),
+    bus.on('vehicle:landed', ({ airTime }) => {
+      if (launched && airTime > 0.15) fx((s) => s.landed(frameMaterial, airTime));
+    }),
+    bus.on('gadget:trigger', ({ kind }) => {
+      fx((s, e) => {
+        const sound = gadgetSound(kind);
+        const now = e.now();
+        if (now - (gadgetLast.get(sound) ?? -10) < (GADGET_COOLDOWN[sound] ?? 0.12)) return;
+        gadgetLast.set(sound, now);
+        s.gadget(sound);
+        if (BIG_BANGS.includes(sound)) music?.duck(0.5);
+      });
+    }),
+    bus.on('nudge:used', ({ remaining }) => fx((s) => s.nudge(remaining))),
+    bus.on('nudge:denied', () => fx((s) => s.nudgeDenied())),
+
+    bus.on('leaderboard:submit', ({ rank }) => fx((s) => s.leaderboard(rank))),
+  ];
 
   return {
-    unlock() {
-      if (audio) return;
-      const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!Ctor) return;
-      audio = new Ctor();
-      void audio.resume();
+    unlock,
+    update() {
+      music?.update();
+    },
+    dispose() {
+      for (const off of offs) off();
+      controls.dispose();
+      if (resultsTimer !== null) clearTimeout(resultsTimer);
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        for (const name of gestures) window.removeEventListener(name, onGesture, { capture: true });
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+      }
+      music?.play(null);
+      void engine?.ctx.close().catch(() => {});
+      engine = null;
     },
   };
 }

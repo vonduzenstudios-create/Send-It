@@ -56,6 +56,8 @@ export interface Settings {
   musicVolume: number;
   /** 0..1 */
   sfxVolume: number;
+  /** Silences everything without losing the two volume levels. */
+  muted: boolean;
   cameraMode: CameraMode;
 }
 
