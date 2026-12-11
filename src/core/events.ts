@@ -1,4 +1,4 @@
-import type { CameraMode, GadgetKind, GameState, PartId, PartKind, RunResult, Settings, Vec3, VehicleBuild } from './contracts';
+import type { CameraMode, GadgetKind, GameState, PartId, PartKind, RunResult, Settings, Vec3, VehicleBuild, WeatherKind } from './contracts';
 
 /**
  * Every event that crosses a module boundary. Modules react to each other
@@ -67,6 +67,11 @@ export interface GameEvents {
 
   /** core: settings were changed and saved. */
   'settings:change': { settings: Settings };
+
+  /** atmosphere: the sky changed (a run got its weather, or the menu's fair weather came back). `rain` and `snow` are 0..1. */
+  'weather:change': { kind: WeatherKind; name: string; rain: number; snow: number; wind: number };
+  /** atmosphere: a lightning flash, for thunder. */
+  'weather:lightning': Record<string, never>;
 
   /** leaderboard: a score was stored. */
   'leaderboard:submit': { entryId: string; distance: number; rank: number };
