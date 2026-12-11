@@ -15,6 +15,9 @@
  *      the ground. How far the wheel is pushed up gives a spring force (the
  *      axle bending, in series with the tyre squashing) and a damper force,
  *      with a dead, non-bouncy bump stop once the axle can bend no further.
+ *      Lumps in the road (`ctx.physics.relief`) are added to the ground the
+ *      probe finds: a rigid wheel rides the highest point under its rim, a
+ *      squishy tyre flattens over it.
  *   2. Tyre. At the contact patch the wheel resists sliding sideways and
  *      rolls freely forwards, limited by grip times the load it carries, so
  *      a lightly loaded or slippery wheel lets go first. Rolling resistance
@@ -78,6 +81,19 @@ const SOLVER_PASSES = 8;
  * 1 fully implicit (always stable, but soaks up bounce the tyres are meant to have).
  */
 const SPRING_IMPLICITNESS = 0.6;
+/**
+ * Damping ratio of a corner: a floor every axle has, plus the axle's own damping scaled by the
+ * tyre (bouncy tyres give more back). Around 0.3 to 0.5 in the end, like a real car: the body
+ * visibly works over lumps and settles in a bounce or so, without pogoing.
+ */
+const DAMPING_FLOOR = 0.1;
+const DAMPING_SPAN = 0.8;
+/** Rebound is damped this much harder than compression. */
+const REBOUND_DAMPING = 1.4;
+/** The steepest side of a lump in the road a wheel will feel (rise over run). */
+const MAX_LUMP_SLOPE = 0.3;
+/** A tyre that squashes this far (metres) takes half the sting out of a lump. */
+const HALF_SOFT_SQUISH = 0.03;
 
 /** One direction a wheel can push the vehicle in: along the ground normal, forwards, or sideways. */
 interface ContactAxis {
@@ -154,6 +170,12 @@ interface WheelState {
   resistance: number;
   /** Built-in misalignment, radians. */
   toe: number;
+  /** How far ahead of and behind its middle the wheel feels the road, metres. */
+  footprint: number;
+  /** How far the rim has curved up off the road at that distance. */
+  rimDrop: number;
+  /** 0 for a rigid wheel, towards 1 for a tyre that flattens over lumps instead of climbing them. */
+  squashy: number;
   wobblePhase: number;
   /** rad/s, positive rolling forwards. */
   spin: number;
@@ -199,6 +221,15 @@ function push(axis: ContactAxis, impulse: number, invMass: number): void {
   _w.addScaledVector(axis.turn, impulse);
 }
 
+/** How a wheel meets lumps in the road, from its own size and how far its tyre squashes. */
+function roadFeel(wheel: { radius: number; squish: number }): { footprint: number; rimDrop: number; squashy: number } {
+  const { radius, squish } = wheel;
+  // A rigid wheel touches along a short arc; a squashed tyre along its flattened patch.
+  const footprint = Math.max(0.3 * radius, Math.sqrt(2 * radius * squish));
+  const rimDrop = radius - Math.sqrt(Math.max(0, radius * radius - footprint * footprint));
+  return { footprint, rimDrop, squashy: squish / (squish + HALF_SOFT_SQUISH) };
+}
+
 export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoint): Vehicle {
   const layout = layoutFor(build);
   // A vehicle may be missing wheels (a corner left empty), but not all of them.
@@ -235,7 +266,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
     const stiffness = series;
     const travel = mount.travel;
     // Bouncy tyres give energy back; everything else is fairly dead, like real heavy junk.
-    const ratio = 0.15 + axle.damping * (1.1 - 0.7 * wheel.bounce);
+    const ratio = DAMPING_FLOOR + axle.damping * (DAMPING_SPAN - 0.5 * wheel.bounce);
     const damping = 2 * ratio * Math.sqrt(stiffness * cornerMass);
     return { stiffness, travel, damping };
   });
@@ -342,6 +373,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       resistance: wheel.roll + axle.drag + (wheel.lumps ? wheel.lumps[1] * 0.08 : 0),
       // Nothing home-made is perfectly straight, and bendy axles hold alignment worse.
       toe: tolerance.range(-1, 1) * 0.0004 * (1 + 3 * axle.flex),
+      ...roadFeel(wheel),
       wobblePhase: tolerance.range(0, Math.PI * 2),
       spin: 0,
       angle: 0,
@@ -429,6 +461,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
 
     // ---- find the ground under each wheel and set up its contact
     let grounded = 0;
+    const relief = ctx.physics.relief as GameContext['physics']['relief'] | undefined;
     for (const wheel of wheels) {
       const { mount, contact } = wheel;
       const radius = mount.wheel.radius;
@@ -469,7 +502,39 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
         // Nothing flat under the centre (the wheel is on an edge or a bump): take the sweep's normal.
         if (!below || below.timeOfImpact <= 0 || below.timeOfImpact - radius > fall + radius * 0.5) n.set(hit.normal1.x, hit.normal1.y, hit.normal1.z);
       }
-      if (!under || fall >= reach) continue;
+      if (!under) continue;
+      // Lumps in the road. The solid track is smooth; its lumps are a height the wheel rides over.
+      if (relief && Number.isFinite(fall) && (under.parent()?.userData as BodyTag | undefined)?.kind === 'track') {
+        const wx = _top.x - _up.x * fall;
+        const wz = _top.z - _up.z * fall;
+        const a = wheel.footprint;
+        const here = relief.heightAt(wx, wz);
+        const ahead = relief.heightAt(wx, wz + a);
+        const behind = relief.heightAt(wx, wz - a);
+        if (here > 0 || ahead > 0 || behind > 0) {
+          const b = Math.max(mount.wheel.width / 2, 0.06);
+          // A hard wheel stands on the highest thing under its rim, and feels every lump.
+          // A squishy tyre flattens where it meets the road and takes the average instead.
+          const rigid = Math.max(here, ahead - wheel.rimDrop, behind - wheel.rimDrop);
+          const soft = wheel.squashy;
+          fall -= rigid + ((here + ahead + behind) / 3 - rigid) * soft;
+          // The lump's slope tips the push from the road: a jolt back going up it, a shove going down.
+          let gz = ((ahead - behind) / (2 * a)) * (1 - 0.5 * soft);
+          let gx = (relief.heightAt(wx + b, wz) - relief.heightAt(wx - b, wz)) / (2 * b);
+          const steep = Math.hypot(gx, gz);
+          if (steep > MAX_LUMP_SLOPE) {
+            gx *= MAX_LUMP_SLOPE / steep;
+            gz *= MAX_LUMP_SLOPE / steep;
+          }
+          if (n.y > 0.35) {
+            n.multiplyScalar(1 / n.y);
+            n.x -= gx;
+            n.z -= gz;
+            n.normalize();
+          }
+        }
+      }
+      if (fall >= reach) continue;
       // Walls, and anything the wheel only brushes sideways, are left to the solid colliders.
       if (n.dot(_up) < 0.35) continue;
       const drop = reach - Math.max(fall, 0);
@@ -531,7 +596,7 @@ export function spawnVehicle(ctx: GameContext, build: VehicleBuild, at: SpawnPoi
       const lumpRate = lumps ? (-lumps[1] * radius * lumps[0] * Math.sin(lumps[0] * wheel.angle) * wheel.spin) / 2 : 0;
       let stiffness = wheel.stiffness;
       // Rebound is damped harder than compression, as on any real suspension: it settles instead of pogoing.
-      let damping = closing + lumpRate > 0 ? wheel.damping : wheel.damping * 1.6;
+      let damping = closing + lumpRate > 0 ? wheel.damping : wheel.damping * REBOUND_DAMPING;
       let preload = wheel.stiffness * Math.min(compression, wheel.travel);
       if (compression > wheel.travel) {
         // Bottomed out. The stop is stiff and dead: it stops the fall and gives nothing back.
