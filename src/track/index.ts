@@ -9,7 +9,11 @@
  *   props.ts     the loose bodies themselves, and smash points
  *   themes.ts    how the road is dressed: toy track, blacktop, farm lane ...
  *   barriers.ts  hay bales, tyre stacks and barrels along a road theme
- *   scenery.ts   hillside, supports, trees, rocks, clouds
+ *   roadart.ts   lines, cracks, skid marks and kerbs
+ *   arches.ts    the start and the distance markers
+ *   scenery.ts   hillside and everything on it (recipes.ts, catalogue.ts, flora.ts, landmarks.ts, signs.ts)
+ *   backdrop.ts  the far horizon, balloons and birds
+ *   sculpt.ts    the drawing kit those are made with
  *   fx.ts        blast and steam puffs
  *
  * This file streams all of that in around the vehicle, chunk by chunk, and
@@ -17,10 +21,14 @@
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { disposeObject, fitModel } from '../core/assets';
 import type { BodyTag, GameContext, Track, TrackModule } from '../core/contracts';
 import { createBarriers } from './barriers';
 import { createWallGuide } from './walls';
+import { ARCH, archGeometry } from './arches';
+import { createBackdrop } from './backdrop';
+import { createPropArt } from './catalogue';
+import { createRoadArt } from './roadart';
+import { archBoard } from './signs';
 import { createFx } from './fx';
 import { buildGadget } from './gadgets';
 import type { Gadget, GadgetEnv } from './gadgets';
@@ -30,6 +38,7 @@ import { createProfile, START_RUNUP } from './profile';
 import { createPropWorld } from './props';
 import { createRelief, RELIEF_MAX } from './relief';
 import { createScenery } from './scenery';
+import type { SceneryPiece } from './scenery';
 import { addSurface, samples } from './solid';
 import { themeFor, themeOverride } from './themes';
 import type { TrackTheme } from './themes';
@@ -60,11 +69,13 @@ const MARKER_EVERY = 250;
 /** The road's skin, which shows the lumps, is a grid this fine (metres along, and strips across). */
 const SKIN_STEP = SLAB_LENGTH / 20;
 const SKIN_STRIPS = 18;
+/** Height of the toy track's kit piece, rails included. */
+const RAIL_HEIGHT = 0.9;
 /** The wheel ruts of a road theme run this far either side of the middle, and are this wide. */
 const RUT_AT = 1.75;
 const RUT_WIDTH = 0.6;
-/** Painted lines down each side of a road sit this far out. */
-const EDGE_LINE_AT = 4.5;
+/** The road is drawn this far back up the hill behind the start line, though the solid part ends sooner. */
+const DRAWN_RUNUP = 44;
 
 const TRACK_TAG: BodyTag = { kind: 'track' };
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -72,6 +83,7 @@ const X_AXIS = new THREE.Vector3(1, 0, 0);
 interface Chunk {
   group: THREE.Group;
   gadgets: Gadget[];
+  scenery: SceneryPiece;
   textures: THREE.Texture[];
 }
 
@@ -89,6 +101,8 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
   const relief = createRelief(seed, layout, HALF_WIDTH);
   const dropRelief = ctx.physics.relief.set(relief);
   const chunks = new Map<number, Chunk>();
+  /** Seconds since the track was made, for whatever moves in the scenery. */
+  let clock = 0;
   const root = new THREE.Group();
   root.name = 'track';
   ctx.scene.add(root);
@@ -104,7 +118,7 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
     return material;
   };
 
-  const skinMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85 });
+  const skinMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: theme.road.roughness });
 
   // ---- the road's colours
   const road = theme.road;
@@ -147,11 +161,10 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
   }
 
   /**
-   * A strip of road between z0 and z1 that follows the hill and its lumps,
-   * `lift` above them: the road itself (no `color`, painted by `paintRoad`),
-   * or a line of paint on it.
+   * The road between z0 and z1, following the hill and its lumps, `lift`
+   * above them and painted by `paintRoad`.
    */
-  function reliefStrip(x0: number, x1: number, strips: number, z0: number, z1: number, lift: number, color?: THREE.Color): THREE.BufferGeometry {
+  function reliefStrip(x0: number, x1: number, strips: number, z0: number, z1: number, lift: number): THREE.BufferGeometry {
     const rows = Math.max(1, Math.round((z1 - z0) / SKIN_STEP));
     const positions = new Float32Array((rows + 1) * (strips + 1) * 3);
     const colors = new Float32Array(positions.length);
@@ -167,8 +180,7 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
         positions[at] = x;
         positions[at + 1] = base + h;
         positions[at + 2] = z;
-        if (color) tint.copy(color);
-        else paintRoad(x, z, h, tint);
+        paintRoad(x, z, h, tint);
         colors[at] = tint.r;
         colors[at + 1] = tint.g;
         colors[at + 2] = tint.b;
@@ -187,63 +199,48 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
     geometry.computeVertexNormals();
     return geometry;
   }
-  const centreLine = road.centreLine === null ? null : new THREE.Color(road.centreLine);
-  const edgeLine = road.edgeLine === null ? null : new THREE.Color(road.edgeLine);
-
-  // ---- the kit's track piece, in this theme's colours
-  const kerbMaterial = theme.kerb === null ? null : new THREE.MeshStandardMaterial({ color: theme.kerb, flatShading: true, roughness: 0.9 });
-  /**
-   * Like `ctx.assets.visual`, but a theme with a kerb colour repaints the
-   * model: its one material samples the kit's colour chart, so the whole piece
-   * takes the one colour (the road's skin covers its top anyway).
-   */
-  function trackPiece(model: string, fallback: () => THREE.Object3D, size: [number, number, number]): THREE.Group {
-    if (!kerbMaterial) return ctx.assets.visual(model, fallback, { size });
-    const group = new THREE.Group();
-    const placeholder = fallback();
-    group.add(placeholder);
-    ctx.assets.loadModel(model).then(
-      (loaded) => {
-        loaded.traverse((child) => {
-          if (child instanceof THREE.Mesh) child.material = kerbMaterial;
-        });
-        group.remove(placeholder);
-        disposeObject(placeholder);
-        group.add(fitModel(loaded, { size }));
-      },
-      () => undefined, // the drawn piece stays
-    );
-    return group;
-  }
-
   const fx = createFx(root, seed);
-  const scenery = createScenery({ ctx, profile, seed, halfWidth: HALF_WIDTH, theme, mat });
+  const art = createPropArt(ctx);
+  const scenery = createScenery({ ctx, profile, seed, halfWidth: HALF_WIDTH, theme, art, mat });
+  const roadArt = createRoadArt({ profile, relief, seed, halfWidth: HALF_WIDTH, theme });
+  const backdrop = createBackdrop(theme, seed);
+  root.add(backdrop.object);
   const barriers = createBarriers({ profile, layout, seed, halfWidth: HALF_WIDTH, theme });
   const props = createPropWorld(ctx, root);
   const tape = createTapeWorld(root, props, { wind: () => windSpeed, ground: (x, z) => profile.heightAt(z) + ctx.physics.relief.heightAt(x, z) });
   const gadgetEnv: GadgetEnv = { ctx, profile, root, fx, props, tape, raised: theme.raised, halfWidth: HALF_WIDTH, mat };
 
-  /** A sign with the distance on it. Needs a browser; skipped in headless tests. */
-  function distanceSign(metres: number, textures: THREE.Texture[]): THREE.Object3D | null {
-    if (typeof document === 'undefined') return null;
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 96;
-    const pen = canvas.getContext('2d');
-    if (!pen) return null;
-    pen.fillStyle = '#1b1b2f';
-    pen.fillRect(0, 0, 256, 96);
-    pen.fillStyle = '#ffd23f';
-    pen.font = 'bold 64px sans-serif';
-    pen.textAlign = 'center';
-    pen.textBaseline = 'middle';
-    pen.fillText(`${metres} m`, 128, 52);
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    textures.push(texture);
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2.4), new THREE.MeshBasicMaterial({ map: texture }));
-    sign.rotation.y = Math.PI; // face back up the hill, towards the camera
-    return sign;
+  // ---- the arches
+  let archFrame: THREE.BufferGeometry | null = null;
+  /**
+   * An arch with a board on it, standing at z. The frame can be swapped for a
+   * model by naming one here; the writing goes on by itself.
+   */
+  const ARCH_MODEL: string | null = null;
+  function arch(z: number, headline: string, metres: number | null, textures: THREE.Texture[]): THREE.Group {
+    archFrame ??= archGeometry(theme.id);
+    const frame = archFrame;
+    const size = frame.boundingBox!.getSize(new THREE.Vector3());
+    const group = new THREE.Group();
+    group.add(
+      ctx.assets.visual(
+        ARCH_MODEL,
+        () => {
+          const drawn = new THREE.Mesh(frame, art.material);
+          drawn.userData.sharedAsset = true;
+          return drawn;
+        },
+        { size: [size.x, frame.boundingBox!.max.y, size.z], anchor: 'bottom' },
+      ),
+    );
+    const board = archBoard(theme, ARCH.boardWidth, ARCH.boardHeight, headline, metres);
+    if (board) {
+      board.mesh.position.set(0, ARCH.boardY, -0.3);
+      group.add(board.mesh);
+      textures.push(board.texture);
+    }
+    group.position.set(0, profile.heightAt(z), z);
+    return group;
   }
 
   // ---- physics
@@ -332,14 +329,6 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
 
   // ---- looks, gadgets and scenery, in chunks
 
-  /** Paint lies on the road: it takes shadows but must not cast them. */
-  function paintLine(geometry: THREE.BufferGeometry): THREE.Mesh {
-    const line = new THREE.Mesh(geometry, skinMaterial);
-    line.userData.noShadow = true;
-    line.receiveShadow = true;
-    return line;
-  }
-
   function buildChunk(index: number): Chunk {
     const z0 = index * CHUNK_LENGTH;
     const z1 = z0 + CHUNK_LENGTH;
@@ -348,10 +337,11 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
 
     // The first chunk also covers the run-up behind the start line.
     const edges: number[] = [];
-    if (index === 0) for (let z = -Math.ceil(START_RUNUP / SLAB_LENGTH) * SLAB_LENGTH; z < 0; z += SLAB_LENGTH) edges.push(z);
+    if (index === 0) for (let z = -DRAWN_RUNUP; z < 0; z += SLAB_LENGTH) edges.push(z);
     for (let i = 0; i <= SLABS_PER_CHUNK; i++) edges.push(z0 + i * SLAB_LENGTH);
 
-    for (let i = 0; i + 1 < edges.length; i++) {
+    // The toy track is the kit's own pieces, rails and all. A road's kerbs are drawn with the rest of its art.
+    for (let i = 0; theme.kerb === null && i + 1 < edges.length; i++) {
       const za = edges[i]!;
       const zb = edges[i + 1]!;
       const ya = profile.heightAt(za);
@@ -364,16 +354,16 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
       // The Toy Car Kit's straight piece, stretched over the slab. Its surface
       // sits a third of the way up its box and its rails begin 90% of the way out.
       const visualWidth = (HALF_WIDTH * 2) / 0.9;
-      const tall = theme.pieceHeight;
-      const visual = trackPiece(
+      const tall = RAIL_HEIGHT;
+      const visual = ctx.assets.visual(
         'kenney-toy-car-kit/track-wide-straight',
         () => {
           const drawn = new THREE.Group();
-          drawn.add(new THREE.Mesh(new THREE.BoxGeometry(visualWidth, tall / 3, length), mat(theme.kerb ?? 0xff8a3c)).translateY(-tall / 3));
-          for (const side of [-1, 1]) drawn.add(new THREE.Mesh(new THREE.BoxGeometry(visualWidth * 0.05, tall, length), mat(theme.kerb ?? 0xf26a1b)).translateX(side * visualWidth * 0.475));
+          drawn.add(new THREE.Mesh(new THREE.BoxGeometry(visualWidth, tall / 3, length), mat(0xff8a3c)).translateY(-tall / 3));
+          for (const side of [-1, 1]) drawn.add(new THREE.Mesh(new THREE.BoxGeometry(visualWidth * 0.05, tall, length), mat(0xf26a1b)).translateX(side * visualWidth * 0.475));
           return drawn;
         },
-        [visualWidth, tall, length + 0.04],
+        { size: [visualWidth, tall, length + 0.04] },
       );
       // The slab is straight and the hill is curved: keep the slab just under the true
       // surface everywhere, so the road's skin (below) is always what you see.
@@ -385,13 +375,7 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
       visual.position.copy(mid).addScaledVector(normal, tall / 6 - 0.01 - proud);
       visual.quaternion.copy(tilt);
       group.add(visual);
-
-      // A dashed centre line, so speed reads at a glance. It rides over the lumps too.
-      const dashFrom = za + (zb - za) * 0.275;
-      const dashTo = za + (zb - za) * 0.725;
-      if (centreLine) group.add(paintLine(reliefStrip(-0.15, 0.15, 1, dashFrom, dashTo, 0.02, centreLine)));
     }
-    if (edgeLine) for (const side of [-1, 1]) group.add(paintLine(reliefStrip(side * EDGE_LINE_AT - 0.09, side * EDGE_LINE_AT + 0.09, 1, edges[0]!, z1, 0.02, edgeLine)));
 
     // The road's skin: the visible surface, lumps and all.
     const skin = new THREE.Mesh(reliefStrip(-HALF_WIDTH, HALF_WIDTH, SKIN_STRIPS, edges[0]!, z1, 0.004), skinMaterial);
@@ -399,25 +383,17 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
     group.add(skin);
 
     for (let z = Math.ceil(Math.max(z0, 1) / MARKER_EVERY) * MARKER_EVERY; z < z1; z += MARKER_EVERY) {
-      const arch = ctx.assets.visual(
-        'kenney-toy-car-kit/gate-finish',
-        () => new THREE.Mesh(new THREE.BoxGeometry(HALF_WIDTH * 2 + 3, 0.6, 0.6), mat(0xf1f2f6)).translateY(8.2),
-        { size: [HALF_WIDTH * 2 + 4, 9, 1.6], anchor: 'bottom' },
-      );
-      arch.position.set(0, profile.heightAt(z) - 0.6, z);
-      group.add(arch);
-      const sign = distanceSign(z, textures);
-      if (sign) {
-        sign.position.set(0, profile.heightAt(z) + 9.8, z);
-        group.add(sign);
-      }
+      group.add(arch(z, `${z} m`, z, textures));
     }
 
-    group.add(scenery.build(index === 0 ? z0 - CHUNK_LENGTH : z0, z1));
+    group.add(...roadArt.build(edges[0]!, z1));
+    const hillside = scenery.build(index === 0 ? z0 - CHUNK_LENGTH : z0, z1);
+    hillside.animate(clock);
+    group.add(hillside.group);
     group.add(barriers.build(z0, z1));
     root.add(group);
     const gadgets = layout.between(z0, z1).map((placement) => buildGadget(gadgetEnv, placement));
-    return { group, gadgets, textures };
+    return { group, gadgets, scenery: hillside, textures };
   }
 
   function dropChunk(index: number): void {
@@ -445,15 +421,12 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
 
   stream(0);
 
-  // Start gate: looks only.
-  const gate = ctx.assets.visual(
-    'kenney-toy-car-kit/gate',
-    () => new THREE.Mesh(new THREE.BoxGeometry(HALF_WIDTH * 2, 0.4, 0.4), mat(0xe9d8a6)).translateY(5),
-    { size: [HALF_WIDTH * 2 + 3, 7, 1.4], anchor: 'bottom' },
-  );
-  gate.position.set(0, profile.heightAt(1.5) - 0.5, 1.5);
-  gate.quaternion.setFromAxisAngle(X_AXIS, profile.slopeAt(1.5));
+  // The start arch: looks only.
+  const startTextures: THREE.Texture[] = [];
+  const gate = arch(1.5, 'SEND IT!', null, startTextures);
+  gate.scale.set(1, 0.84, 1);
   root.add(gate);
+  const eye = new THREE.Vector3();
 
   return {
     seed,
@@ -474,6 +447,12 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
       props.update(dt, focusZ);
       tape.update(dt, focusZ);
       fx.update(dt);
+      clock += dt;
+      for (const chunk of chunks.values()) chunk.scenery.animate(clock);
+      // The far country keeps its distance from whoever is looking.
+      if (ctx.camera) eye.copy(ctx.camera.position);
+      else eye.set(0, profile.heightAt(focusZ) + 5, focusZ);
+      backdrop.update(clock, eye, profile.heightAt(eye.z + 330) + 4, profile.heightAt(eye.z + 180) + 6);
     },
     dispose() {
       for (const index of [...chunks.keys()]) dropChunk(index);
@@ -484,10 +463,17 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
       for (const body of wallSections.values()) world.removeRigidBody(body);
       wallSections.clear();
       disposeMeshes(gate);
+      gate.traverse((child) => {
+        if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial) child.material.dispose();
+      });
+      for (const texture of startTextures) texture.dispose();
+      archFrame?.dispose();
+      backdrop.dispose();
+      roadArt.dispose();
       fx.dispose();
       scenery.dispose();
+      art.dispose();
       barriers.dispose();
-      kerbMaterial?.dispose();
       dropRelief();
       skinMaterial.dispose();
       ctx.scene.remove(root);

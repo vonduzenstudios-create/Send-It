@@ -9,13 +9,13 @@
  * many bales are in it. Everything is seeded by distance, never by chunk, so
  * the same track always has the same barriers.
  *
- * To replace a prop with a model, swap its geometry in `PROPS`.
+ * To replace a prop with a model, swap its geometry in `BUILDERS`.
  */
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createRng } from '../core/rng';
 import type { Layout } from './layout';
 import type { Profile } from './profile';
+import { Sculpt } from './sculpt';
 import type { BarrierProp, TrackTheme } from './themes';
 
 /** One stretch of a single kind of barrier is this long. */
@@ -33,96 +33,65 @@ interface Prop {
   halfX: number;
 }
 
-/** Gives every corner of a shape one colour, ready for merging. */
-function paint(geometry: THREE.BufferGeometry, color: number): THREE.BufferGeometry {
-  const flat = geometry.index ? geometry.toNonIndexed() : geometry;
-  if (flat !== geometry) geometry.dispose();
-  const c = new THREE.Color(color);
-  const count = flat.getAttribute('position').count;
-  const colors = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) colors.set([c.r, c.g, c.b], i * 3);
-  flat.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return flat;
+/** Draws one prop. White is what a theme's tints paint; everything else stays as drawn. */
+function draw(height: number, halfX: number, sculptIt: (s: Sculpt) => void): () => Prop {
+  return () => {
+    const s = new Sculpt(31);
+    sculptIt(s);
+    return { geometry: s.done({ ground: 0.3, grain: 0.08 }), height, halfX };
+  };
 }
+const QUARTER = Math.PI / 2;
 
-function join(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const merged = mergeGeometries(parts);
-  for (const part of parts) part.dispose();
-  merged.computeVertexNormals();
-  return merged;
-}
-
-const box = (x: number, y: number, z: number, color: number, at: [number, number, number]): THREE.BufferGeometry => paint(new THREE.BoxGeometry(x, y, z).translate(...at), color);
-const tube = (top: number, bottom: number, height: number, sides: number, color: number, y: number): THREE.BufferGeometry =>
-  paint(new THREE.CylinderGeometry(top, bottom, height, sides).translate(0, y, 0), color);
-
-/**
- * The props, standing on y = 0, x across the road and z along it. Colours
- * marked white are the ones a theme's tints paint; the rest stay as drawn.
- */
+/** The props, standing on y = 0, x across the road and z along it. */
 const BUILDERS: Record<BarrierProp, () => Prop> = {
-  hayBale: () => ({
-    geometry: join([box(0.8, 0.68, 1.5, 0xffffff, [0, 0.34, 0]), box(0.83, 0.71, 0.06, 0x9c7a2e, [0, 0.34, -0.38]), box(0.83, 0.71, 0.06, 0x9c7a2e, [0, 0.34, 0.38])]),
-    height: 0.68,
-    halfX: 0.4,
+  hayBale: draw(0.68, 0.4, (s) => {
+    s.box([0.8, 0.66, 1.5], [0, 0, 0], [0xd2c4a8, 0xffffff], { taper: 0.97 });
+    for (const z of [-0.38, 0.38]) s.box([0.83, 0.69, 0.05], [0, 0, z], 0xa8553c, { taper: 0.97 });
+    // Straw that did not want to be baled.
+    for (let i = 0; i < 4; i++) s.tube(0, 0.035, 0.24, 3, [((i * 7) % 5) * 0.16 - 0.32, 0.62, ((i * 11) % 9) * 0.16 - 0.64], 0xffffff, { rot: [((i % 3) - 1) * 0.7, 0, ((i % 4) - 1.5) * 0.5] });
+    for (let i = 0; i < 2; i++) s.tube(0, 0.04, 0.3, 3, [0.36, 0.06, i * 0.4 - 0.6], 0xe0c98a, { rot: [i - 1.5, 0, -1.3] });
   }),
-  tyre: () => ({
-    geometry: join([paint(new THREE.TorusGeometry(0.33, 0.15, 6, 10).rotateX(Math.PI / 2).translate(0, 0.15, 0), 0xffffff)]),
-    height: 0.29,
-    halfX: 0.48,
+  tyre: draw(0.29, 0.48, (s) => {
+    s.torus(0.33, 0.15, [0, 0.15, 0], [0xbfbfbf, 0xffffff], { rot: [QUARTER, 0, 0], sides: 6, around: 10 });
   }),
-  trafficBarrel: () => ({
-    geometry: join([
-      tube(0.27, 0.34, 0.95, 10, 0xff7a1a, 0.5),
-      tube(0.305, 0.32, 0.13, 10, 0xf7f7f2, 0.72),
-      tube(0.33, 0.345, 0.13, 10, 0xf7f7f2, 0.42),
-      tube(0.42, 0.42, 0.07, 8, 0x26272c, 0.035),
-    ]),
-    height: 0.98,
-    halfX: 0.42,
+  trafficBarrel: draw(0.98, 0.42, (s) => {
+    s.tube(0.42, 0.44, 0.09, 10, [0, 0, 0], 0x26272c).tube(0.28, 0.34, 0.88, 10, [0, 0.07, 0], [0xf06a12, 0xff8b2e]);
+    for (const [y, r] of [[0.28, 0.335], [0.62, 0.313]] as const) s.tube(r - 0.012, r, 0.16, 10, [0, y, 0], 0xf7f7f2);
+    s.box([0.3, 0.07, 0.07], [0, 0.95, 0], 0xd95a10);
   }),
-  jersey: () => ({
-    geometry: join([box(0.62, 0.3, 2.05, 0xffffff, [0, 0.15, 0]), box(0.3, 0.55, 2.05, 0xffffff, [0, 0.57, 0]), box(0.46, 0.14, 2.05, 0xdcdcdc, [0, 0.33, 0])]),
-    height: 0.85,
-    halfX: 0.31,
+  jersey: draw(0.85, 0.31, (s) => {
+    s.box([0.62, 0.16, 2.05], [0, 0, 0], [0xd0d0d0, 0xf0f0f0]).box([0.6, 0.2, 2.05], [0, 0.15, 0], 0xf4f4f4, { taper: 0.62 }).box([0.36, 0.5, 2.03], [0, 0.35, 0], 0xffffff, { taper: 0.8 });
+    for (const z of [-0.55, 0.55]) s.box([0.66, 0.1, 0.3], [0, 0, z], 0x55585f);
+    for (const x of [-0.17, 0.17]) s.box([0.02, 0.14, 0.24], [x, 0.56, 0], 0xffb52e);
   }),
-  cone: () => ({
-    geometry: join([box(0.5, 0.05, 0.5, 0x26272c, [0, 0.025, 0]), tube(0.04, 0.2, 0.66, 8, 0xff6a1a, 0.38), tube(0.105, 0.14, 0.14, 8, 0xf7f7f2, 0.42)]),
-    height: 0.7,
-    halfX: 0.25,
+  cone: draw(0.7, 0.25, (s) => {
+    s.box([0.5, 0.05, 0.5], [0, 0, 0], 0x26272c).tube(0.04, 0.2, 0.66, 10, [0, 0.05, 0], [0xf2560e, 0xff8038]).tube(0.105, 0.145, 0.15, 10, [0, 0.3, 0], 0xf7f7f2);
   }),
-  fence: () => ({
-    geometry: join([box(0.16, 1.15, 0.16, 0xffffff, [0, 0.575, 0]), box(0.06, 0.13, 2.4, 0xffffff, [0.02, 0.5, 0]), box(0.06, 0.13, 2.4, 0xe6e6e6, [0.02, 0.92, 0])]),
-    height: 1.15,
-    halfX: 0.1,
+  fence: draw(1.15, 0.1, (s) => {
+    s.box([0.17, 1.12, 0.17], [0, 0, 0], [0xcfcfcf, 0xffffff], { rot: [0.03, 0, 0.02] }).tube(0, 0.13, 0.1, 4, [0.0, 1.1, 0.03], 0xffffff, { rot: [0, Math.PI / 4, 0] });
+    for (const [y, lean] of [[0.42, 0.015], [0.84, -0.02]] as const) s.box([0.07, 0.15, 2.44], [0.05, y, 0], [0xe2e2e2, 0xffffff], { rot: [lean, 0, 0] });
   }),
-  oilDrum: () => ({
-    geometry: join([tube(0.3, 0.3, 0.9, 10, 0xffffff, 0.45), tube(0.325, 0.325, 0.05, 10, 0xbdbdbd, 0.3), tube(0.325, 0.325, 0.05, 10, 0xbdbdbd, 0.6), tube(0.31, 0.31, 0.03, 10, 0x8a8a8a, 0.9)]),
-    height: 0.9,
-    halfX: 0.33,
+  oilDrum: draw(0.9, 0.33, (s) => {
+    s.tube(0.3, 0.3, 0.88, 10, [0, 0, 0], [0xc9a08a, 0xffffff]);
+    for (const y of [0.27, 0.57, 0.85]) s.tube(0.325, 0.325, 0.045, 10, [0, y, 0], 0xd9d9d9);
+    s.tube(0.05, 0.05, 0.05, 6, [0.13, 0.89, 0], 0x5a5a5a);
   }),
-  boulder: () => ({
-    geometry: join([paint(new THREE.IcosahedronGeometry(0.62, 0).scale(1, 0.72, 1.1).translate(0, 0.3, 0), 0xffffff), paint(new THREE.IcosahedronGeometry(0.3, 0).translate(0.1, 0.12, 0.72), 0xe2e2e2)]),
-    height: 0.7,
-    halfX: 0.6,
+  boulder: draw(0.7, 0.6, (s) => {
+    s.blob([0.6, 0.45, 0.68], [0, 0.28, 0], [0xc4a89a, 0xffffff], { lump: 0.24 }).blob([0.3, 0.26, 0.3], [0.1, 0.12, 0.72], [0xb89a8c, 0xf0e2da], { lump: 0.3, detail: 0 });
   }),
-  snowBank: () => ({
-    geometry: join([
-      paint(new THREE.IcosahedronGeometry(0.9, 1).scale(0.62, 0.62, 1.05).translate(0, 0.12, 0), 0xffffff),
-      paint(new THREE.IcosahedronGeometry(0.5, 0).scale(0.8, 0.7, 1).translate(0.12, 0.2, 0.78), 0xeaf1f7),
-    ]),
-    height: 0.6,
-    halfX: 0.56,
+  snowBank: draw(0.6, 0.56, (s) => {
+    s.blob([0.56, 0.56, 0.94], [0, 0.1, 0], [0xc4d8ea, 0xffffff], { lump: 0.1 }).blob([0.4, 0.36, 0.5], [0.12, 0.16, 0.78], [0xc4d8ea, 0xffffff], { lump: 0.14 });
   }),
-  pole: () => ({
-    geometry: join([0, 1, 2, 3, 4].map((i) => tube(0.055, 0.055, 0.4, 6, i % 2 ? 0xf7f7f2 : 0xd9342b, 0.2 + i * 0.4)).concat(paint(new THREE.IcosahedronGeometry(0.3, 0).scale(1, 0.5, 1).translate(0, 0.08, 0), 0xffffff))),
-    height: 2,
-    halfX: 0.3,
+  pole: draw(2, 0.3, (s) => {
+    for (let i = 0; i < 5; i++) s.tube(0.055, 0.055, 0.4, 7, [0, i * 0.4, 0], i % 2 ? 0xf7f7f2 : 0xe03a30);
+    s.box([0.05, 0.22, 0.3], [0, 1.72, 0.17], 0xffb52e).blob([0.3, 0.15, 0.3], [0, 0.06, 0], 0xffffff);
   }),
-  crate: () => ({
-    geometry: join([box(0.72, 0.72, 0.72, 0xffffff, [0, 0.36, 0]), box(0.76, 0.1, 0.76, 0xcfcfcf, [0, 0.07, 0]), box(0.76, 0.1, 0.76, 0xcfcfcf, [0, 0.65, 0]), box(0.76, 0.5, 0.1, 0xd9d9d9, [0, 0.36, 0])]),
-    height: 0.72,
-    halfX: 0.38,
+  crate: draw(0.72, 0.38, (s) => {
+    s.box([0.68, 0.7, 0.68], [0, 0.01, 0], [0xc4b299, 0xeadcc8]);
+    for (const y of [0, 0.6]) for (const k of [-1, 1]) s.box([0.76, 0.12, 0.07], [0, y, k * 0.345], 0xffffff).box([0.07, 0.12, 0.76], [k * 0.345, y, 0], 0xffffff);
+    for (const x of [-1, 1]) for (const z of [-1, 1]) s.box([0.1, 0.72, 0.1], [x * 0.33, 0, z * 0.33], 0xffffff);
+    s.box([0.05, 0.8, 0.09], [-0.36, 0.02, -0.26], 0xf4ead8, { rot: [0.7, 0, 0] });
   }),
 };
 

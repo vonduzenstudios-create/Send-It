@@ -1,13 +1,23 @@
 /**
- * Scenery: the hillside under the raised toy track, its supports, trees,
- * rocks and clouds. Looks only, no physics. Built chunk by chunk and seeded,
- * so the same track always has the same view.
+ * Scenery: the hillside, its colours and everything standing on it. Looks
+ * only, no physics. Built chunk by chunk and seeded, so the same track
+ * always has the same view.
+ *
+ *   recipes.ts    what stands beside each road, and how it is arranged
+ *   catalogue.ts  the props themselves, drawn in flora.ts and landmarks.ts
+ *   signs.ts      the hoardings' slogans
  */
 import * as THREE from 'three';
 import type { GameContext } from '../core/contracts';
 import { createRng } from '../core/rng';
+import type { PropArt } from './catalogue';
+import { variantsOf } from './catalogue';
 import type { Profile } from './profile';
-import type { RoadsideProp, TrackTheme } from './themes';
+import { RECIPES, SCENES } from './recipes';
+import type { Plot, PutOptions, Scene } from './recipes';
+import { hash3 } from './sculpt';
+import { createHoardings } from './signs';
+import type { TrackTheme } from './themes';
 
 export interface SceneryEnv {
   ctx: GameContext;
@@ -15,13 +25,18 @@ export interface SceneryEnv {
   seed: number;
   halfWidth: number;
   theme: TrackTheme;
+  art: PropArt;
   mat(color: number, emissive?: number): THREE.MeshStandardMaterial;
 }
 
-/** How far below the track the hillside lies, at its nearest. */
+export interface SceneryPiece {
+  group: THREE.Group;
+  /** Moves whatever moves. `time` is seconds since the track was made. */
+  animate(time: number): void;
+}
+
+/** How far below the raised toy track the hillside lies, at its nearest. */
 const CLEARANCE = 2.6;
-const COLUMNS = [-110, -70, -44, -26, -14, -6, 6, 14, 26, 44, 70, 110];
-const ROW = 11;
 /**
  * Road themes lie on the ground instead of standing on supports. The
  * hillside comes up to the road: a flat verge each side (where the barriers
@@ -29,57 +44,115 @@ const ROW = 11;
  * ROAD_EDGE and is left open under the road itself.
  */
 const ROAD_EDGE = 7.6;
-const ROAD_COLUMNS = COLUMNS.map((x) => (Math.abs(x) === 6 ? Math.sign(x) * ROAD_EDGE : x));
+const OUTWARD = [10.5, 14, 18, 23, 28.5, 35, 43, 53, 66, 82, 102, 126, 155];
+const ROAD_COLUMNS = [...OUTWARD.map((x) => -x).reverse(), -ROAD_EDGE, ROAD_EDGE, ...OUTWARD];
+const RAISED_COLUMNS = [...OUTWARD.map((x) => -x).reverse(), -6, 0, 6, ...OUTWARD];
+/** Length of a facet of hillside along the track. Eight to a chunk. */
+const ROW = 5.5;
 const VERGE_WIDTH = 1.4;
 const VERGE_STEP = 1.375;
+/** Scenes and scatter are dealt out for this much track at a time. */
+const CELL = 44;
+/** Telegraph poles: how far out, and one every this many metres. */
+const POLE_AT = 11;
+const LAMP_AT = 8.1;
+
 const smoothstep = (a: number, b: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
 
 export function createScenery(env: SceneryEnv) {
-  const { profile, halfWidth, theme } = env;
-  const columns = theme.raised ? COLUMNS : ROAD_COLUMNS;
+  const { profile, halfWidth, theme, art } = env;
+  const recipe = RECIPES[theme.id];
+  const columns = theme.raised ? RAISED_COLUMNS : ROAD_COLUMNS;
   const phase = createRng(env.seed).fork('hills');
   const p1 = phase.range(0, 6);
   const p2 = phase.range(0, 6);
   const grass = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 });
+  const wire = new THREE.MeshStandardMaterial({ color: 0x2f3138, roughness: 1 });
+  const hoardings = createHoardings(recipe.slogans);
+  const moverMaterial = art.material;
 
-  /** Height of the hillside. Rolls gently, and rises into banks away from the track. */
+  /** Height of the hillside. Rolls gently beside the road, rises into banks, and heaps up into real hills further off. */
   const groundAt = (x: number, z: number): number => {
+    const far = Math.abs(x);
     const roll = Math.sin(x * 0.11 + p1) * Math.cos(z * 0.043 + p2) + Math.sin(z * 0.021 + x * 0.05 + p2);
-    const bank = Math.max(0, Math.abs(x) - 20) * 0.16;
-    if (!theme.raised) {
-      const below = 0.85 + (0.55 + roll * 1.2) * smoothstep(ROAD_EDGE, 30, Math.abs(x));
-      return profile.heightAt(z) - below + bank * (1 + 0.5 * Math.sin(z * 0.03 + p1));
-    }
-    return profile.heightAt(z) - CLEARANCE - 1.4 - roll * 1.2 + bank * (1 + 0.5 * Math.sin(z * 0.03 + p1));
+    const bank = Math.max(0, far - 20) * 0.16 * (1 + 0.5 * Math.sin(z * 0.03 + p1));
+    const hills = smoothstep(45, 130, far) * (7 + 7 * Math.sin(z * 0.017 + (x > 0 ? p1 : p2) * 2) + 4 * Math.sin(z * 0.047 + x * 0.06 + p1));
+    if (!theme.raised) return profile.heightAt(z) - (0.85 + (0.55 + roll * 1.2) * smoothstep(ROAD_EDGE, 30, far)) + bank + hills;
+    return profile.heightAt(z) - CLEARANCE - 1.4 - roll * 1.2 + bank + hills;
   };
 
+  // ---------------------------------------------------------------- the hillside's colours
   const shades = theme.ground.map((color) => new THREE.Color(color));
+  const fields = theme.fields.map((color) => new THREE.Color(color));
+  const swell = (x: number, z: number): number => 0.5 + 0.25 * Math.sin(x * 0.07 + z * 0.031 + p1) + 0.25 * Math.sin(z * 0.053 - x * 0.041 + p2);
+
+  /** The colour of one facet, by where its middle is. */
+  function paintGround(x: number, y: number, z: number, out: THREE.Color): void {
+    const roll = hash3(x, 0, z, env.seed);
+    const far = Math.abs(x);
+    const blend = swell(x, z) * (shades.length - 1);
+    const lower = Math.min(shades.length - 2, Math.floor(blend));
+    out.copy(shades[lower]!).lerp(shades[lower + 1]!, blend - lower);
+    switch (theme.groundStyle) {
+      case 'mown':
+        // Mown in a giant's chequers.
+        out.multiplyScalar((Math.floor(z / 11) + Math.floor((x + 200) / 11)) % 2 ? 1.07 : 0.93);
+        break;
+      case 'fields': {
+        // A quilt of fields, ploughed in rows, beyond a strip of meadow.
+        const band = far < 23 ? 0 : far < 43 ? 1 : far < 82 ? 2 : 3;
+        if (band > 0) {
+          const patch = hash3(band * Math.sign(x), 1, Math.floor(z / 33), env.seed);
+          if (patch > 0.22) out.lerp(fields[Math.floor(patch * 97) % fields.length]!, 0.85);
+          out.multiplyScalar(Math.floor(z / ROW) % 2 ? 1.06 : 0.94);
+        }
+        break;
+      }
+      case 'dunes': {
+        // Bands of darker rock where the hills climb, like a layer cake.
+        const climb = y - profile.heightAt(z);
+        const layer = Math.floor((climb + roll * 0.8) / 2.6);
+        if (climb > 2) out.lerp(fields[((layer % fields.length) + fields.length) % fields.length]!, Math.min(0.8, climb * 0.09));
+        break;
+      }
+      case 'drifts':
+        out.lerp(fields[0]!, 0.35 * smoothstep(0.55, 0.9, swell(z, x)));
+        break;
+      case 'lawn':
+        if (far > 43) out.lerp(fields[Math.floor(hash3(Math.floor(far / 40), 2, Math.floor(z / 44), env.seed) * fields.length)]!, 0.5);
+        break;
+    }
+    out.multiplyScalar(0.96 + roll * 0.08);
+  }
 
   function ground(z0: number, z1: number): THREE.Mesh {
     const rows = Math.round((z1 - z0) / ROW);
     const positions: number[] = [];
     const colors: number[] = [];
+    const tint = new THREE.Color();
     const corner = (c: number, r: number): [number, number, number] => {
       const x = columns[c]!;
       const z = z0 + r * ROW;
       return [x, groundAt(x, z), z];
     };
     for (let r = 0; r < rows; r++) {
+      const row = Math.round(z0 / ROW) + r;
       for (let c = 0; c < columns.length - 1; c++) {
         if (!theme.raised && columns[c]! < 0 && columns[c + 1]! > 0) continue; // the road covers this
         const quad = [corner(c, r), corner(c, r + 1), corner(c + 1, r + 1), corner(c + 1, r)];
-        const row = Math.round(z0 / ROW) + r;
-        // Two triangles per square, each its own shade, for the faceted look.
-        [[0, 1, 2], [0, 2, 3]].forEach((tri, t) => {
-          const shade = shades[(((row * 7 + c * 13 + t * 5) % shades.length) + shades.length) % shades.length]!;
-          for (const i of tri) {
-            positions.push(...quad[i]!);
-            colors.push(shade.r, shade.g, shade.b);
+        // Two triangles per square, cut one way and then the other so the facets do not line up in stripes.
+        const cut = (((row + c) % 2) + 2) % 2 ? [[0, 1, 2], [0, 2, 3]] : [[0, 1, 3], [1, 2, 3]];
+        for (const tri of cut) {
+          const [a, b, d] = tri.map((i) => quad[i]!) as [[number, number, number], [number, number, number], [number, number, number]];
+          paintGround((a[0] + b[0] + d[0]) / 3, (a[1] + b[1] + d[1]) / 3, (a[2] + b[2] + d[2]) / 3, tint);
+          for (const point of [a, b, d]) {
+            positions.push(...point);
+            colors.push(tint.r, tint.g, tint.b);
           }
-        });
+        }
       }
     }
     const geometry = new THREE.BufferGeometry();
@@ -92,11 +165,6 @@ export function createScenery(env: SceneryEnv) {
   /** The flat strip along each side of a road, and the short bank from it down to the hillside. */
   function verge(z0: number, z1: number): THREE.Mesh {
     const inner = halfWidth / 0.9 - 0.06;
-    const across: [number, number][] = [
-      [inner, -0.03],
-      [inner + VERGE_WIDTH, -0.03],
-      [inner + VERGE_WIDTH + 1.7, -1.6],
-    ];
     const rows = Math.round((z1 - z0) / VERGE_STEP);
     const positions: number[] = [];
     const colors: number[] = [];
@@ -109,16 +177,19 @@ export function createScenery(env: SceneryEnv) {
       for (let r = 0; r <= rows; r++) {
         const z = z0 + ((z1 - z0) * r) / rows;
         const h = profile.heightAt(z);
+        // The verge's edge wanders, so the road does not look ruled onto the hill.
+        const ragged = 0.28 * Math.sin(z * 0.61 + side * p1) + 0.2 * Math.sin(z * 1.37 + p2);
+        const across: [number, number][] = [[inner, -0.03], [inner + 0.7, -0.03], [inner + VERGE_WIDTH + ragged, -0.05], [inner + VERGE_WIDTH + 1.7, -1.6]];
         across.forEach(([x, y], c) => {
           positions.push(side * x, h + y, z);
-          tint.copy(c === 2 ? far : base).multiplyScalar(1 + 0.07 * Math.sin(z * 1.7 + c * 2.1 + side));
+          tint.copy(base).lerp(far, c === 3 ? 1 : c === 2 ? 0.55 : 0).multiplyScalar(0.94 + 0.12 * hash3(c, side, z, env.seed));
           colors.push(tint.r, tint.g, tint.b);
         });
         if (r === rows) continue;
-        for (let c = 0; c < 2; c++) {
-          const i = first + r * 3 + c;
-          if (side > 0) index.push(i, i + 3, i + 1, i + 1, i + 3, i + 4);
-          else index.push(i, i + 1, i + 3, i + 1, i + 4, i + 3);
+        for (let c = 0; c < 3; c++) {
+          const i = first + r * 4 + c;
+          if (side > 0) index.push(i, i + 4, i + 1, i + 1, i + 4, i + 5);
+          else index.push(i, i + 1, i + 4, i + 1, i + 5, i + 4);
         }
       }
     }
@@ -132,143 +203,44 @@ export function createScenery(env: SceneryEnv) {
     return mesh;
   }
 
-  const mesh = (geometry: THREE.BufferGeometry, color: number, x = 0, y = 0, z = 0, emissive = 0): THREE.Mesh => {
-    const made = new THREE.Mesh(geometry, env.mat(color, emissive));
-    made.position.set(x, y, z);
-    return made;
+  /** The highest and the plain ground under a footprint turned any way round. */
+  const highest = (x: number, z: number, [w, d]: readonly [number, number]): number => {
+    const r = Math.hypot(w, d) * 0.36;
+    return Math.max(groundAt(x, z), groundAt(x - r, z - r), groundAt(x + r, z - r), groundAt(x - r, z + r), groundAt(x + r, z + r));
   };
 
-  /** Things dotted about beside a road. Each stands on y = 0 and faces +x; the caller places and turns it. */
-  const ROADSIDE: Record<RoadsideProp, (rng: ReturnType<typeof createRng>) => { object: THREE.Group; reach: readonly [number, number]; faceRoad?: boolean }> = {
-    lamp(rng) {
-      const g = new THREE.Group();
-      const height = rng.range(6.5, 7.5);
-      g.add(mesh(new THREE.CylinderGeometry(0.09, 0.14, height, 6), 0x4a4f5a, 0, height / 2, 0));
-      g.add(mesh(new THREE.BoxGeometry(2.2, 0.1, 0.12), 0x4a4f5a, 1, height, 0));
-      g.add(mesh(new THREE.BoxGeometry(0.7, 0.14, 0.32), 0x2f3542, 1.9, height - 0.05, 0));
-      g.add(mesh(new THREE.BoxGeometry(0.56, 0.05, 0.24), 0xfff1c4, 1.9, height - 0.14, 0, 0xffd98a));
-      return { object: g, reach: [3.6, 4.2], faceRoad: true };
-    },
-    sign(rng) {
-      const g = new THREE.Group();
-      const [board, mark] = rng.pick([
-        [0xf6c343, 0x26272c],
-        [0x2f6fbf, 0xf4f4f0],
-        [0x3f9a5a, 0xf4f4f0],
-        [0xd9342b, 0xf4f4f0],
-      ] as const);
-      for (const z of [-0.8, 0.8]) g.add(mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.6, 5), 0x8d99ae, 0, 1.3, z));
-      g.add(mesh(new THREE.BoxGeometry(0.08, 1.2, 2.2), board, 0, 2.5, 0));
-      // Chevrons pointing down the hill.
-      for (const z of [-0.55, 0.1, 0.75]) {
-        for (const half of [-1, 1]) {
-          const stroke = mesh(new THREE.BoxGeometry(0.1, 0.62, 0.16), mark, 0, 2.5 + half * 0.22, z);
-          stroke.rotation.x = half * 0.6;
-          g.add(stroke);
-        }
+  /** Three wires sagging from pole to pole. */
+  function wires(z0: number, z1: number, side: number): THREE.Mesh {
+    const positions: number[] = [];
+    const index: number[] = [];
+    const steps = 9;
+    const top = (z: number): number => groundAt(side * POLE_AT, z) + 8.3;
+    for (const x of [-1.15, 0, 1.15]) {
+      for (let k = 0; k <= steps; k++) {
+        const t = k / steps;
+        const y = top(z0) + (top(z1) - top(z0)) * t - 1.3 * 4 * t * (1 - t);
+        const first = positions.length / 3;
+        positions.push(side * POLE_AT + x, y + 0.035, z0 + (z1 - z0) * t, side * POLE_AT + x - 0.03, y - 0.02, z0 + (z1 - z0) * t, side * POLE_AT + x + 0.03, y - 0.02, z0 + (z1 - z0) * t);
+        if (k < steps) for (let e = 0; e < 3; e++) index.push(first + e, first + ((e + 1) % 3), first + 3 + e, first + 3 + e, first + ((e + 1) % 3), first + 3 + ((e + 1) % 3));
       }
-      return { object: g, reach: [3.4, 6] };
-    },
-    hayRoll(rng) {
-      const g = new THREE.Group();
-      const r = rng.range(0.8, 1.05);
-      const roll = mesh(new THREE.CylinderGeometry(r, r, 1.5, 10), 0xe3bd55, 0, r - 0.08, 0);
-      roll.rotation.z = Math.PI / 2;
-      g.add(roll);
-      for (const x of [-0.76, 0.76]) {
-        const end = mesh(new THREE.CylinderGeometry(r * 0.55, r * 0.55, 0.02, 8), 0xc79f3f, x, r - 0.08, 0);
-        end.rotation.z = Math.PI / 2;
-        g.add(end);
-      }
-      return { object: g, reach: [5, 45] };
-    },
-    scarecrow() {
-      const g = new THREE.Group();
-      g.add(mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.4, 5), 0x8d5524, 0, 1.2, 0));
-      g.add(mesh(new THREE.BoxGeometry(0.1, 0.1, 1.9), 0x8d5524, 0, 1.75, 0));
-      g.add(mesh(new THREE.BoxGeometry(0.34, 0.8, 0.72), 0xc0392b, 0, 1.55, 0));
-      g.add(mesh(new THREE.IcosahedronGeometry(0.27, 1), 0xe8cf9a, 0, 2.25, 0));
-      g.add(mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.04, 8), 0x6b4a2b, 0, 2.45, 0));
-      g.add(mesh(new THREE.ConeGeometry(0.24, 0.4, 7), 0x6b4a2b, 0, 2.66, 0));
-      return { object: g, reach: [5, 30], faceRoad: true };
-    },
-    stump(rng) {
-      const g = new THREE.Group();
-      const r = rng.range(0.3, 0.55);
-      g.add(mesh(new THREE.CylinderGeometry(r * 0.85, r, 0.5, 7), 0x7a5230, 0, 0.2, 0));
-      g.add(mesh(new THREE.CylinderGeometry(r * 0.7, r * 0.7, 0.02, 7), 0xcfa873, 0, 0.46, 0));
-      return { object: g, reach: [3.5, 35] };
-    },
-    cactus(rng) {
-      const g = new THREE.Group();
-      const height = rng.range(2.2, 4.8);
-      const green = rng.pick([0x4f9a5a, 0x5aa864, 0x468a52]);
-      g.add(mesh(new THREE.CylinderGeometry(0.3, 0.34, height, 7), green, 0, height / 2, 0));
-      g.add(mesh(new THREE.IcosahedronGeometry(0.3, 0), green, 0, height, 0));
-      for (const side of rng.chance(0.7) ? [-1, 1] : [1]) {
-        if (rng.chance(0.15)) continue;
-        const at = height * rng.range(0.35, 0.6);
-        const up = height * rng.range(0.2, 0.35);
-        g.add(mesh(new THREE.BoxGeometry(0.34, 0.34, 0.7), green, 0, at, side * 0.5));
-        g.add(mesh(new THREE.CylinderGeometry(0.19, 0.2, up, 6), green, 0, at + up / 2, side * 0.8));
-        g.add(mesh(new THREE.IcosahedronGeometry(0.19, 0), green, 0, at + up, side * 0.8));
-      }
-      return { object: g, reach: [3.4, 60] };
-    },
-    mesa(rng) {
-      const g = new THREE.Group();
-      const r = rng.range(9, 20);
-      const height = rng.range(9, 22);
-      g.add(mesh(new THREE.CylinderGeometry(r * 0.8, r, height * 0.6, 7), 0xc0683c, 0, height * 0.3 - 2, 0));
-      g.add(mesh(new THREE.CylinderGeometry(r * 0.7, r * 0.78, height * 0.25, 7), 0xd07a48, 0, height * 0.725 - 2, 0));
-      g.add(mesh(new THREE.CylinderGeometry(r * 0.66, r * 0.7, height * 0.15, 7), 0xb05a34, 0, height * 0.925 - 2, 0));
-      return { object: g, reach: [52, 100] };
-    },
-    bones() {
-      const g = new THREE.Group();
-      for (let i = 0; i < 4; i++) {
-        const rib = mesh(new THREE.TorusGeometry(0.5 - i * 0.04, 0.05, 4, 7, Math.PI), 0xf3ead7, 0, 0, i * 0.34);
-        g.add(rib);
-      }
-      g.add(mesh(new THREE.BoxGeometry(0.1, 0.1, 1.5), 0xf3ead7, 0, 0.06, 0.5));
-      g.add(mesh(new THREE.IcosahedronGeometry(0.24, 0), 0xf3ead7, 0, 0.2, -0.5));
-      return { object: g, reach: [3.4, 25] };
-    },
-    snowman() {
-      const g = new THREE.Group();
-      g.add(mesh(new THREE.IcosahedronGeometry(0.75, 1), 0xffffff, 0, 0.6, 0));
-      g.add(mesh(new THREE.IcosahedronGeometry(0.55, 1), 0xffffff, 0, 1.6, 0));
-      g.add(mesh(new THREE.IcosahedronGeometry(0.38, 1), 0xffffff, 0, 2.35, 0));
-      const nose = mesh(new THREE.ConeGeometry(0.07, 0.4, 5), 0xff7a1a, 0.5, 2.35, 0);
-      nose.rotation.z = -Math.PI / 2;
-      g.add(nose);
-      g.add(mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 8), 0x26272c, 0, 2.68, 0));
-      g.add(mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.4, 8), 0x26272c, 0, 2.9, 0));
-      for (const z of [-1, 1]) {
-        const arm = mesh(new THREE.CylinderGeometry(0.03, 0.03, 1, 4), 0x6b4a2b, 0, 1.85, z * 0.85);
-        arm.rotation.x = z * 1.1;
-        g.add(arm);
-      }
-      return { object: g, reach: [3.6, 14], faceRoad: true };
-    },
-    iceSpike(rng) {
-      const g = new THREE.Group();
-      for (let i = rng.int(2, 4); i > 0; i--) {
-        const height = rng.range(1, 3.4);
-        const spike = mesh(new THREE.ConeGeometry(height * 0.2, height, 5), rng.pick([0xbfe3f5, 0xa9d4ee, 0xd6eefa]), rng.range(-0.7, 0.7), height / 2 - 0.1, rng.range(-0.7, 0.7));
-        spike.rotation.set(rng.range(-0.2, 0.2), rng.range(0, 6), rng.range(-0.2, 0.2));
-        g.add(spike);
-      }
-      return { object: g, reach: [4, 45] };
-    },
-  };
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setIndex(index);
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, wire);
+    mesh.userData.noShadow = true;
+    return mesh;
+  }
+
+  const totalWeight = recipe.scenes.reduce((sum, [, weight]) => sum + weight, 0);
 
   return {
     groundAt,
     /** Everything between z0 and z1. The caller adds it to the scene and disposes it. */
-    build(z0: number, z1: number): THREE.Group {
-      const rng = createRng(env.seed).fork(`scenery-${Math.round(z0)}`);
+    build(z0: number, z1: number): SceneryPiece {
       const group = new THREE.Group();
+      const moves: ((time: number) => void)[] = [];
       group.add(ground(z0, z1));
       if (!theme.raised) group.add(verge(z0, z1));
 
@@ -290,77 +262,185 @@ export function createScenery(env: SceneryEnv) {
         group.add(support);
       }
 
-      // Trees on both sides, thicker away from the track.
-      const trees = rng.int(...theme.trees.count);
-      for (let i = 0; i < trees; i++) {
-        const x = (rng.chance() ? 1 : -1) * (halfWidth + 4 + rng.next() ** 1.6 * 70);
-        const z = rng.range(z0, z1);
-        const height = rng.range(4.5, 9);
-        const pine = rng.chance(theme.trees.pines);
-        const tree = env.ctx.assets.visual(
-          pine ? 'kenney-toy-car-kit/tree-pine' : 'kenney-toy-car-kit/tree',
-          () => {
-            const drawn = new THREE.Group();
-            drawn.add(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 0.35, 5), env.mat(0x8d5524)).translateY(-0.32));
-            drawn.add(new THREE.Mesh(pine ? new THREE.ConeGeometry(0.3, 0.75, 6) : new THREE.IcosahedronGeometry(0.33, 0), env.mat(pine ? 0x2f9e6e : 0x4cb963)).translateY(0.1));
-            drawn.scale.setScalar(height);
-            drawn.position.y = height / 2;
-            return drawn;
+      const planter = art.planter();
+      /** Ground already spoken for. */
+      const taken: { x: number; z: number; r: number }[] = [];
+      const free = (x: number, z: number, r: number): boolean => taken.every((t) => (t.x - x) ** 2 + (t.z - z) ** 2 > (t.r + r) ** 2);
+
+      /** World turn for something on this side of the road facing it, `turn` radians round towards uphill. */
+      const facing = (side: number, turn: number): number => (side > 0 ? Math.PI - turn : turn);
+
+      function plot(rng: Plot['rng'], side: number, x: number, z: number): Plot {
+        const spot = (out: number, along: number, o: PutOptions = {}): { x: number; y: number; z: number; yaw: number } => {
+          const at = { x: side * (x + out), z: z + along };
+          const y = (o.level ? highest(at.x, at.z, o.level) - 0.1 : groundAt(at.x, at.z) - 0.12) + (o.lift ?? 0);
+          return { ...at, y, yaw: facing(side, o.turn ?? 0) };
+        };
+        const mover = (id: 'sails' | 'pumpHead' | 'tumbleweed', at: { x: number; y: number; z: number; yaw: number }, scale: number, up: number, fore: number): { holder: THREE.Group; mesh: THREE.Mesh } => {
+          const holder = new THREE.Group();
+          holder.position.set(at.x, at.y, at.z);
+          holder.rotation.y = at.yaw;
+          holder.scale.setScalar(scale);
+          const mesh = new THREE.Mesh(art.geometry(id, 0), moverMaterial);
+          mesh.userData.sharedAsset = true;
+          mesh.position.set(fore, up, 0);
+          holder.add(mesh);
+          group.add(holder);
+          return { holder, mesh };
+        };
+        return {
+          rng,
+          put(id, out, along, o = {}) {
+            const at = spot(out, along, o);
+            planter.put(id, { ...at, scale: o.scale, variant: o.variant, lean: o.lean });
           },
-          { size: [height * 0.62, height, height * 0.62], anchor: 'bottom' },
-        );
-        tree.position.set(x, groundAt(x, z) - 0.3, z);
-        tree.rotation.y = rng.range(0, 6);
-        if (theme.trees.snowy) {
-          // Snow lying on the boughs: a white cap, and a skirt lower down.
-          tree.add(mesh(new THREE.ConeGeometry(height * 0.15, height * 0.3, 6), 0xffffff, 0, height * 0.87, 0));
-          tree.add(mesh(new THREE.ConeGeometry(height * 0.27, height * 0.16, 6), 0xf2f6fa, 0, height * 0.56, 0));
-        }
-        group.add(tree);
+          billboard(out, along) {
+            const which = rng.int(0, recipe.slogans.length - 1);
+            const at = spot(out, along, { turn: 1.12 });
+            planter.put('billboard', at);
+            const face = hoardings.face(which);
+            if (!face) return;
+            const holder = new THREE.Group();
+            holder.position.set(at.x, at.y, at.z);
+            holder.rotation.y = at.yaw;
+            face.position.set(0.1, 3.95, 0);
+            holder.add(face);
+            group.add(holder);
+          },
+          moving(what, out, along, o = {}) {
+            const at = spot(out, along, o);
+            const scale = o.scale ?? 1;
+            const start = rng.range(0, 6);
+            if (what === 'sails') {
+              const { mesh } = mover('sails', at, scale, 8.9, 2.5);
+              moves.push((t) => void (mesh.rotation.x = start + t * 0.7));
+            } else if (what === 'pump') {
+              const { mesh } = mover('pumpHead', at, scale, 3.65, 0);
+              moves.push((t) => void (mesh.rotation.z = Math.sin(start + t * 1.5) * 0.26));
+            } else {
+              const { holder, mesh } = mover('tumbleweed', at, scale, -0.6, 0);
+              const middle = new THREE.Group();
+              middle.position.y = 0.6;
+              middle.add(mesh);
+              holder.add(middle);
+              // Bowls along the hillside, over and over, hopping as it goes.
+              moves.push((t) => {
+                const run = ((t * 0.09 + start) % 1) * 36 - 12;
+                const px = side * (x + out + run);
+                holder.position.set(px, groundAt(px, at.z) - 0.1 + Math.abs(Math.sin(t * 2.6 + start)) * 0.7, at.z);
+                holder.rotation.y = 0;
+                middle.rotation.z = -side * (run / 0.6);
+              });
+            }
+          },
+        };
       }
 
-      // Rocks.
-      for (let i = rng.int(...theme.rocks.count); i > 0; i--) {
-        const x = (rng.chance() ? 1 : -1) * (halfWidth + 4 + rng.next() * 40);
-        const z = rng.range(z0, z1);
-        const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(rng.range(0.6, 2.2), 0), env.mat(rng.pick(theme.rocks.colors)));
-        rock.position.set(x, groundAt(x, z), z);
-        rock.rotation.set(rng.range(0, 6), rng.range(0, 6), 0);
-        rock.scale.y = rng.range(0.5, 0.9);
-        group.add(rock);
-      }
+      for (let cell = Math.round(z0 / CELL); cell * CELL < z1 - 1; cell++) {
+        const c0 = cell * CELL;
+        const root = createRng(env.seed).fork(`scenery-${cell}`);
 
-      // Whatever else belongs beside this kind of road.
-      const props = createRng(env.seed).fork(`roadside-${Math.round(z0)}`);
-      for (const { prop, perChunk } of theme.roadside) {
-        const count = Math.floor(perChunk) + (props.chance(perChunk % 1) ? 1 : 0);
-        for (let i = 0; i < count; i++) {
-          const made = ROADSIDE[prop](props);
-          const side = props.chance() ? 1 : -1;
-          const x = side * (halfWidth + made.reach[0] + props.next() ** 1.5 * (made.reach[1] - made.reach[0]));
-          const z = props.range(z0, z1);
-          made.object.position.set(x, groundAt(x, z) - 0.05, z);
-          made.object.rotation.y = made.faceRoad ? (side > 0 ? Math.PI : 0) : props.range(0, 6);
-          group.add(made.object);
+        // First the scenes, one side and then the other.
+        if (cell === 0) {
+          // A crowd at the start, naturally.
+          for (const side of [-1, 1]) {
+            const rng = root.fork(`stand${side}`);
+            const p = plot(rng, side, 15.5, 11);
+            p.put('grandstand', 0, 0, { level: [5, 11] });
+            taken.push({ x: side * 17, z: 11, r: 8 });
+            for (let row = 0; row < 4; row++) for (let i = 0; i < 11; i++) if (rng.chance(0.86)) p.put('peg', row * 1.3 + 0.1, i * 1.05 - 5.2, { level: [5, 11], lift: 0.7 * (row + 1), variant: rng.int(0, 8), turn: 0.3 });
+          }
+        }
+        for (const side of [-1, 1]) {
+          const rng = root.fork(`scene${side}`);
+          let roll = rng.next() * totalWeight;
+          let scene: Scene = SCENES[recipe.scenes[0]![0]];
+          for (const [id, weight] of recipe.scenes) {
+            roll -= weight;
+            if (roll < 0) {
+              scene = SCENES[id];
+              break;
+            }
+          }
+          const x = rng.range(scene.reach[0], scene.reach[1]);
+          const room = Math.max(0, CELL / 2 - scene.radius);
+          const z = c0 + CELL / 2 + rng.range(-room, room);
+          const wanted = rng.chance(recipe.busy);
+          if (!wanted || cell < 0 || !free(side * x, z, scene.radius * 0.8)) continue;
+          taken.push({ x: side * x, z, r: scene.radius });
+          scene.arrange(plot(rng, side, x, z));
+        }
+
+        if (recipe.wires) {
+          const side = recipe.wires;
+          planter.put('powerPole', { x: side * POLE_AT, y: groundAt(side * POLE_AT, c0), z: c0, lean: [0, side * -0.02] });
+          group.add(wires(c0, c0 + CELL, side));
+        }
+        if (recipe.lamps) for (const [i, z] of [c0 + 9, c0 + 31].entries()) {
+          const side = i ? 1 : -1;
+          planter.put('lamp', { x: side * LAMP_AT, y: profile.heightAt(z) - 1.1, z, yaw: facing(side, 0) });
+        }
+
+        // Then the odds and ends, wherever there is room.
+        for (const s of recipe.scatter) {
+          const rng = root.fork(`scatter-${s.prop}`);
+          const clump = s.clump ?? 1;
+          const clumps = Math.floor(s.count / clump) + (rng.chance((s.count / clump) % 1) ? 1 : 0);
+          for (let i = 0; i < clumps; i++) {
+            const side = rng.chance() ? 1 : -1;
+            const cx = s.reach[0] + rng.next() ** (s.lean ?? 1.2) * (s.reach[1] - s.reach[0]);
+            const cz = c0 + rng.next() * CELL;
+            const variant = rng.int(0, 99);
+            for (let k = 0; k < clump; k++) {
+              const spread = clump > 1 ? 1 + (s.radius ?? 0.4) * 1.7 : 0;
+              const x = side * Math.max(s.reach[0], cx + rng.range(-spread, spread));
+              const z = cz + rng.range(-spread, spread);
+              const scale = rng.range(...(s.scale ?? [1, 1]));
+              const yaw = rng.range(0, 6.28);
+              const shade = rng.range(0.9, 1.08);
+              const r = (s.radius ?? 0) * scale;
+              // Tufts may grow among the scenes; anything with girth keeps clear.
+              if (s.radius && !free(x, z, r)) continue;
+              if (s.radius) taken.push({ x, z, r: r * 0.6 });
+              const y = Math.abs(x) < 9.2 && !theme.raised ? vergeHeight(Math.abs(x), z) : groundAt(x, z);
+              planter.put(s.prop, { x, y: y - 0.08 * scale, z, yaw, scale, shade, variant: variantsOf(s.prop) > 3 ? variant : variant + k });
+            }
+          }
         }
       }
 
-      // The odd cloud.
-      if (rng.chance(0.7)) {
-        const cloud = new THREE.Group();
-        for (let i = rng.int(3, 5); i > 0; i--) {
-          const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(rng.range(3, 6), 0), env.mat(0xffffff, 0x8f9aa3));
-          puff.position.set(rng.range(-7, 7), rng.range(-1, 1.5), rng.range(-4, 4));
-          cloud.add(puff);
-        }
-        const z = rng.range(z0, z1);
-        cloud.position.set((rng.chance() ? 1 : -1) * rng.range(25, 90), profile.heightAt(z) + rng.range(22, 45), z);
-        group.add(cloud);
-      }
-      return group;
+      planter.build(group);
+      // Spectators bounce, each sort in its own time.
+      group.children.forEach((child, i) => {
+        if (!HOPPERS[child.name]) return;
+        const { height, rate } = HOPPERS[child.name]!;
+        moves.push((t) => void (child.position.y = Math.abs(Math.sin(t * rate + i * 1.3)) * height));
+      });
+      return {
+        group,
+        animate(time) {
+          for (const move of moves) move(time);
+        },
+      };
     },
     dispose(): void {
       grass.dispose();
+      wire.dispose();
+      hoardings.dispose();
     },
   };
+
+  /** Height of the bank between the verge and the hillside, for tufts growing on it. */
+  function vergeHeight(far: number, z: number): number {
+    const edge = halfWidth / 0.9 - 0.06 + VERGE_WIDTH;
+    const bank = profile.heightAt(z) - 0.05 - 1.55 * Math.min(1, Math.max(0, (far - edge) / 1.7));
+    return far >= ROAD_EDGE ? Math.max(bank, groundAt(far, z) - 0.1) : bank;
+  }
 }
+
+const HOPPERS: Record<string, { height: number; rate: number }> = {
+  peg: { height: 0.22, rate: 4.4 },
+  penguin: { height: 0.12, rate: 5.2 },
+  alien: { height: 0.16, rate: 2.6 },
+  chicken: { height: 0.12, rate: 7 },
+};
