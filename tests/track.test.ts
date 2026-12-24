@@ -17,6 +17,7 @@ import { createPropWorld } from '../src/track/props';
 import { logHeight, logShape } from '../src/track/log';
 import { createProfile, type Profile } from '../src/track/profile';
 import { createRelief } from '../src/track/relief';
+import { createPropArt, PROP_IDS, variantsOf } from '../src/track/catalogue';
 import { THEME_IDS, themeFor } from '../src/track/themes';
 
 describe('track profile', () => {
@@ -304,6 +305,44 @@ describe('lucky-lane gadgets', () => {
   });
 });
 
+describe('scenery props', () => {
+  it('all draw, stand on the ground and stay cheap', () => {
+    const art = createPropArt({} as GameContext);
+    for (const id of PROP_IDS) {
+      for (let variant = 0; variant < variantsOf(id); variant++) {
+        const geometry = art.geometry(id, variant);
+        const positions = geometry.getAttribute('position');
+        expect(positions.array.every(Number.isFinite), id).toBe(true);
+        expect(positions.count / 3, id).toBeLessThan(2000);
+        if (!['sails', 'pumpHead'].includes(id)) expect(geometry.boundingBox!.min.y, id).toBeLessThan(0.3);
+      }
+    }
+    art.dispose();
+  });
+  it('keep off the road, whatever the theme', async () => {
+    const physics = await createPhysics();
+    const scene = new THREE.Scene();
+    const ctx = { bus: createEventBus(), physics, assets: createNullAssets(), scene } as unknown as GameContext;
+    for (let seed = 1; seed <= 12; seed++) {
+      const track = createTrackModule(ctx).create(seed);
+      const at = new THREE.Matrix4();
+      const box = new THREE.Box3();
+      scene.traverse((child) => {
+        if (!(child instanceof THREE.InstancedMesh) || child.parent?.name === 'barriers') return;
+        // Lamps are meant to reach over the kerb, far above it.
+        if (child.name === 'lamp') return;
+        for (let i = 0; i < child.count; i++) {
+          child.getMatrixAt(i, at);
+          box.copy(child.geometry.boundingBox!).applyMatrix4(at);
+          expect(Math.min(Math.abs(box.min.x), Math.abs(box.max.x)), `${child.name} on seed ${seed}`).toBeGreaterThan(5);
+          expect(box.min.x * box.max.x, child.name).toBeGreaterThan(0);
+        }
+      });
+      track.dispose();
+    }
+  }, 60_000);
+});
+
 describe('track themes', () => {
   it('come from the seed alone, and every theme comes up', () => {
     const seen = new Set<string>();
@@ -329,9 +368,14 @@ describe('track themes', () => {
       const profile = createProfile(seed);
       for (const z of [0, 60, 400, 1500]) expect(track.heightAt(z)).toBe(profile.heightAt(z));
       for (let z = 0; z < 900; z += 40) track.update(1 / 60, z);
+      let props = 0;
+      scene.traverse((child) => {
+        if (child instanceof THREE.InstancedMesh && child.parent?.name !== 'barriers') props += child.count;
+      });
+      expect(props).toBeGreaterThan(200);
       let barriers = 0;
       scene.traverse((child) => {
-        if (child instanceof THREE.InstancedMesh) barriers += child.count;
+        if (child instanceof THREE.InstancedMesh && child.parent?.name === 'barriers') barriers += child.count;
       });
       if (id === 'toy') expect(barriers).toBe(0);
       else expect(barriers).toBeGreaterThan(50);
