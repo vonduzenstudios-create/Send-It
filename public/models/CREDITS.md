@@ -12,4 +12,6 @@ Every model here is CC0 (public domain), as published by its author. Thank you t
 
 Only part of the Toy Car Kit is included (three wheels, the wide straight track pieces, two striped ones for the ramps and bumps, gates, supports, a cone, a box and two trees) to keep the download small. The kit has more: narrow, road and striped track sets, corners, a loop and vehicles.
 
+The `frames/*` models and the three `wheel-*` models are not shown at the moment: frames and wheels are drawn in code (`src/vehicle/art`). They are kept so they can be switched back on in the parts catalogue.
+
 Models you make yourself go in this folder too. See "Adding a model" in `docs/ARCHITECTURE.md`.

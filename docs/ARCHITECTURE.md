@@ -213,6 +213,16 @@ const visual = ctx.assets.visual(
 
 You get a group immediately with the code-drawn shape in it. When the model arrives it replaces the shape, centred, turned and scaled to `size`. Colliders are always built from your own numbers, never from the model. Use `disposeObject` from `src/core/assets.ts` to clean up; it knows not to free geometry that copies of a model share.
 
+### How the vehicle parts are drawn
+
+Frames, wheels, side planks, springs and wheel stubs are modelled in code in `src/vehicle/art/`, one short function per part, at real size in metres around the part's own centre:
+
+- `sketch.ts` is the modelling kit: chamfered boxes, turned shapes, tubes, cushions, lofted hulls, block lettering, and the materials (`wood`, `metal`, `glaze`, `cloth`...). `frames.ts`, `wheels.ts` and `planks.ts` use it.
+- `surface.ts` is the one material they all share. Roughness, gloss and wood grain come from vertex attributes, so a part is always one mesh and one draw call. Shiny things mirror the hemisphere light's sky and ground colours, so they follow the weather.
+- Each drawing is made once and its geometry shared between copies. `tests/art.test.ts` checks that every part is drawn, fits its physics box and stays under 5,000 triangles.
+
+A `model` in the catalogue replaces the drawing. The models that used to stand in for some frames and the toy wheels are still in `public/models`; name one in the catalogue to bring it back.
+
 ### Adding a model
 
 1. Export a binary glTF (`.glb`) with textures embedded. Keep it small: a few hundred triangles and well under 100 KB is typical here.
