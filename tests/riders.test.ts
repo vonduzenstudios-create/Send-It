@@ -5,6 +5,8 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CHARACTERS, characterFor, riderOf } from '../src/riders';
+import { sculptRider } from '../src/riders/cast';
+import { sculpt } from '../src/riders/people';
 import { ROSTER } from '../src/riders/roster';
 import { findMount } from '../src/riders/mount';
 import { RiderMotion } from '../src/riders/motion';
@@ -120,6 +122,43 @@ describe('finding a perch', () => {
     expect(mount.hips.y).toBeLessThan(0);
     expect(mount.grips[0].y).toBeCloseTo(0.26, 2);
     expect(mount.feet).not.toBeNull();
+  });
+});
+
+describe('the sculpted cast', () => {
+  it.each(ROSTER.map((c) => [c.id, c] as const))('%s can be posed, stands on the ground and holds on', (_id, character) => {
+    const rider = sculptRider(character)!;
+    expect(rider).not.toBeNull();
+    const mesh = rider.rig.model.getObjectByName('person') as THREE.SkinnedMesh;
+    const { position, skinWeight } = mesh.geometry.attributes as Record<string, THREE.BufferAttribute>;
+    // Light enough for phones, and every corner fully held by its bones.
+    expect(position!.count / 3).toBeLessThan(6000);
+    for (let i = 0; i < skinWeight!.count; i += 7) {
+      const total = skinWeight!.getX(i) + skinWeight!.getY(i) + skinWeight!.getZ(i) + skinWeight!.getW(i);
+      expect(total).toBeCloseTo(1, 4);
+    }
+    rider.rig.model.updateMatrixWorld(true);
+    let lowest = Infinity;
+    const p = new THREE.Vector3();
+    for (let i = 0; i < position!.count; i++) lowest = Math.min(lowest, mesh.getVertexPosition(i, p).applyMatrix4(mesh.matrixWorld).y / rider.scale);
+    expect(Math.abs(lowest)).toBeLessThan(0.05);
+
+    const vehicle = vehicleOf([[0.9, 0.1, 2], [0, 0, 0]]);
+    vehicle.position.set(0, 0, 0);
+    vehicle.children[0]!.position.set(0, 0, 0);
+    vehicle.children[0]!.rotation.set(0, 0, 0);
+    const mount = findMount(vehicle, rider.size);
+    rider.sit(mount);
+    for (let i = 0; i < 30; i++) rider.update(DT, { ...sample(0), position: { x: 0, y: 0, z: 0 } });
+    for (const arm of rider.rig.arms) {
+      const hand = new THREE.Vector3().setFromMatrixPosition(arm.end!.matrixWorld);
+      expect(hand.distanceTo(mount.grips[arm.side < 0 ? 0 : 1])).toBeLessThan(0.08);
+    }
+  });
+
+  it('has no look for an unknown id', () => {
+    expect(sculpt('lawn-chair')).toBeNull();
+    expect(sculpt('constructor')).toBeNull();
   });
 });
 

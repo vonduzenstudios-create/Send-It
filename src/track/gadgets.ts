@@ -10,6 +10,9 @@
  * Pushes are given as a change of speed in m/s and scaled by each body's
  * mass, so a fridge and a cardboard box get the same kick. Every hit is
  * reported as `gadget:trigger` on the event bus.
+ *
+ * What the toys look like is drawn in gadget-art.ts, which is also where a
+ * drawn part is swapped for a model.
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
@@ -17,6 +20,7 @@ import type { BodyTag, GameContext, Vec3, Vehicle } from '../core/contracts';
 import type { Unsubscribe } from '../core/events';
 import { createRng } from '../core/rng';
 import type { Fx } from './fx';
+import * as art from './gadget-art';
 import type { CrossingType, GadgetType, Placement } from './layout';
 import { pets } from './critters';
 import { roadwork } from './construction';
@@ -206,6 +210,12 @@ export function createBase(env: GadgetEnv, placement: Placement) {
       parent.add(mesh);
       return mesh;
     },
+    /** Put a part from gadget-art.ts into the scene. */
+    show<O extends THREE.Object3D>(object: O, x = 0, y = 0, z = 0, parent: THREE.Object3D = group): O {
+      object.position.set(x, y, z);
+      parent.add(object);
+      return object;
+    },
     box(w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0, parent: THREE.Object3D = group): THREE.Mesh {
       return this.mesh(new THREE.BoxGeometry(w, h, d), env.mat(color), x, y, z, parent);
     },
@@ -243,16 +253,18 @@ function entering(): (vehicle: Vehicle, inside: boolean) => boolean {
   };
 }
 
-/** A ">" arrow lying on the surface, pointing down the track. */
-function chevron(b: Base, width: number, color: number, parent: THREE.Object3D, z: number): THREE.Group {
-  const arrow = new THREE.Group();
-  for (const side of [-1, 1]) {
-    const bar = b.box(width * 0.56, 0.05, 0.45, color, (side * width) / 4, 0, 0, arrow);
-    bar.rotation.y = side * 0.6;
-  }
-  arrow.position.set(0, 0.07, z);
-  parent.add(arrow);
+/** A glowing arrow lying on the surface, pointing down the track. */
+function chevron(b: Base, width: number, parent: THREE.Object3D, z: number): THREE.Group {
+  const arrow = b.show(art.arrow(b.env), 0, 0.07, z, parent);
+  arrow.scale.set(width, 1, width * 0.55);
   return arrow;
+}
+
+/** Slide an arrow to `t` (0 to 1) of the way from `from` to `to`, growing in and shrinking away at the ends. */
+function slide(arrow: THREE.Group, width: number, from: number, to: number, t: number): void {
+  const size = art.swell(t);
+  arrow.position.z = from + (to - from) * t;
+  arrow.scale.set(width * size, 1, width * 0.55 * size);
 }
 
 // ---------------------------------------------------------------- the toys
@@ -265,8 +277,11 @@ const booster: Builder = (b) => {
   const pad = new THREE.Group();
   pad.position.x = x;
   b.group.add(pad);
-  b.box(width, 0.06, 4, 0xffd23f, 0, 0.03, 2, pad).material = b.env.mat(0xffd23f, 0x7a5200);
-  const arrows = [0, 1, 2].map((i) => chevron(b, width * 0.7, 0xff6b1a, pad, 0.7 + i * 1.3));
+  const length = b.placement.length;
+  b.show(art.boosterPad(b.env, width, length), 0, 0, 0, pad);
+  const lights = b.show(art.boosterLights(b.env, width, length), 0, 0, 0, pad);
+  const arrowWidth = 3.6;
+  const arrows = [0, 1, 2].map(() => chevron(b, arrowWidth, pad, 0));
   const enter = entering();
   let time = 0;
   return {
@@ -281,7 +296,9 @@ const booster: Builder = (b) => {
     },
     update(dt) {
       time += dt;
-      arrows.forEach((arrow, i) => (arrow.position.z = 0.5 + ((time * 2.5 + i * 1.1) % 3.3)));
+      arrows.forEach((arrow, i) => slide(arrow, arrowWidth, 0.7, length - 0.6, (time * 0.9 + i / arrows.length) % 1));
+      // The jets flicker.
+      lights.scale.y = 1 + 0.12 * Math.sin(time * 40);
     },
   };
 };
@@ -302,7 +319,7 @@ const ramp: Builder = (b) => {
   // The model's surface starts 8% up its box and ends 97.5% up it.
   const boxHeight = height * 1.12;
   const visual = b.env.ctx.assets.visual(
-    'kenney-toy-car-kit/track-wide-straight-hill-beginning',
+    art.GADGET_MODELS.rampPiece,
     () => {
       const points: Array<[number, number]> = [];
       for (let i = 0; i <= 8; i++) points.push([(i / 8) * length, curve(i / 8) - boxHeight * 0.42]);
@@ -313,9 +330,9 @@ const ramp: Builder = (b) => {
   );
   visual.position.set(x, boxHeight * 0.42, length / 2);
   b.group.add(visual);
-  for (const side of [-1, 1]) b.box(0.3, 0.3, 0.3, 0x3c6ee0, x + (side * width) / 2, height - 0.2, length - 0.3);
-  const arrows = [0, 1].map((i) => chevron(b, Math.min(width, 6) * 0.6, 0xffffff, b.group, -3 + i * 1.4));
-  for (const arrow of arrows) arrow.position.x = x;
+  const flags = [-1, 1].map((side) => b.show(art.rampFlag(b.env), x + side * (width / 2 + 0.28), height - 0.1, length - 0.3));
+  const arrows = [0, 1].map(() => chevron(b, 3.6, b.group, 0));
+  let time = 0;
 
   const enter = entering();
   return {
@@ -328,6 +345,11 @@ const ramp: Builder = (b) => {
         if (speed > -2) kick(vehicle, b.dir(0, 0, Math.max(b.ease(vehicle, T.assist), T.minSpeed - speed)));
         b.emit(vehicle.position());
       }
+    },
+    update(dt) {
+      time += dt;
+      arrows.forEach((arrow, i) => slide(arrow, 3.6, -3.2, -0.6, (time * 0.7 + i / arrows.length) % 1));
+      flags.forEach((flag, i) => (flag.rotation.y = 0.25 * Math.sin(time * 5 + i * 2)));
     },
   };
 };
@@ -344,7 +366,7 @@ const bump: Builder = (b) => {
   // The model's surface starts 12% up its box and peaks 75% up it.
   const boxHeight = height * 1.6;
   const visual = b.env.ctx.assets.visual(
-    'kenney-toy-car-kit/track-wide-straight-bump-up',
+    art.GADGET_MODELS.bumpPiece,
     () => {
       const points: Array<[number, number]> = [];
       for (let i = 0; i <= 12; i++) points.push([(i / 12) * length - length / 2, curve(i / 12) - boxHeight * 0.375]);
@@ -355,6 +377,7 @@ const bump: Builder = (b) => {
   );
   visual.position.set(0, boxHeight * 0.375, length / 2);
   b.group.add(visual);
+  for (const side of [-1, 1]) b.show(art.bumpSign(b.env), side * (width / 2 + 0.28), 0, 0.2);
   const enter = entering();
   return {
     fixedUpdate(_dt, vehicles) {
@@ -377,16 +400,13 @@ const dynamite: Builder = (b) => {
   const pile = new THREE.Group();
   pile.position.set(x, 0, 2);
   b.group.add(pile);
-  b.box(1.5, 0.8, 1.1, 0xb5651d, 0, 0.4, 0, pile);
-  b.box(1.54, 0.25, 1.14, 0xffd23f, 0, 0.45, 0, pile);
+  b.show(art.dynamiteCrate(b.env), 0, 0, 0, pile);
   for (let i = 0; i < 7; i++) {
-    const stick = b.mesh(new THREE.CylinderGeometry(0.13, 0.13, 1.1, 6), b.env.mat(0xd62828), b.rng.range(-1.6, 1.6), 0.14 + (i % 3) * 0.2, b.rng.range(-0.9, 0.9), pile);
+    const stick = b.show(art.dynamiteStick(b.env), b.rng.range(-1.6, 1.6), 0.14 + (i % 3) * 0.2, b.rng.range(-0.9, 0.9), pile);
     stick.rotation.set(0, b.rng.range(0, Math.PI), Math.PI / 2);
   }
-  for (let i = 0; i < 3; i++) {
-    b.mesh(new THREE.CylinderGeometry(0.13, 0.13, 1, 6), b.env.mat(0xd62828), -0.3 + i * 0.3, 1.3, 0, pile);
-    b.box(0.04, 0.3, 0.04, 0x222222, -0.3 + i * 0.3, 1.9, 0, pile);
-  }
+  const fuse = b.show(art.spark(b.env), art.FUSE_TIP.x, art.FUSE_TIP.y, art.FUSE_TIP.z, pile);
+  let time = 0;
   let spent = false;
   return {
     fixedUpdate(_dt, vehicles) {
@@ -406,6 +426,12 @@ const dynamite: Builder = (b) => {
         return;
       }
     },
+    update(dt) {
+      if (spent) return;
+      time += dt;
+      fuse.rotation.set(time * 9, time * 13, 0);
+      fuse.scale.setScalar(1 + 0.35 * Math.sin(time * 31) + 0.2 * Math.sin(time * 47));
+    },
   };
 };
 
@@ -422,13 +448,12 @@ const conveyor: Builder = (b) => {
   const belt = new THREE.Group();
   belt.position.x = x;
   b.group.add(belt);
-  b.box(width, 0.08, length, 0x2f3542, 0, 0.04, length / 2, belt);
-  for (const side of [-1, 1]) b.box(0.3, 0.3, length + 0.6, 0xe84545, (side * (width + 0.3)) / 2, 0.15, length / 2, belt);
-  for (const z of [0, length]) {
-    const roller = b.mesh(new THREE.CylinderGeometry(0.25, 0.25, width, 8), b.env.mat(0x9aa5b1), 0, 0, z, belt);
-    roller.rotation.z = Math.PI / 2;
-  }
-  const stripes = Array.from({ length: 9 }, (_, i) => chevron(b, width * 0.8, 0xf9f871, belt, i * 2));
+  b.show(art.conveyorFrame(b.env, width, length), 0, 0, 0, belt);
+  const ribs = b.show(art.conveyorRibs(b.env, width, length), 0, 0, 0, belt);
+  const lamps = b.show(art.conveyorLights(b.env, width, length), 0, 0, 0, belt);
+  const arrowWidth = width * 0.62;
+  const arrows = Array.from({ length: 8 }, () => chevron(b, arrowWidth, belt, 0));
+  for (const arrow of arrows) arrow.position.y = 0.1;
   const enter = entering();
   const across = new THREE.Vector3();
   let travel = 0;
@@ -452,7 +477,11 @@ const conveyor: Builder = (b) => {
     },
     update(dt) {
       travel += dt * 12;
-      stripes.forEach((stripe, i) => (stripe.position.z = 0.4 + ((travel + i * 2) % (length - 0.8))));
+      const span = length - 1.6;
+      arrows.forEach((arrow, i) => slide(arrow, arrowWidth, 0.8, length - 0.8, (travel / span + i / arrows.length) % 1));
+      ribs.position.z = travel % art.CONVEYOR_RIB_STEP;
+      // Slower than the belt, so the eye can follow them.
+      lamps.position.z = Math.floor((travel * 0.5) / 0.6) % 3 * (art.CONVEYOR_LAMP_STEP / 3);
     },
   };
 };
@@ -466,9 +495,10 @@ const trampoline: Builder = (b) => {
   const bed = new THREE.Group();
   bed.position.set(x, 0, length / 2);
   b.group.add(bed);
-  b.box(width, 0.12, length, 0x2f6fde, 0, 0.06, 0, bed);
-  const sheet = b.box(width - 1, 0.1, length - 1, 0x1b1b2f, 0, 0.11, 0, bed);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(0.5, 0.2, 0.5, 0xffd23f, (sx * (width - 0.5)) / 2, 0.1, (sz * (length - 0.5)) / 2, bed);
+  b.show(art.trampolineFrame(b.env, width, length), 0, 0, 0, bed);
+  const sheet = b.show(art.trampolineSheet(b.env, width, length), 0, 0.1, 0, bed);
+  sheet.scale.y = 0.02;
+  const star = b.show(art.trampolineStar(b.env), 0, 0.13, 0, bed);
   const enter = entering();
   let wobble = 0;
   return {
@@ -486,7 +516,11 @@ const trampoline: Builder = (b) => {
     },
     update(dt) {
       wobble = Math.max(0, wobble - dt * 1.8);
-      sheet.position.y = 0.11 + Math.sin(wobble * 18) * wobble * 0.35;
+      const swing = Math.sin(wobble * 18) * wobble * 0.5;
+      // The sheet itself can only be stretched up (turned inside out it would show its back); on the way down it just sinks a little.
+      sheet.scale.y = Math.max(0.02, swing);
+      sheet.position.y = 0.1 + Math.max(-0.06, Math.min(0, swing));
+      star.position.y = sheet.position.y + sheet.scale.y + 0.01;
     },
   };
 };
@@ -502,27 +536,23 @@ const fan: Builder = (b) => {
     tower.position.set(side * (hw + 2.4), 0, 0.5);
     tower.rotation.y = -side * 0.55;
     b.group.add(tower);
-    b.box(0.7, 3, 0.7, 0x57606f, 0, 1.5, 0, tower);
-    const cage = b.mesh(new THREE.TorusGeometry(2.6, 0.22, 5, 10), b.env.mat(0xe84545), 0, 4.2, 0.2, tower);
-    cage.name = 'cage';
-    const rotor = new THREE.Group();
-    rotor.position.set(0, 4.2, 0.2);
-    for (let i = 0; i < 4; i++) {
-      const blade = b.box(0.9, 2.3, 0.08, 0xf1f2f6, 0, 1.2, 0, rotor);
-      blade.position.set(Math.sin((i * Math.PI) / 2) * 1.2, Math.cos((i * Math.PI) / 2) * 1.2, 0);
-      blade.rotation.set(0, 0.35, (-i * Math.PI) / 2);
+    b.show(art.fanTower(b.env), 0, 0, 0, tower);
+    // On the raised track there is no ground to stand on: a bracket off the side of the road holds it up.
+    if (b.env.raised) {
+      b.box(3.4, 0.25, 0.7, 0x2f62e0, side * (hw + 1.4), -0.2, 0.5);
+      b.box(2.6, 0.22, 0.4, 0x2f62e0, side * (hw + 1.3), -0.75, 0.5).rotation.z = side * 0.45;
     }
-    b.mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.5, 8), b.env.mat(0x2f3542), 0, 0, 0, rotor).rotation.x = Math.PI / 2;
-    tower.add(rotor);
+    const rotor = b.show(art.fanRotor(b.env), art.FAN_HUB.x, art.FAN_HUB.y, art.FAN_HUB.z, tower);
     rotors.push(rotor);
   }
-  for (let z = 5, i = 0; z < length; z += 6, i++) {
+  const hoops: THREE.Object3D[] = [];
+  for (let z = 5; z < length; z += 6) {
     // Each hoop sits on the real surface, so the tunnel follows a curve in the track.
     const at = b.local({ x: 0, y: b.env.profile.heightAt(b.placement.z + z), z: b.placement.z + z }, new THREE.Vector3());
-    b.mesh(new THREE.TorusGeometry(hw + 1.2, 0.3, 5, 14), b.env.mat(i % 2 ? 0xf1f2f6 : 0x3fa7d6), 0, at.y + 0.8, at.z);
+    hoops.push(b.show(art.fanHoop(b.env, hw + 1.2), 0, at.y + 0.8, at.z));
   }
   const streaks = Array.from({ length: 10 }, () => {
-    const streak = b.box(0.07, 0.07, 2.2, 0xffffff, b.rng.range(-hw + 0.5, hw - 0.5), b.rng.range(0.6, 4.5), 0);
+    const streak = b.show(art.fanSwirl(b.env), b.rng.range(-hw + 0.5, hw - 0.5), b.rng.range(0.6, 4.5), 0);
     streak.userData.offset = b.rng.range(0, length);
     return streak;
   });
@@ -540,7 +570,12 @@ const fan: Builder = (b) => {
     update(dt) {
       time += dt;
       for (const rotor of rotors) rotor.rotation.z -= dt * 14;
-      for (const streak of streaks) streak.position.z = (streak.userData.offset + time * 30) % length;
+      hoops.forEach((hoop, i) => (hoop.rotation.z = time * (i % 2 ? -0.5 : 0.5)));
+      for (const streak of streaks) {
+        const t = ((streak.userData.offset + time * 30) % length) / length;
+        streak.position.z = t * length;
+        streak.scale.setScalar(art.swell(t));
+      }
     },
   };
 };
@@ -569,23 +604,16 @@ const cannon: Builder = (b) => {
   /** Height of the middle of the pipe at `z`. */
   const axisY = (z: number): number => R + ((z - mouthZ) / cos) * sin;
 
-  const iron = b.own(new THREE.MeshStandardMaterial({ color: 0x3d4451, flatShading: true, side: THREE.DoubleSide }));
   const barrel = new THREE.Group();
   barrel.position.set(x, axisY(mouthZ) + (sin * T.length) / 2, mouthZ + (cos * T.length) / 2);
   barrel.rotation.x = Math.PI / 2 - T.elevation;
   b.group.add(barrel);
   // In the barrel's space +y runs from the mouth to the muzzle.
-  b.mesh(new THREE.CylinderGeometry(R, R, T.length, 12, 1, true), iron, 0, 0, 0, barrel);
-  b.mesh(new THREE.CylinderGeometry(R, R + 0.7, 1.2, 12, 1, true), iron, 0, -T.length / 2 - 0.6, 0, barrel);
-  for (const [y, r, color] of [[T.length / 2, R + 0.05, 0xffd23f], [0, R + 0.05, 0x57606f], [-T.length / 2, R + 0.05, 0x57606f], [-T.length / 2 - 1.2, R + 0.75, 0xffd23f]] as const) {
-    b.mesh(new THREE.TorusGeometry(r, 0.22, 5, 12), b.env.mat(color), 0, y, 0, barrel).rotation.x = Math.PI / 2;
-  }
-  // Trestles under the raised end, and arrows on the ground leading into the mouth.
-  for (const z of [mouthZ + T.length * 0.45, mouthZ + T.length * 0.9]) {
-    const h = axisY(z) - R;
-    if (h > 0.1) b.box(R * 1.6, h, 0.5, 0x8d5524, x, h / 2, z);
-  }
-  const arrows = [0, 1].map((i) => chevron(b, T.mouth * 2, 0xffd23f, b.group, i * 1.3));
+  b.show(art.cannonBarrel(b.env, R, T.length), 0, 0, 0, barrel);
+  const lights = b.show(art.cannonLights(b.env, R, T.length), 0, 0, 0, barrel);
+  b.show(art.cannonCarriage(b.env, R, T.length, (z) => axisY(mouthZ + z) - R), x, 0, mouthZ);
+  // Arrows on the ground leading into the mouth.
+  const arrows = [0, 1].map(() => chevron(b, T.mouth * 2, b.group, 0));
   for (const arrow of arrows) arrow.position.x = x;
 
   const loaded = new Map<Vehicle, number>();
@@ -654,7 +682,8 @@ const cannon: Builder = (b) => {
       time += dt;
       recoil = Math.max(0, recoil - dt * 2.5);
       barrel.scale.setScalar(1 + Math.sin(recoil * Math.PI) * 0.1);
-      arrows.forEach((arrow, i) => (arrow.position.z = (time * 2 + i * 1.3) % 2.6));
+      arrows.forEach((arrow, i) => slide(arrow, T.mouth * 2, -0.6, 1.9, (time * 0.8 + i / arrows.length) % 1));
+      lights.visible = time % 0.5 < 0.36;
     },
   };
 };
@@ -671,12 +700,17 @@ const geyser: Builder = (b) => {
   vent.position.set(x, 0, ventZ);
   b.group.add(vent);
   for (let i = 0; i < 7; i++) {
-    const rock = b.mesh(new THREE.IcosahedronGeometry(b.rng.range(0.45, 0.8), 0), b.env.mat(0x8d99ae), Math.cos(i * 0.9) * 2.1, 0.15, Math.sin(i * 0.9) * 2.1, vent);
-    rock.rotation.set(i, i * 2, 0);
+    const rock = b.show(art.geyserRock(b.env), Math.cos(i * 0.9) * 2.15, 0.12, Math.sin(i * 0.9) * 2.15, vent);
+    rock.scale.setScalar(b.rng.range(0.45, 0.8) * 0.72);
+    rock.rotation.set(0, i * 2, 0);
   }
-  b.mesh(new THREE.CylinderGeometry(1.8, 1.8, 0.1, 8), b.env.mat(0x48cae4), 0, 0.06, 0, vent);
-  const column = b.mesh(new THREE.CylinderGeometry(0.9, 1.5, 1, 7), b.env.mat(0xcaf0f8, 0x23606e), 0, 0, 0, vent);
-  column.visible = false;
+  b.show(art.geyserPool(b.env), 0, 0, 0, vent);
+  const column = b.show(art.geyserColumn(b.env), 0, 0, 0, vent);
+  const crown = b.show(art.geyserCrown(b.env), 0, 0, 0, vent);
+  column.visible = crown.visible = false;
+  // It simmers while it waits.
+  const bubbles = Array.from({ length: 5 }, (_, i) => b.show(art.bubble(b.env), Math.cos(i * 2.4) * (0.35 + i * 0.2), 0.2, Math.sin(i * 2.4) * (0.35 + i * 0.2), vent));
+  let time = 0;
   let erupting = 0;
   let cooldown = 0;
   let spray = 0;
@@ -711,11 +745,21 @@ const geyser: Builder = (b) => {
       }
     },
     update(dt) {
-      column.visible = erupting > 0;
+      time += dt;
+      column.visible = crown.visible = erupting > 0;
+      bubbles.forEach((bubble, i) => {
+        // Swell, rise and pop.
+        const t = (time * 0.8 + i * 0.37) % 1;
+        bubble.position.y = 0.1 + t * 0.22;
+        bubble.scale.setScalar(0.3 + t * 1.1);
+      });
       if (erupting <= 0) return;
       const rise = Math.min(1, (T.duration - erupting) * 5) * Math.min(1, erupting * 4);
       column.scale.set(1, 18 * rise + 0.01, 1);
-      column.position.y = (18 * rise) / 2;
+      column.rotation.y = time * 9;
+      crown.position.y = 18 * rise;
+      crown.rotation.y = -time * 5;
+      crown.scale.setScalar(0.2 + rise * (0.9 + 0.12 * Math.sin(time * 30)));
       spray -= dt;
       if (spray <= 0) {
         spray = 0.07;
@@ -737,7 +781,7 @@ const bumper: Builder = (b) => {
   const count = b.rng.chance(0.3) ? 2 : 1;
   const first = b.rng.range(-1, 1) * (hw - 1.3);
   let clock = 0;
-  const caps: Array<{ cap: THREE.Mesh; pulse: number }> = [];
+  const caps: Array<{ cap: THREE.Object3D; lights: THREE.Object3D; pulse: number }> = [];
   for (let i = 0; i < count; i++) {
     const z = b.placement.z + 1.5 + i * 2.6;
     // A second post stands off to one side of the first, leaving the rest of the track open.
@@ -747,9 +791,8 @@ const bumper: Builder = (b) => {
       RAPIER.ColliderDesc.cylinder(1, 1.5).setTranslation(at.x, at.y + 1, at.z).setSensor(true),
       b.body,
     );
-    b.mesh(new THREE.CylinderGeometry(0.8, 0.9, 1.1, 10), b.env.mat(0xf1f2f6), at.x, at.y + 0.55, at.z);
-    b.mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.2, 10), b.env.mat(0xffd23f, 0x6b5200), at.x, at.y + 0.7, at.z);
-    const entry = { cap: b.mesh(new THREE.CylinderGeometry(0.6, 1.05, 0.45, 10), b.env.mat(0xe84545), at.x, at.y + 1.32, at.z), pulse: 0 };
+    b.show(art.bumperBody(b.env), at.x, at.y, at.z);
+    const entry = { cap: b.show(art.bumperCap(b.env), at.x, at.y + 1.06, at.z), lights: b.show(art.bumperLights(b.env), at.x, at.y, at.z), pulse: 0 };
     caps.push(entry);
     let lastHit = -1;
     b.offs.push(
@@ -768,14 +811,20 @@ const bumper: Builder = (b) => {
       }),
     );
   }
+  let time = 0;
   return {
     fixedUpdate(dt) {
       clock += dt;
     },
     update(dt) {
+      time += dt;
       for (const entry of caps) {
         entry.pulse = Math.max(0, entry.pulse - dt * 4);
         entry.cap.scale.setScalar(1 + entry.pulse * 0.5);
+        entry.cap.rotation.y = time * 0.8;
+        // Lamps chase round the brim, and strobe when it has just hit something.
+        entry.lights.rotation.y = -Math.floor(time * 6) * (Math.PI / 10);
+        entry.lights.visible = entry.pulse <= 0 || Math.floor(time * 24) % 2 === 0;
       }
     },
   };
@@ -795,11 +844,7 @@ const log: Builder = (b) => {
   wood.position.set(at.x, at.y + shape.height * 0.55, at.z);
   wood.rotation.y = shape.yaw;
   b.group.add(wood);
-  const lie = (mesh: THREE.Mesh): THREE.Mesh => ((mesh.rotation.z = Math.PI / 2), mesh);
-  lie(b.mesh(new THREE.CylinderGeometry(radius, radius * 1.08, shape.length, 7), b.env.mat(0x7a4a24), 0, 0, 0, wood));
-  for (const end of [-1, 1]) lie(b.mesh(new THREE.CylinderGeometry(radius * 0.92, radius * 0.92, 0.04, 7), b.env.mat(0xd9a066), (end * shape.length) / 2, 0, 0, wood));
-  // A broken-off branch stub, for character.
-  b.mesh(new THREE.CylinderGeometry(radius * 0.3, radius * 0.22, 0.45, 5), b.env.mat(0x6b3f1d), shape.length * 0.2, radius * 0.9, 0, wood);
+  wood.add(art.log(b.env, shape.length, radius));
   const enter = entering();
   return {
     fixedUpdate(_dt, vehicles) {
@@ -823,13 +868,44 @@ const slick: Builder = (b) => {
   const length = b.placement.length;
   const width = b.env.halfWidth * 2;
   const ice = b.rng.chance(0.5);
-  const glossy = b.own(new THREE.MeshStandardMaterial({ color: ice ? 0xbfe9ff : 0x1d1a2b, flatShading: true, roughness: 0.15, metalness: ice ? 0.1 : 0.6 }));
-  b.mesh(new THREE.BoxGeometry(width - 0.6, 0.05, length), glossy, 0, 0.03, length / 2);
+  // Drawn from its own stream: the gadget's decides how hard it spins a vehicle.
+  const wobbles = createRng(b.placement.seed).fork('spill');
+  const glossy = b.own(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: ice ? 0.12 : 0.18, metalness: ice ? 0.05 : 0.35 }));
+  const wobble = Array.from({ length: 34 }, () => wobbles.next());
+  const flat: Array<[THREE.BufferGeometry, number]> = [[art.spill(art.spillOutline(width - 0.5, length, (i) => wobble[i]!), 0.03, 0.01), ice ? 0x9fdcf7 : 0x1b1730]];
+  if (ice) flat.push([art.spill(art.spillOutline(width - 1.5, length - 1, (i) => wobble[33 - i]!).map(([sx, sz]) => [sx, sz + 0.5]), 0.015, 0.04), 0xc9efff]);
   for (let i = 0; i < 9; i++) {
-    const blob = b.mesh(new THREE.CylinderGeometry(1, 1, 0.03, ice ? 5 : 8), b.env.mat(ice ? 0xffffff : 0x3a2f5b), b.rng.range(-width / 2 + 1.4, width / 2 - 1.4), 0.065, b.rng.range(1.5, length - 1.5));
-    blob.scale.set(b.rng.range(0.5, 1.2), 1, b.rng.range(0.5, 1.4));
-    blob.rotation.y = b.rng.range(0, 3);
+    const px = b.rng.range(-width / 2 + 1.4, width / 2 - 1.4);
+    const pz = b.rng.range(1.5, length - 1.5);
+    const sx = b.rng.range(0.5, 1.2);
+    const sz = b.rng.range(0.5, 1.4);
+    const turn = b.rng.range(0, 3);
+    // Oil: rainbow rings. Ice: frosty patches, some with a crack across.
+    const colors = ice ? [0xffffff, 0xe2f7ff] : [0x5b2a8c, 0xc23a8a, 0xf0a03a, 0x2bb3a3, 0x2450a8, 0x1b1730];
+    colors.forEach((color, k) => {
+      const size = 1.4 * (1 - k / (ice ? 3 : colors.length + 0.6));
+      flat.push([art.spill(art.spillBlob(px, pz, sx * size, sz * size, turn, ice ? 9 : 14), 0.008, 0.055 + i * 0.003 + k * 0.009), color]);
+    });
+    if (ice && i % 2) for (const bend of [0.35, -0.5, 2.2]) flat.push([new THREE.BoxGeometry(0.05, 0.012, sz * 1.9).translate(0, 0, sz * 0.95).rotateY(turn + bend).translate(px, 0.11, pz), 0x5fb4dc]);
   }
+  // Lifted just clear of the road where it crowns between the two ends, or tarmac shows through the middle.
+  let crown = 0;
+  for (let z = 0; z <= length; z++) crown = Math.max(crown, b.local({ x: 0, y: b.env.profile.heightAt(b.placement.z + z), z: b.placement.z + z }, scratch).y);
+  const spill = b.mesh(art.paintedSpill(flat), glossy, 0, crown);
+  spill.userData.noShadow = true;
+  spill.receiveShadow = true;
+  // Whoever is to blame sits up on the side rails, out of the way.
+  const railY = b.env.raised ? 0.55 : 0.3;
+  const side = wobbles.chance() ? 1 : -1;
+  const birds: THREE.Object3D[] = [];
+  if (ice) {
+    for (const [z, at] of [[2, side], [3.1, side], [length - 3, -side]] as const) {
+      const bird = b.show(art.penguin(b.env), at * (width / 2 + 0.3), railY, z);
+      bird.rotation.y = at > 0 ? Math.PI : 0;
+      birds.push(bird);
+    }
+  } else b.show(art.oilDrum(b.env), side * (width / 2 + 0.3), railY, 2.4).rotation.y = side > 0 ? Math.PI : 0;
+  let time = 0;
   const enter = entering();
   const glide = new THREE.Vector3();
   return {
@@ -847,6 +923,14 @@ const slick: Builder = (b) => {
         glide.set(v.x, v.y, v.z);
         if (glide.lengthSq() > 0.25) kick(vehicle, glide.normalize().multiplyScalar(T.glide * dt));
       }
+    },
+    update(dt) {
+      time += dt;
+      // The penguins waddle on the spot.
+      birds.forEach((bird, i) => {
+        bird.rotation.x = 0.16 * Math.sin(time * 6 + i * 1.9);
+        bird.position.y = railY + 0.06 * Math.abs(Math.sin(time * 6 + i * 1.9));
+      });
     },
   };
 };
@@ -871,18 +955,16 @@ const slingshot: Builder = (b) => {
   const bandZ = 1;
   const postTop = 2.3;
   for (const side of [-1, 1]) {
-    const post = b.mesh(new THREE.CylinderGeometry(0.2, 0.32, postTop, 7), b.env.mat(0x8d5524), x + side * half, postTop / 2, bandZ);
-    post.rotation.z = -side * 0.12;
-    b.mesh(new THREE.IcosahedronGeometry(0.34, 0), b.env.mat(0xffd23f), x + side * (half + 0.14), postTop + 0.1, bandZ);
+    b.show(art.slingshotPost(b.env, postTop + 0.1, bandY), x + side * half, 0, bandZ).rotation.z = -side * 0.12;
   }
-  const rubber = b.env.mat(0xe84545);
+  const rubber = b.env.mat(0xe8333a);
   // Each half of the band runs from its post to its own end; they meet in the pouch until the band snaps.
   const bands = [-1, 1].map((side) => ({
     side,
     mesh: b.mesh(new THREE.BoxGeometry(0.16, 0.3, 1), rubber),
     end: new THREE.Vector3(x, bandY, bandZ),
   }));
-  const pouch = b.mesh(new THREE.BoxGeometry(0.7, 0.5, 0.25), b.env.mat(0x5a3a22));
+  const pouch = b.show(art.slingshotPouch(b.env));
   const rest = new THREE.Vector3(x, bandY, bandZ);
   const from = new THREE.Vector3();
   const span = new THREE.Vector3();
@@ -993,13 +1075,12 @@ const barrel: Builder = (b) => {
     const tank = new THREE.Group();
     tank.position.copy(at);
     b.group.add(tank);
-    b.mesh(new THREE.CylinderGeometry(0.6, 0.6, 1.3, 8), b.env.mat(i % 2 ? 0xf1f2f6 : 0xe84545), 0, 0.75, 0, tank);
-    b.mesh(new THREE.IcosahedronGeometry(0.6, 0), b.env.mat(i % 2 ? 0xf1f2f6 : 0xe84545), 0, 1.4, 0, tank);
-    b.mesh(new THREE.CylinderGeometry(0.64, 0.64, 0.25, 8), b.env.mat(0xffd23f), 0, 0.8, 0, tank);
-    b.mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.3, 6), b.env.mat(0x2f3542), 0, 2.05, 0, tank);
-    return { at, tank, time: Infinity, gone: false };
+    b.show(art.propaneTank(b.env, i % 2 === 1), 0, 0, 0, tank);
+    const lamp = b.show(art.propaneLamp(b.env), 0, 2.08, 0, tank);
+    return { at, tank, lamp, time: Infinity, gone: false };
   });
   const offset = new THREE.Vector3();
+  let time = 0;
   return {
     fixedUpdate(dt, vehicles) {
       clock += dt;
@@ -1034,6 +1115,11 @@ const barrel: Builder = (b) => {
         }
         if (!reported) b.emit({ x: where.x, y: where.y, z: where.z });
       }
+    },
+    update(dt) {
+      time += dt;
+      // The lamps blink down the row; once one tank is touched they all go frantic.
+      barrels.forEach(({ lamp }, i) => (lamp.visible = lit ? Math.floor(time * 20) % 2 === 0 : (time * 1.5 + i * 0.2) % 1 < 0.5));
     },
   };
 };

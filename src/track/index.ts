@@ -42,6 +42,7 @@ import type { SceneryPiece } from './scenery';
 import { addSurface, samples } from './solid';
 import { themeFor, themeOverride } from './themes';
 import type { TrackTheme } from './themes';
+import { warmShapes } from './warm';
 
 const HALF_WIDTH = 5;
 /** The surface is laid as short straight slabs that follow the curve of the hill. */
@@ -485,6 +486,7 @@ function createTrack(ctx: GameContext, seed: number, theme: TrackTheme): Track {
 let windSpeed = TAPE_TUNING.wind;
 
 export function createTrackModule(ctx: GameContext): TrackModule {
+  warmShapes();
   ctx.bus.on('weather:change', ({ wind }) => {
     windSpeed = TAPE_TUNING.wind * Math.sign(wind || 1) + wind;
   });

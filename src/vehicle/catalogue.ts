@@ -12,7 +12,7 @@
 import type { VisualOptions } from '../core/assets';
 import type { JunkDump, PartCatalogue, PartId, PartInfo, PartKind } from '../core/contracts';
 
-/** Optional model for a part's looks. Leave it out and the part is drawn by code (src/vehicle/draw.ts). Physics ignores it. */
+/** Optional model for a part's looks. Leave it out and the part is drawn by code (src/vehicle/art, junk-art.ts). Physics ignores it. */
 export interface PartModel {
   name: string;
   rotation?: VisualOptions['rotation'];
@@ -215,23 +215,18 @@ const wing = (id: PartId, name: string, stats: WingStats): Part<'wing', WingStat
 
 export const FRAMES: ReadonlyArray<Part<'frame', FrameStats>> = [
   frame('cardboard-box', 'Cardboard Box', { material: 'cardboard',
-    model: { name: 'frames/cardboard-box' },
     half: [0.45, 0.28, 0.6], mass: 8, friction: 0.8, restitution: 0.1, cd: 1.05,
   }),
   frame('fridge', 'Refrigerator', { material: 'metal',
-    model: { name: 'frames/fridge', rotation: [-Math.PI / 2, 0, 0] },
     half: [0.42, 0.38, 0.95], mass: 90, friction: 0.35, restitution: 0.15, cd: 0.95,
   }),
   frame('twin-bed-frame', 'Twin Bed Frame', { material: 'wood',
-    model: { name: 'frames/bed-single' },
     half: [0.52, 0.17, 1.05], mass: 45, friction: 0.7, restitution: 0.4, cd: 0.7,
   }),
   frame('bathtub', 'Bathtub', { material: 'ceramic',
-    model: { name: 'frames/bathtub', rotation: [0, Math.PI / 2, 0] },
     half: [0.4, 0.26, 0.85], mass: 120, friction: 0.25, restitution: 0.1, cd: 0.8, comY: -0.9,
   }),
   frame('pallet', 'Shipping Pallet', { material: 'wood',
-    model: { name: 'frames/pallet' },
     half: [0.5, 0.07, 0.6], mass: 28, friction: 0.7, restitution: 0.2, cd: 0.6,
   }),
   frame('shopping-cart', 'Shopping Cart', { material: 'metal',
@@ -334,15 +329,12 @@ export const WHEELS: ReadonlyArray<Part<'wheel', WheelStats>> = [
     radius: 0.23, width: 0.05, mass: 6, grip: 0.6, bounce: 0.1, roll: 0.035, squish: 0, lumps: [2, 0.12], hoop: 0.9,
   }),
   wheel('toy-wheel-small', 'Toy Wheel (Small)', { material: 'rubber',
-    model: { name: 'kenney-toy-car-kit/wheel-small' },
     radius: 0.13, width: 0.12, mass: 3, grip: 0.85, bounce: 0.25, roll: 0.03, squish: 0.01, firmness: 60000, hoop: 0.6,
   }),
   wheel('toy-wheel-medium', 'Toy Wheel (Medium)', { material: 'rubber',
-    model: { name: 'kenney-toy-car-kit/wheel-medium' },
     radius: 0.16, width: 0.16, mass: 4.5, grip: 0.9, bounce: 0.25, roll: 0.024, squish: 0.012, firmness: 55000, hoop: 0.6,
   }),
   wheel('toy-wheel-large', 'Toy Wheel (Large)', { material: 'rubber',
-    model: { name: 'kenney-toy-car-kit/wheel-large' },
     radius: 0.19, width: 0.18, mass: 6, grip: 0.95, bounce: 0.3, roll: 0.02, squish: 0.015, firmness: 50000, hoop: 0.6,
   }),
   wheel('stop-sign', 'Stop Sign', { material: 'metal',
@@ -372,10 +364,7 @@ export const JUNK: ReadonlyArray<Part<'junk', JunkStats>> = [
   junk('anvil', 'Anvil', { material: 'metal', breakAt: 18, half: [0.12, 0.11, 0.24], mass: 45, friction: 0.5, restitution: 0.05 }),
   junk('bowling-ball', 'Bowling Ball', { material: 'plastic', half: [0.11, 0.11, 0.11], shape: 'ball', mass: 7, friction: 0.3, restitution: 0.3 }),
   junk('cinder-block', 'Cinder Block', { material: 'ceramic', half: [0.1, 0.1, 0.2], mass: 14, friction: 0.9, restitution: 0.05 }),
-  junk('traffic-cone', 'Traffic Cone', { material: 'plastic',
-    model: { name: 'kenney-toy-car-kit/item-cone' },
-    half: [0.14, 0.25, 0.14], mass: 2, friction: 0.7, restitution: 0.5,
-  }),
+  junk('traffic-cone', 'Traffic Cone', { material: 'plastic', half: [0.14, 0.25, 0.14], mass: 2, friction: 0.7, restitution: 0.5 }),
   junk('microwave', 'Microwave', { material: 'metal', half: [0.24, 0.15, 0.18], mass: 13, friction: 0.5, restitution: 0.15 }),
   junk('watermelon', 'Watermelon', { material: 'soft', breakAt: 16, half: [0.14, 0.14, 0.14], shape: 'ball', mass: 8, friction: 0.5, restitution: 0.2 }),
   junk('garden-gnome', 'Garden Gnome', { material: 'ceramic', half: [0.1, 0.2, 0.1], mass: 4, friction: 0.6, restitution: 0.2 }),
