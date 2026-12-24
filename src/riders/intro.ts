@@ -29,6 +29,8 @@ import type { CameraShot, GameContext, RunInfo } from '../core/contracts';
 import { createRng } from '../core/rng';
 import type { Rng } from '../core/rng';
 import type { Rider } from './rider';
+import { fitClip, REALISTIC } from './skeleton';
+import type { Proportions } from './skeleton';
 import { aimBone, middleJoint, twistBone } from './rig';
 
 /** Seconds per shot. Change these to change the pace; the total is about 13 s. */
@@ -114,6 +116,8 @@ export interface Pose {
   look?: THREE.Vector3 | null;
   /** A slow, satisfied nod. */
   nod?: boolean;
+  /** 0..1: how scared the face looks. */
+  panic?: number;
 }
 
 /** Plays clips on a rider standing on the ground, with the pride laid on top. */
@@ -132,11 +136,9 @@ export class Actor {
   constructor(readonly rider: Rider, clips: THREE.AnimationClip[]) {
     this.rest = snapshot(rider.rig.model);
     this.mixer = new THREE.AnimationMixer(rider.rig.model);
-    for (const clip of clips) {
-      // Scale tracks never change on these rigs and would fight the model's own scale.
-      const tracks = clip.tracks.filter((track) => !track.name.endsWith('.scale'));
-      this.actions.set(clip.name, this.mixer.clipAction(new THREE.AnimationClip(clip.name, clip.duration, tracks)));
-    }
+    const model = rider.rig.model;
+    const proportions = (model.userData.proportions as Proportions | undefined) ?? REALISTIC;
+    for (const clip of clips) this.actions.set(clip.name, this.mixer.clipAction(fitClip(clip, model, proportions)));
     this.walkSpeed = this.measureWalk();
   }
 
@@ -218,6 +220,7 @@ export class Actor {
     restore(this.rest);
     rig.reset();
     this.mixer.update(dt);
+    rig.face.update(dt, { panic: pose.panic ?? 0 });
     group.matrix.identity();
     body.position.copy(feet);
     body.quaternion.setFromAxisAngle(Y, yaw);
@@ -254,7 +257,8 @@ export class Actor {
     twistBone(rig.bones.head, _d, -0.5 * this.lookPitch - 0.1 * pride + nod);
     if (pride < 0.01) return;
 
-    // Fists on hips, elbows out.
+    // Fists on hips (however wide the hips are), elbows out.
+    const hip = Math.max(shoulder * 1.2, rig.girth[0] * rider.scale * 0.95 + 0.03 * height);
     at(rig.bones.hips, _hips);
     for (const arm of rig.arms) {
       if (!arm.end) continue;
@@ -263,9 +267,11 @@ export class Actor {
       at(arm.end, _c);
       _target
         .copy(_hips)
-        .addScaledVector(_right, arm.side * shoulder * 1.2)
+        .addScaledVector(_right, arm.side * hip)
         .addScaledVector(Y, 0.035 * height)
         .addScaledVector(_fwd, -0.015 * height);
+      // Short arms cannot reach the hips with a bend in them: the waist will do.
+      _target.y = Math.max(_target.y, _a.y - 0.74 * (_a.distanceTo(_b) + _b.distanceTo(_c)));
       _target.lerp(_c, 1 - pride);
       _pole.copy(_right).multiplyScalar(arm.side).addScaledVector(_fwd, -0.7);
       middleJoint(_a, _target, _a.distanceTo(_b), _b.distanceTo(_c), _pole, _joint);
@@ -299,6 +305,8 @@ interface Wheel {
 export interface IntroHooks {
   /** Pose the rider clinging to the vehicle, as a run does. */
   cling(dt: number): void;
+  /** This rider's own line for the last beauty shot. */
+  boast?: string;
 }
 
 const shot = (position: THREE.Vector3, target: THREE.Vector3, fov: number): CameraShot => ({
@@ -471,7 +479,7 @@ export class Intro {
     const name = ORDER[this.index];
     if (!name) return;
     this.measure();
-    this.ctx.bus.emit('intro:shot', { caption: this.rng.pick(CAPTIONS[name]) });
+    this.ctx.bus.emit('intro:shot', { caption: name === 'wave' && this.hooks.boast ? this.hooks.boast : this.rng.pick(CAPTIONS[name]) });
     const { actor, side, centre, half, box } = this;
     const flank = centre.x + side * half.x;
     const walkFor = (seconds: number): number => actor.walkSpeed * seconds;
@@ -492,7 +500,7 @@ export class Intro {
         this.wheel = this.pickWheel(side, true);
         this.outward = Math.sign(this.wheel.position.x - centre.x) || side;
         const w = this.wheel.position;
-        this.onTrack(this.feet.set(w.x + this.outward * (this.wheel.halfWidth + 0.45), 0, w.z - 0.55));
+        this.onTrack(this.feet.set(w.x + this.outward * (this.wheel.halfWidth + 0.62), 0, w.z - 0.55));
         this.yaw = yawOf(w.x - this.feet.x, w.z - this.feet.z);
         this.kickAt = -1;
         actor.play('Idle', { fade: 0 });
@@ -587,7 +595,7 @@ export class Intro {
         if (kicked) actor.play('Idle', { fade: 0.4 });
         actor.pose(dt, feet, this.yaw, { pride: kicked ? 1 : 0, look: w, nod: kicked }, this.clock);
         // Low, in front of the wheel and a little outside: the wheel and the nose of the vehicle fill it.
-        _c.set(w.x - this.outward * 0.15, w.y + 0.35, w.z - 0.2);
+        _c.set(w.x + this.outward * 0.12, w.y + 0.35, w.z - 0.2);
         _b.set(this.outward * 0.55, 0, 1).normalize().multiplyScalar(this.fit(2.2, 50) * (1 - 0.08 * e)).add(_c);
         _b.y = Math.max(eye(_b.z, 0.3), w.y + 0.15);
         camera.direct?.(shot(_b, _c, 50), cut);

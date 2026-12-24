@@ -1,7 +1,10 @@
 /**
  * RIDERS AREA: somebody clinging to the vehicle for dear life.
  *
- *   characters/   the people. Drop a rigged .glb in and it joins the pool
+ *   roster.ts     who they are: names, lines, heights
+ *   people.ts     what they look like, sculpted in code on person.ts, sculpt.ts and skeleton.ts
+ *   characters/   drop a rigged <id>.glb in here to replace a sculpted character
+ *   face.ts       blinking, wide eyes and screaming
  *   rig.ts        finds the bones and bends them
  *   mount.ts      finds where to sit and what to hold on a vehicle
  *   motion.ts     how the body is thrown about by the chassis
@@ -14,7 +17,7 @@
  */
 import type { GameContext, System, Vehicle, VehicleBuild } from '../core/contracts';
 import { createRng } from '../core/rng';
-import { hasModel, loadClips, loadRider } from './cast';
+import { hasLooks, loadClips, loadRider } from './cast';
 import { Actor, Intro } from './intro';
 import { findMount, meshCount } from './mount';
 import type { Rider } from './rider';
@@ -26,8 +29,8 @@ export { RANDOM_CARD, RANDOM_RIDER, ROSTER, characterById } from './roster';
 /** Rider height in metres. A little under life size, so they fit on a bathtub. Each character has its own, near this. */
 export const RIDER_HEIGHT = 1.5;
 
-/** Every character that can ride: those in the roster whose model ships in `characters/`. */
-export const CHARACTERS: readonly string[] = ROSTER.filter((character) => hasModel(character.model))
+/** Every character that can ride: those in the roster with a look in people.ts or a model in `characters/`. */
+export const CHARACTERS: readonly string[] = ROSTER.filter((character) => hasLooks(character.id))
   .map((character) => character.id)
   .sort();
 
@@ -147,7 +150,9 @@ export function createRiders(ctx: GameContext): System {
         if (actor && !run.launched && !run.result) {
           const current = vehicle;
           const performer = rider;
-          intro = new Intro(ctx, run, actor, { cling: (step) => performer.update(step, chassisOf(current)) });
+          intro = new Intro(ctx, run, actor, {
+            boast: characterById(riderOf(current.build))?.boast,
+            cling: (step) => performer.update(step, chassisOf(current)) });
           intro.start();
         }
       }
