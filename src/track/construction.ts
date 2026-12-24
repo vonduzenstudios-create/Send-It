@@ -15,9 +15,11 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import type { Base, Builder, GadgetEnv } from './gadgets';
-import { PROP_MODELS, at, bitSpec, coneSpec, lathe, look, painted, scatter, stage, type Stage } from './obstacles';
+import { finish, kept, type Label } from './craft';
+import { PROP_MODELS, bitSpec, coneSpec, look, lookOf, scatter, stage, type Stage } from './obstacles';
 import type { Prop, PropSpec } from './props';
 import { ROADWORK_TUNING, roadworkShape } from './roadwork';
+import * as art from './roadwork-art';
 import type { TapeEnd } from './tape';
 
 export const CONSTRUCTION_TUNING = {
@@ -27,65 +29,18 @@ export const CONSTRUCTION_TUNING = {
   mass: { sign: 9, barricade: 7, post: 3, barrow: 16, potty: 22 },
   /** The digger's arm goes up and down this many times a second. */
   digRate: 0.18,
+  /** The barricades' lamps flash this many times a second. */
+  flashRate: 1.1,
 };
 
 for (const name of ['sign', 'barricade', 'post', 'barrow', 'potty', 'digger']) PROP_MODELS[name] ??= null;
 
 const PTS = CONSTRUCTION_TUNING.points;
 const M = CONSTRUCTION_TUNING.mass;
-const ORANGE = 0xff6b1a;
-const WHITE = 0xf7f3e8;
-const DARK = 0x2f3542;
-
 // ---------------------------------------------------------------- the props
 
-/** The sign's face: an orange diamond with the words on it, drawn once per track. */
-function signFace(env: GadgetEnv): THREE.Material {
-  return env.props.material('roadwork-sign-face', () => {
-    const material = new THREE.MeshStandardMaterial({ color: ORANGE, roughness: 0.6, side: THREE.FrontSide, alphaTest: 0.5 });
-    if (typeof document === 'undefined') return material;
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
-    const pen = canvas.getContext('2d');
-    if (!pen) return material;
-    const diamond = (inset: number): void => {
-      pen.beginPath();
-      pen.moveTo(128, inset);
-      pen.lineTo(256 - inset, 128);
-      pen.lineTo(128, 256 - inset);
-      pen.lineTo(inset, 128);
-      pen.closePath();
-    };
-    pen.fillStyle = '#16161d';
-    diamond(2);
-    pen.fill();
-    pen.fillStyle = '#ff7a1a';
-    diamond(12);
-    pen.fill();
-    pen.fillStyle = '#16161d';
-    pen.textAlign = 'center';
-    pen.textBaseline = 'middle';
-    pen.font = 'bold 34px Arial, sans-serif';
-    pen.fillText('ROAD', 128, 88);
-    pen.fillText('WORK', 128, 128);
-    pen.fillText('AHEAD', 128, 168);
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    material.map = texture;
-    // Lit a little from within, like retroreflective sheeting, so it reads against the sun too.
-    material.emissiveMap = texture;
-    material.emissive.set(0xffffff);
-    material.emissiveIntensity = 0.35;
-    material.color.set(0xffffff);
-    material.addEventListener('dispose', () => texture.dispose());
-    return material;
-  });
-}
-
 /** A "Road Work Ahead" diamond on a folding stand, facing up the track. */
-const signSpec = (env: GadgetEnv): PropSpec => ({
+const signSpec = (env: GadgetEnv, words: Label): PropSpec => ({
   kind: 'sign',
   material: 'metal',
   points: PTS.sign,
@@ -96,50 +51,16 @@ const signSpec = (env: GadgetEnv): PropSpec => ({
   friction: 0.6,
   restitution: 0.2,
   colliders: () => [RAPIER.ColliderDesc.cuboid(0.4, 0.45, 0.32).setTranslation(0, 0.45, 0), RAPIER.ColliderDesc.cuboid(0.5, 0.5, 0.03).setTranslation(0, 1.5, 0)],
-  visual: () => {
-    const P = env.props;
-    return env.ctx.assets.visual(
-      PROP_MODELS.sign ?? null,
-      () => {
-        const group = new THREE.Group();
-        const frame = P.mesh(
-          P.geometry('sign-frame', () => {
-            const leg = (x: number, z: number, lean: number): [THREE.BufferGeometry, number] => {
-              const g = new THREE.BoxGeometry(0.06, 1.25, 0.05);
-              g.rotateX(lean);
-              return [at(g, x, 0.6, z), DARK];
-            };
-            return painted([
-              leg(-0.36, -0.12, -0.22),
-              leg(0.36, -0.12, -0.22),
-              leg(-0.36, 0.14, 0.22),
-              leg(0.36, 0.14, 0.22),
-              [at(new THREE.BoxGeometry(0.8, 0.06, 0.05), 0, 0.35, -0.2), DARK],
-              [at(new THREE.BoxGeometry(0.06, 0.95, 0.05), 0, 1.4, 0.02), DARK],
-              // The back of the diamond.
-              [at(new THREE.BoxGeometry(0.72, 0.72, 0.02).rotateZ(Math.PI / 4), 0, 1.5, 0.05), 0x9aa1ad],
-              // Two little flags on top, like the real thing.
-              [at(new THREE.BoxGeometry(0.22, 0.16, 0.01), -0.12, 2.15, 0.02), ORANGE],
-              [at(new THREE.BoxGeometry(0.22, 0.16, 0.01), 0.12, 2.15, 0.02), ORANGE],
-              [at(new THREE.BoxGeometry(0.02, 0.3, 0.02), 0, 2.08, 0.02), DARK],
-            ]);
-          }),
-          P.material('paint', () => new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.8 })),
-        );
-        group.add(frame);
-        // The face looks back up the track (-z), at whoever is coming.
-        const face = P.mesh(P.geometry('sign-face', () => new THREE.PlaneGeometry(1.04, 1.04).rotateY(Math.PI)), signFace(env), 0, 1.5, 0.035);
-        face.castShadow = false;
-        group.add(face);
-        return group;
-      },
-      { size: [1.04, 2.25, 0.6], anchor: 'bottom' },
-    );
-  },
+  // The face looks back up the track (-z), at whoever is coming.
+  visual: () => look(env, 'sign', [1.04, 2.25, 0.6], () => art.signShape(words), { variant: words }),
 });
 
-/** A striped barricade on two feet. */
-const barricadeSpec = (env: GadgetEnv): PropSpec => ({
+/** Every barricade's lamps on this track, flashing together. */
+const lampMaterial = (env: GadgetEnv): THREE.MeshStandardMaterial =>
+  env.props.material('barricade-lamps', () => new THREE.MeshStandardMaterial({ color: 0xffa51f, emissive: 0xff8a00, roughness: 0.3 }));
+
+/** A striped barricade on two feet, one of each pair with a notice on it. */
+const barricadeSpec = (env: GadgetEnv, closed: boolean): PropSpec => ({
   kind: 'barricade',
   material: 'plastic',
   points: PTS.barricade,
@@ -150,24 +71,13 @@ const barricadeSpec = (env: GadgetEnv): PropSpec => ({
   friction: 0.6,
   restitution: 0.2,
   colliders: () => [RAPIER.ColliderDesc.cuboid(0.78, 0.2, 0.05).setTranslation(0, 0.78, 0), RAPIER.ColliderDesc.cuboid(0.72, 0.29, 0.2).setTranslation(0, 0.29, 0)],
-  visual: () =>
-    look(env, 'barricade', [1.6, 1.02, 0.5], () => {
-      const parts: Array<[THREE.BufferGeometry, number]> = [];
-      for (const x of [-0.62, 0.62]) {
-        parts.push([at(new THREE.BoxGeometry(0.07, 1, 0.07), x, 0.5, 0), WHITE]);
-        parts.push([at(new THREE.BoxGeometry(0.12, 0.06, 0.5), x, 0.03, 0), DARK]);
-      }
-      // Two boards of orange and white stripes, slanting.
-      for (const y of [0.88, 0.62]) {
-        for (let i = 0; i < 8; i++) {
-          const stripe = new THREE.BoxGeometry(0.2, 0.18, 0.04);
-          parts.push([at(stripe, -0.7 + i * 0.2, y, -0.05), i % 2 ? WHITE : ORANGE]);
-        }
-      }
-      // A flashing lamp on top.
-      parts.push([at(new THREE.CylinderGeometry(0.07, 0.07, 0.08, 7), -0.62, 1.05, 0), 0xffb703]);
-      return painted(parts);
-    }),
+  visual: () => {
+    const board = look(env, 'barricade', [1.6, 1.02, 0.5], () => art.barricadeShape(closed), { variant: closed ? 'closed' : 'plain' });
+    const lamps = env.props.mesh(env.props.geometry('barricade-lamps', art.lampShape), lampMaterial(env));
+    lamps.userData.noShadow = true;
+    board.add(lamps);
+    return board;
+  },
 });
 
 /** An orange post on a heavy rubber foot: the caution tape is tied to these. */
@@ -182,15 +92,7 @@ const postSpec = (env: GadgetEnv): PropSpec => ({
   friction: 0.7,
   restitution: 0.2,
   colliders: () => [RAPIER.ColliderDesc.cuboid(0.18, 0.03, 0.18).setTranslation(0, 0.03, 0), RAPIER.ColliderDesc.cylinder(0.47, 0.05).setTranslation(0, 0.53, 0)],
-  visual: () =>
-    look(env, 'post', [0.36, 1.02, 0.36], () =>
-      painted([
-        [at(new THREE.BoxGeometry(0.36, 0.06, 0.36), 0, 0.03, 0), 0x22252e],
-        [lathe([[0.05, 0.06], [0.045, 1], [0, 1.02]], 7), ORANGE],
-        [lathe([[0.052, 0.62], [0.05, 0.7]], 7), WHITE],
-        [lathe([[0.05, 0.8], [0.048, 0.88]], 7), WHITE],
-      ]),
-    ),
+  visual: () => look(env, 'post', [0.36, 1.02, 0.36], art.postShape),
 });
 
 /** A wheelbarrow full of gravel. Over it goes, out comes the gravel. */
@@ -205,22 +107,7 @@ const barrowSpec = (env: GadgetEnv): PropSpec => ({
   friction: 0.6,
   restitution: 0.2,
   colliders: () => [RAPIER.ColliderDesc.cuboid(0.32, 0.2, 0.42).setTranslation(0, 0.5, 0.05), RAPIER.ColliderDesc.cuboid(0.05, 0.18, 0.05).setTranslation(0, 0.18, 0.62)],
-  visual: () =>
-    look(env, 'barrow', [0.7, 0.78, 1.5], () => {
-      const tray = new THREE.CylinderGeometry(0.45, 0.3, 0.32, 4, 1).rotateY(Math.PI / 4).scale(1, 1, 1.4);
-      const wheel = new THREE.CylinderGeometry(0.18, 0.18, 0.08, 8).rotateZ(Math.PI / 2);
-      return painted([
-        [at(tray, 0, 0.52, 0.05), 0x2a9d4a],
-        [at(new THREE.IcosahedronGeometry(0.27, 0).scale(1, 0.45, 1.3), 0, 0.7, 0.05), 0x8d8478],
-        [at(wheel, 0, 0.18, 0.62), 0x22252e],
-        [at(new THREE.BoxGeometry(0.04, 0.04, 1.1), -0.24, 0.45, -0.15), 0x9aa1ad],
-        [at(new THREE.BoxGeometry(0.04, 0.04, 1.1), 0.24, 0.45, -0.15), 0x9aa1ad],
-        [at(new THREE.BoxGeometry(0.04, 0.36, 0.04), -0.2, 0.18, -0.25), 0x9aa1ad],
-        [at(new THREE.BoxGeometry(0.04, 0.36, 0.04), 0.2, 0.18, -0.25), 0x9aa1ad],
-        [at(new THREE.BoxGeometry(0.06, 0.06, 0.12), -0.24, 0.45, -0.72), 0x22252e],
-        [at(new THREE.BoxGeometry(0.06, 0.06, 0.12), 0.24, 0.45, -0.72), 0x22252e],
-      ]);
-    }),
+  visual: () => look(env, 'barrow', [0.7, 0.78, 1.5], art.barrowShape),
 });
 
 /** A portable toilet. Hope nobody is in it. */
@@ -236,19 +123,7 @@ const pottySpec = (env: GadgetEnv): PropSpec => ({
   friction: 0.6,
   restitution: 0.15,
   colliders: () => [RAPIER.ColliderDesc.cuboid(0.55, 1.1, 0.55).setTranslation(0, 1.1, 0)],
-  visual: () =>
-    look(env, 'potty', [1.2, 2.4, 1.2], () =>
-      painted([
-        [at(new THREE.BoxGeometry(1.1, 2.1, 1.1), 0, 1.05, 0), 0x2a6fdb],
-        [at(new THREE.CylinderGeometry(0.5, 0.62, 0.22, 4).rotateY(Math.PI / 4), 0, 2.2, 0), WHITE],
-        // The door, with its sign and a little moon, facing up the track.
-        [at(new THREE.BoxGeometry(0.8, 1.8, 0.03), 0, 0.98, -0.56), 0x2160c4],
-        [at(new THREE.BoxGeometry(0.3, 0.1, 0.02), 0, 1.4, -0.585), 0xd62828],
-        [at(new THREE.BoxGeometry(0.12, 0.12, 0.02), 0, 1.75, -0.585), 0xffd23f],
-        [at(new THREE.BoxGeometry(0.06, 0.2, 0.06), 0.3, 1.0, -0.6), 0x9aa1ad],
-        [at(new THREE.CylinderGeometry(0.05, 0.05, 0.3, 6), 0.35, 2.4, 0.3), 0x9aa1ad],
-      ]),
-    ),
+  visual: () => look(env, 'potty', [1.2, 2.4, 1.2], art.pottyShape),
 });
 
 // ---------------------------------------------------------------- decoration
@@ -268,67 +143,36 @@ function fix(b: Base, s: Stage, object: THREE.Object3D, x: number, z: number, ya
  */
 function digger(b: Base, s: Stage, side: number, x: number, z: number): (dt: number) => void {
   const { env } = b;
-  const yellow = 0xffb703;
-  const root = new THREE.Group();
-  const base = env.ctx.assets.visual(
+  const P = env.props;
+  const drawn = (key: string, make: () => THREE.BufferGeometry, parent: THREE.Object3D): void => void parent.add(P.mesh(P.geometry(`digger-${key}`, () => kept(`digger-${key}`, make)), finish(env)));
+  const root = env.ctx.assets.visual(
     PROP_MODELS.digger ?? null,
     () => {
       const g = new THREE.Group();
-      const tracks = painted([
-        [at(new THREE.BoxGeometry(0.42, 0.42, 2.1), -0.55, 0.21, 0), 0x22252e],
-        [at(new THREE.BoxGeometry(0.42, 0.42, 2.1), 0.55, 0.21, 0), 0x22252e],
-        [at(new THREE.BoxGeometry(0.75, 0.2, 1.4), 0, 0.42, 0), 0x3d4350],
-      ]);
-      g.add(b.mesh(tracks, b.own(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.8 })), 0, 0, 0, g));
+      drawn('tracks', art.diggerTracks, g);
       return g;
     },
     { size: [1.5, 0.55, 2.1], anchor: 'bottom' },
   );
-  root.add(base);
   // The house turns towards the road.
   const house = new THREE.Group();
-  house.position.y = 0.52;
+  house.position.y = 0.54;
   house.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
   root.add(house);
-  const paintMat = b.own(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.75 }));
-  b.mesh(
-    painted([
-      [at(new THREE.BoxGeometry(1.5, 0.55, 1.6), 0, 0.28, -0.1), yellow],
-      [at(new THREE.BoxGeometry(0.95, 0.95, 0.9), -0.25, 1.0, -0.25), yellow],
-      [at(new THREE.BoxGeometry(0.8, 0.7, 0.02), -0.25, 1.05, 0.21), 0x8fd3ff],
-      [at(new THREE.BoxGeometry(0.02, 0.6, 0.7), -0.73, 1.05, -0.25), 0x8fd3ff],
-      [at(new THREE.BoxGeometry(1.5, 0.3, 0.5), 0, 0.15, -0.85), 0x3d4350],
-      [at(new THREE.CylinderGeometry(0.09, 0.09, 0.16, 6), -0.45, 1.56, -0.4), 0xff6b1a],
-    ]),
-    paintMat,
-    0,
-    0,
-    0,
-    house,
-  );
+  drawn('house', art.diggerHouse, house);
   // Boom, stick and bucket: each a joint the next hangs from. They point down the house's +z.
   const boom = new THREE.Group();
   boom.position.set(0.4, 0.55, 0.6);
   house.add(boom);
-  b.mesh(painted([[at(new THREE.BoxGeometry(0.22, 0.26, 2.3), 0, 0, 1.15), yellow]]), paintMat, 0, 0, 0, boom);
+  drawn('boom', art.diggerBoom, boom);
   const stick = new THREE.Group();
   stick.position.set(0, 0, 2.3);
   boom.add(stick);
-  b.mesh(painted([[at(new THREE.BoxGeometry(0.16, 0.18, 1.5), 0, 0, 0.75), yellow]]), paintMat, 0, 0, 0, stick);
+  drawn('stick', art.diggerStick, stick);
   const bucket = new THREE.Group();
   bucket.position.set(0, 0, 1.5);
   stick.add(bucket);
-  b.mesh(
-    painted([
-      [at(new THREE.BoxGeometry(0.5, 0.36, 0.3), 0, -0.1, 0.12), 0x3d4350],
-      [at(new THREE.BoxGeometry(0.5, 0.06, 0.12), 0, -0.3, 0.3), 0x9aa1ad],
-    ]),
-    paintMat,
-    0,
-    0,
-    0,
-    bucket,
-  );
+  drawn('bucket', art.diggerBucket, bucket);
   fix(b, s, root, x, z, 0, -0.03);
   let clock = b.rng.range(0, 10);
   const rate = CONSTRUCTION_TUNING.digRate * Math.PI * 2;
@@ -339,6 +183,34 @@ function digger(b: Base, s: Stage, side: number, x: number, z: number): (dt: num
     stick.rotation.x = 1.05 - 0.25 * t;
     bucket.rotation.x = 0.4 + 0.45 * Math.sin(clock * rate + 1.2);
     house.rotation.y = (side > 0 ? -Math.PI / 2 : Math.PI / 2) + 0.12 * Math.sin(clock * rate * 0.5);
+  };
+}
+
+/**
+ * The crew, on the verge: one leaning on a shovel, one waving traffic on with
+ * a paddle, and a run of safety netting. Looks only, like the digger.
+ */
+function crew(b: Base, s: Stage, side: number, x: number, z: number): (dt: number) => void {
+  const P = b.env.props;
+  const drawn = (key: string, make: () => THREE.BufferGeometry): THREE.Mesh => P.mesh(P.geometry(`crew-${key}`, () => kept(`crew-${key}`, make)), finish(b.env));
+  const towards = side > 0 ? -Math.PI / 2 : Math.PI / 2;
+  const leaning = fix(b, s, drawn('leaning', () => art.workerShape(0)), x, z + 3.4, towards - side * 0.5);
+  const waving = new THREE.Group();
+  waving.add(drawn('waving', () => art.workerShape(1)));
+  const arm = drawn('paddle', art.paddleShape);
+  arm.position.set(0.17, 1.2, 0);
+  waving.add(arm);
+  fix(b, s, waving, x, z - 9, Math.PI + side * 0.35);
+  for (const dz of [-5.2, -3.1, 5.4, 7.5]) fix(b, s, drawn('netting', () => art.nettingShape(2)), x - side * 0.35, z + dz);
+  const rest = leaning.quaternion.clone();
+  const nod = new THREE.Quaternion();
+  let clock = lookOf(b, 7, 100) / 10;
+  return (dt) => {
+    clock += dt;
+    arm.rotation.z = Math.sin(clock * 3.2) * 0.35;
+    arm.rotation.y = Math.max(0, Math.sin(clock * 0.8)) > 0.9 ? Math.PI * 0.12 : 0;
+    // Breathing, or as near as he gets to work.
+    leaning.quaternion.copy(rest).multiply(nod.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.sin(clock * 1.4) * 0.025));
   };
 }
 
@@ -382,6 +254,20 @@ function gravel(b: Base, shape: ReturnType<typeof roadworkShape>): void {
   const mesh = b.mesh(geometry, b.own(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 })));
   mesh.receiveShadow = true;
   mesh.userData.noShadow = true;
+  // Loose stones on top, most of them round the foot of the heap. Too small to matter to a wheel.
+  const rng = b.rng.fork('pebbles');
+  const { heap } = shape;
+  const spots = Array.from({ length: 46 }, (_, i): [number, number, number, number] => {
+    const near = i % 3 !== 0;
+    const a = rng.range(0, Math.PI * 2);
+    const out = heap.radius * rng.range(0.5, 1.25);
+    const x = near ? heap.x + Math.cos(a) * out : shape.side * rng.range(shape.inner + 0.2, shape.outer - 0.2);
+    const z = near ? heap.z + Math.sin(a) * out * 1.25 : rng.range(shape.digFrom + 0.2, shape.digTo - 0.2);
+    const within = shape.side * Math.max(shape.inner + 0.1, Math.min(shape.outer - 0.1, shape.side * x));
+    b.local(v.set(within, profile.heightAt(z) + relief.heightAt(within, z) + 0.02, z), v);
+    return [v.x, v.y, v.z, rng.range(0.03, 0.075)];
+  });
+  b.mesh(art.pebbles(spots), finish(b.env));
 }
 
 // ---------------------------------------------------------------- the set piece
@@ -396,9 +282,9 @@ export const roadwork: Builder = (b) => {
 
   // Each part is its own obstacle, let loose when a vehicle nears it rather than all forty metres at once.
   const signs = stage(b);
-  const sign = signSpec(env);
-  signs.put(sign, side * (env.halfWidth - 0.75), T.signZ + z0, b.rng.range(-0.15, 0.15));
-  if (shape.bothSigns) signs.put(sign, -side * (env.halfWidth - 0.75), T.signZ + z0 + 0.4, b.rng.range(-0.15, 0.15));
+  // The first sign says what it always says. The one across the road is less helpful.
+  signs.put(signSpec(env, 'roadWork'), side * (env.halfWidth - 0.75), T.signZ + z0, b.rng.range(-0.15, 0.15));
+  if (shape.bothSigns) signs.put(signSpec(env, lookOf(b, 1, 2) ? 'delays' : 'oops'), -side * (env.halfWidth - 0.75), T.signZ + z0 + 0.4, b.rng.range(-0.15, 0.15));
 
   // The lane closes: a diagonal of cones, then barricades across the closed lane.
   const taper = stage(b);
@@ -410,9 +296,8 @@ export const roadwork: Builder = (b) => {
     const x = side * (shape.outer - (shape.outer - shape.inner) * t);
     taper.put(cone, x, z0 + t0 + (t1 - t0) * t, b.rng.range(0, 6));
   }
-  const barricade = barricadeSpec(env);
   const laneMiddle = (shape.inner + shape.outer) / 2;
-  for (const dx of [-0.85, 0.85]) taper.put(barricade, side * (laneMiddle + dx), z0 + T.barricadeZ, b.rng.range(-0.08, 0.08));
+  for (const dx of [-0.85, 0.85]) taper.put(barricadeSpec(env, dx < 0), side * (laneMiddle + dx), z0 + T.barricadeZ, b.rng.range(-0.08, 0.08));
   // A cone each side of the gap to the dig, along the lane's edge.
   taper.put(cone, side * shape.inner, z0 + T.barricadeZ + 1.6, b.rng.range(0, 6));
 
@@ -443,7 +328,7 @@ export const roadwork: Builder = (b) => {
   // A wheelbarrow beside the heap, and the toilet at the back.
   const heap = shape.heap;
   const barrowX = Math.abs(heap.x) - shape.inner > shape.outer - Math.abs(heap.x) ? shape.inner + 0.65 : shape.outer - 0.65;
-  const spill = [0x8d8478, 0x6b6359, 0xa49a8a].map((color) => bitSpec(env, 'barrow', 'soft', color, [0.06, 0.04, 0.06]));
+  const spill = art.SPILL.map((shape, i) => bitSpec(env, 'barrow', 'soft', [0.06, 0.04, 0.06], { key: `gravel-${i}`, shape }));
   dig.put(barrowSpec(env), side * barrowX, heap.z + b.rng.range(-0.6, 0.6), b.rng.range(-0.6, 0.6), 0, (prop) => {
     const from = prop.body.translation();
     const v = prop.body.linvel();
@@ -470,8 +355,16 @@ export const roadwork: Builder = (b) => {
     b.offs.push(() => tape.removeUntouched(across.owner));
   }
 
-  // The digger, on the verge, where there is one.
-  const animate = env.raised === false ? digger(b, dig, side, side * (env.halfWidth / 0.9 + 0.85), mid + b.rng.range(-1.5, 1.5)) : null;
-
-  return animate ? { update: animate } : undefined;
+  // The digger and its crew, on the verge, where there is one.
+  const verge = side * (env.halfWidth / 0.9 + 0.85);
+  const working = env.raised === false ? [digger(b, dig, side, verge, mid + b.rng.range(-1.5, 1.5)), crew(b, dig, side, verge, mid)] : [];
+  const lamps = lampMaterial(env);
+  let clock = 0;
+  return {
+    update(dt) {
+      for (const work of working) work(dt);
+      clock += dt;
+      lamps.emissiveIntensity = Math.sin(clock * CONSTRUCTION_TUNING.flashRate * Math.PI * 2) > 0 ? 2.2 : 0.1;
+    },
+  };
 };

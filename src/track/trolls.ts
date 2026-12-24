@@ -11,12 +11,13 @@
  * read as a wall to the wheels' sweep (see log.ts), and the kids are never
  * hit: a kid a vehicle is heading straight at dives clear (still holding on).
  *
- * The kids are code-drawn; name a model in `TROLL_MODEL` to replace the
+ * The kids are code-drawn (troll-art.ts); name a model in `TROLL_MODEL` to replace the
  * body (the arms and legs then stop moving, the hops and falls still work).
  */
 import * as THREE from 'three';
 import type { Vehicle } from '../core/contracts';
 import { kick, spin, type Base, type Builder } from './gadgets';
+import { drawKidRig } from './troll-art';
 
 /** A model from `public/models` for a troll kid (for example `'characters/troll-kid'`), or null to draw it in code. */
 export const TROLL_MODEL: string | null = null;
@@ -66,6 +67,7 @@ interface Kid {
   head: THREE.Object3D;
   arms: THREE.Object3D[];
   legs: THREE.Object3D[];
+  eyes: THREE.Object3D;
   hand: THREE.Object3D;
   /** Which end of the rope: -1 the low-x end, +1 the high-x end. */
   end: number;
@@ -83,62 +85,18 @@ function drawKid(b: Base, end: number, x: number, z: number): Kid {
   const hair = r.pick(HAIRS);
   const shirt = r.pick(SHIRTS);
   const stripe = r.pick(SHIRTS.filter((c) => c !== shirt));
-  const P = b.env.props;
-  const mat = (color: number): THREE.Material => P.material(`troll-${color}`, () => new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.85 }));
-  const box = (parent: THREE.Object3D, w: number, h: number, d: number, color: number, px = 0, py = 0, pz = 0): THREE.Mesh => {
-    const mesh = P.mesh(P.geometry(`troll-box-${w}-${h}-${d}`, () => new THREE.BoxGeometry(w, h, d)), mat(color), px, py, pz);
-    parent.add(mesh);
-    return mesh;
-  };
-  const shape = (parent: THREE.Object3D, key: string, make: () => THREE.BufferGeometry, color: number, px = 0, py = 0, pz = 0): THREE.Mesh => {
-    const mesh = P.mesh(P.geometry(`troll-${key}`, make), mat(color), px, py, pz);
-    parent.add(mesh);
-    return mesh;
-  };
-  const pivot = (parent: THREE.Object3D, px: number, py: number, pz: number): THREE.Group => {
-    const g = new THREE.Group();
-    g.position.set(px, py, pz);
-    parent.add(g);
-    return g;
-  };
-
-  const body = new THREE.Group();
-  const legs = [-1, 1].map((side) => {
-    const hip = pivot(body, side * 0.08, 0.36, 0);
-    box(hip, 0.1, 0.34, 0.1, skin, 0, -0.17, 0);
-    box(hip, 0.13, 0.07, 0.18, 0x3a2a1e, 0, -0.33, 0.03);
-    return hip;
-  });
-  box(body, 0.3, 0.14, 0.2, 0x3b4a6b, 0, 0.4, 0);
-  const torso = pivot(body, 0, 0.44, 0);
-  box(torso, 0.32, 0.3, 0.22, shirt, 0, 0.15, 0);
-  box(torso, 0.33, 0.06, 0.23, stripe, 0, 0.12, 0);
-  const head = pivot(torso, 0, 0.32, 0);
-  box(head, 0.34, 0.28, 0.28, skin, 0, 0.14, 0);
-  shape(head, 'nose', () => new THREE.IcosahedronGeometry(0.075, 0), skin, 0, 0.11, 0.16);
-  box(head, 0.16, 0.035, 0.02, 0x3a1a1a, 0, 0.04, 0.142);
-  for (const side of [-1, 1]) {
-    const ear = shape(head, 'ear', () => new THREE.ConeGeometry(0.06, 0.2, 4), skin, side * 0.2, 0.17, 0);
-    ear.rotation.z = -side * 1.25;
-    box(head, 0.06, 0.06, 0.02, 0xffffff, side * 0.075, 0.19, 0.142);
-    box(head, 0.03, 0.03, 0.02, 0x111111, side * 0.075, 0.185, 0.15);
-  }
-  // Troll-doll hair: a wild tuft straight up.
-  const tuft = shape(head, 'hair', () => new THREE.ConeGeometry(0.15, 0.42, 5), hair, 0, 0.46, -0.02);
-  tuft.rotation.z = r.range(-0.2, 0.2);
-  const arms = [-1, 1].map((side) => {
-    const shoulder = pivot(torso, side * 0.2, 0.27, 0);
-    box(shoulder, 0.08, 0.28, 0.08, skin, 0, -0.14, 0);
-    return shoulder;
-  });
-  // The hand nearest the rope's middle holds it.
-  const holdingArm = arms[end < 0 ? 1 : 0]!;
-  const hand = pivot(holdingArm, 0, -0.3, 0);
+  const lean = r.range(-0.2, 0.2);
+  const { body, torso, head, arms, legs, eyes } = drawKidRig(b, { skin, hair, shirt, stripe, lean }, r.fork(`looks-${end}`));
+  // The hand nearest the rope's middle holds it (it faces uphill, so its own left and right are the world's swapped).
+  const holdingArm = arms[end < 0 ? 0 : 1]!;
+  const hand = new THREE.Group();
+  hand.position.set(0, -0.3, 0);
+  holdingArm.add(hand);
 
   const root = b.env.ctx.assets.visual(TROLL_MODEL, () => body, { size: [0.5, 1.2, 0.35], anchor: 'bottom' });
   root.position.set(x, 0, z);
   b.group.add(root);
-  return { root, body, torso, head, arms, legs, hand, end, home: new THREE.Vector3(x, 0, z), mood: 'giggle', timer: r.range(0, 2), phase: r.range(0, 6), slide: new THREE.Vector3() };
+  return { root, body, torso, head, arms, legs, eyes, hand, end, home: new THREE.Vector3(x, 0, z), mood: 'giggle', timer: r.range(0, 2), phase: r.range(0, 6), slide: new THREE.Vector3() };
 }
 
 /** The pose for this moment, made with simple sines: it only has to read from a distance. */
@@ -153,6 +111,7 @@ function animate(kid: Kid, dt: number, toward: number): void {
   k.body.rotation.set(0, 0, 0);
   k.torso.rotation.set(0, 0, 0);
   k.head.rotation.set(0, 0, 0);
+  k.eyes.scale.y = (t + k.phase) % 2.9 < 0.12 ? 0.12 : 1;
   // The arm holding the rope reaches out towards the rope's middle (in the kid's own space +x is world -x, it faces uphill).
   const reach = -toward;
   switch (k.mood) {
@@ -268,10 +227,11 @@ export const trolls: Builder = (b) => {
 
   // The rope: thin segments strung between the two hands.
   const SEGMENTS = 14;
-  const ropeMat = b.env.props.material('troll-rope', () => new THREE.MeshStandardMaterial({ color: 0xffc93c, flatShading: true, roughness: 0.7 }));
-  const unit = b.env.props.geometry('troll-rope', () => new THREE.CylinderGeometry(0.03, 0.03, 1, 5));
-  const segments = Array.from({ length: SEGMENTS }, () => {
-    const mesh = b.env.props.mesh(unit, ropeMat);
+  // Red and white by turns, like a barber's pole, so it can be seen coming (just).
+  const strands = [0xff4d4d, 0xfff3d6].map((color) => b.env.props.material(`troll-rope-${color}`, () => new THREE.MeshStandardMaterial({ color, roughness: 0.7 })));
+  const unit = b.env.props.geometry('troll-rope', () => new THREE.CylinderGeometry(0.03, 0.03, 1, 7));
+  const segments = Array.from({ length: SEGMENTS }, (_, i) => {
+    const mesh = b.env.props.mesh(unit, strands[i % 2]!);
     b.group.add(mesh);
     return mesh;
   });
@@ -383,7 +343,13 @@ export const trolls: Builder = (b) => {
       for (let i = 0; i <= SEGMENTS; i++) {
         const s = i / SEGMENTS;
         const point = points[i]!.lerpVectors(handA, handB, s);
-        if (rope === 'taut') point.y = Math.max(floor, height * raise + (point.y - height) * 0.15 - sag * 4 * s * (1 - s));
+        if (rope === 'taut') {
+          // Level at the height that trips, but for the last bit at each end, which goes up to the hand.
+          const end = Math.max(0, 1 - Math.min(i, SEGMENTS - i) / 2.5);
+          const hand = point.y;
+          point.y = Math.max(floor, height * raise + (point.y - height) * 0.15 - sag * 4 * s * (1 - s));
+          point.y += (hand - point.y) * end * end;
+        }
         else point.y = Math.max(floor, point.y - sag * 4 * s * (1 - s) * point.y * 2);
         if (bulge > 0) {
           const near = Math.max(0, 1 - Math.abs(point.x - hitX) / Math.max(1, length * 0.6));

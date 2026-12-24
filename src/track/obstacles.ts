@@ -9,14 +9,18 @@
  * things go over; this file only says what stands where.
  *
  * Every prop's look goes through `ctx.assets.visual`, so a model can replace
- * the code-drawn shape: put its name in `PROP_MODELS`.
+ * the code-drawn shape (obstacle-art.ts): put its name in `PROP_MODELS`.
+ * Which of its looks a prop wears comes from `lookOf`, never from `b.rng`:
+ * that stream decides how things stand and fly, and drawing must not shift it.
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { Rng } from '../core/rng';
+import { mixSeed, type Rng } from '../core/rng';
+import { finish, kept } from './craft';
 import type { Base, Builder, GadgetEnv } from './gadgets';
 import type { ObstacleType } from './layout';
+import * as art from './obstacle-art';
 import type { Prop, PropSpec } from './props';
 
 /** A model from `public/models` for each prop (for example `'props/bowling-pin'`), or null to draw it in code. */
@@ -53,7 +57,7 @@ const scratch = new THREE.Vector3();
 
 // ---------------------------------------------------------------- drawing
 
-/** Several shapes as one geometry, each in its own flat colour, so a prop is a single draw. */
+/** Several shapes as one geometry, each in its own flat colour, so it is a single draw. Used by the gadgets; the obstacles use craft.ts. */
 export function painted(parts: Array<[THREE.BufferGeometry, number]>): THREE.BufferGeometry {
   const tint = new THREE.Color();
   const pieces = parts.map(([geometry, color]) => {
@@ -73,16 +77,30 @@ export function painted(parts: Array<[THREE.BufferGeometry, number]>): THREE.Buf
 
 export const lathe = (points: Array<[number, number]>, segments = 8): THREE.BufferGeometry =>
   new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), segments);
-export const at = (geometry: THREE.BufferGeometry, x: number, y: number, z: number): THREE.BufferGeometry => geometry.translate(x, y, z);
 
-/** The one material every painted prop shares. */
-export const paint = (env: GadgetEnv): THREE.Material =>
-  env.props.material('paint', () => new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.8 }));
+export interface LookOptions {
+  /** Which of the prop's looks this is, when it has several. */
+  variant?: string | number;
+  /** Glossy paint (plastic, enamel) instead of matte. */
+  gloss?: boolean;
+  /** Something other than the shared paint. */
+  material?: THREE.Material;
+}
 
-/** A prop's look: a model if `PROP_MODELS` names one, otherwise the painted geometry. */
-export function look(env: GadgetEnv, name: string, size: [number, number, number], make: () => THREE.BufferGeometry, material?: THREE.Material): THREE.Object3D {
+/** A prop's look: a model if `PROP_MODELS` names one, otherwise the shape drawn in code. */
+export function look(env: GadgetEnv, name: string, size: [number, number, number], make: () => THREE.BufferGeometry, options: LookOptions = {}): THREE.Object3D {
   const P = env.props;
-  return env.ctx.assets.visual(PROP_MODELS[name] ?? null, () => P.mesh(P.geometry(name, make), material ?? paint(env)), { size, anchor: 'bottom' });
+  const key = options.variant === undefined ? name : `${name}-${options.variant}`;
+  return env.ctx.assets.visual(PROP_MODELS[name] ?? null, () => P.mesh(P.geometry(key, () => kept(key, make)), options.material ?? finish(env, options.gloss ? 'gloss' : 'matte')), { size, anchor: 'bottom' });
+}
+
+/** Which of `count` looks the `index`th prop of an obstacle wears. Repeatable, and apart from the obstacle's own random stream. */
+export const lookOf = (b: Base, index: number, count: number): number => mixSeed(mixSeed(b.placement.seed, 0x10c5), index) % count;
+
+/** Turn what is drawn, not the body, so a round prop's face looks up the track however it was set down. */
+function faceUphill(prop: Prop, yaw: number): void {
+  const drawn = prop.visual.children[0];
+  if (drawn) drawn.rotation.y = -yaw;
 }
 
 // ---------------------------------------------------------------- the props
@@ -90,7 +108,7 @@ export function look(env: GadgetEnv, name: string, size: [number, number, number
 const M = OBSTACLE_TUNING.mass;
 const PTS = OBSTACLE_TUNING.points;
 
-const pinSpec = (env: GadgetEnv): PropSpec => ({
+const pinSpec = (env: GadgetEnv, face: number): PropSpec => ({
   kind: 'pin',
   material: 'wood',
   points: PTS.pin,
@@ -101,17 +119,10 @@ const pinSpec = (env: GadgetEnv): PropSpec => ({
   friction: 0.5,
   restitution: 0.3,
   colliders: () => [RAPIER.ColliderDesc.cylinder(0.25, 0.15).setTranslation(0, 0.25, 0), RAPIER.ColliderDesc.capsule(0.2, 0.075).setTranslation(0, 0.72, 0)],
-  visual: () =>
-    look(env, 'pin', [0.33, 1, 0.33], () =>
-      painted([
-        [lathe([[0, 0], [0.1, 0], [0.15, 0.12], [0.165, 0.3], [0.13, 0.5], [0.065, 0.68], [0.085, 0.82], [0.07, 0.95], [0, 1]]), 0xf7f3e8],
-        [lathe([[0.108, 0.57], [0.086, 0.63]]), 0xd62828],
-        [lathe([[0.076, 0.66], [0.074, 0.71]]), 0xd62828],
-      ]),
-    ),
+  visual: () => look(env, 'pin', [0.33, 1, 0.33], () => art.pinShape(face), { variant: face, gloss: true }),
 });
 
-export const coneSpec = (env: GadgetEnv): PropSpec => ({
+export const coneSpec = (env: GadgetEnv, kind = 0): PropSpec => ({
   kind: 'cone',
   material: 'plastic',
   points: PTS.cone,
@@ -122,17 +133,10 @@ export const coneSpec = (env: GadgetEnv): PropSpec => ({
   friction: 0.6,
   restitution: 0.35,
   colliders: () => [RAPIER.ColliderDesc.cuboid(0.23, 0.02, 0.23).setTranslation(0, 0.02, 0), RAPIER.ColliderDesc.cone(0.33, 0.17).setTranslation(0, 0.37, 0)],
-  visual: () =>
-    look(env, 'cone', [0.46, 0.7, 0.46], () =>
-      painted([
-        [at(new THREE.BoxGeometry(0.46, 0.04, 0.46), 0, 0.02, 0), 0x2f3542],
-        [lathe([[0.17, 0.04], [0.03, 0.7], [0, 0.7]], 8), 0xff6b1a],
-        [lathe([[0.125, 0.27], [0.092, 0.42]], 8), 0xf7f3e8],
-      ]),
-    ),
+  visual: () => look(env, 'cone', [0.46, 0.7, 0.46], () => art.coneShape(kind), { variant: kind }),
 });
 
-const canSpec = (env: GadgetEnv): PropSpec => ({
+const canSpec = (env: GadgetEnv, kind: number): PropSpec => ({
   kind: 'can',
   material: 'metal',
   points: PTS.can,
@@ -143,14 +147,7 @@ const canSpec = (env: GadgetEnv): PropSpec => ({
   friction: 0.5,
   restitution: 0.25,
   colliders: () => [RAPIER.ColliderDesc.cylinder(0.44, 0.31).setTranslation(0, 0.44, 0)],
-  visual: () =>
-    look(env, 'can', [0.64, 0.88, 0.64], () =>
-      painted([
-        [lathe([[0, 0], [0.27, 0], [0.31, 0.88], [0.28, 0.88], [0.25, 0.06], [0, 0.06]], 10), 0x8d99ae],
-        [lathe([[0.292, 0.25], [0.297, 0.31]], 10), 0x5c677d],
-        [lathe([[0.302, 0.6], [0.307, 0.66]], 10), 0x5c677d],
-      ]),
-    ),
+  visual: () => look(env, 'can', [0.64, 0.88, 0.64], () => art.canShape(kind), { variant: kind }),
 });
 
 const lidSpec = (env: GadgetEnv): PropSpec => ({
@@ -164,17 +161,11 @@ const lidSpec = (env: GadgetEnv): PropSpec => ({
   friction: 0.5,
   restitution: 0.4,
   colliders: () => [RAPIER.ColliderDesc.cylinder(0.03, 0.34).setTranslation(0, 0.03, 0)],
-  visual: () =>
-    look(env, 'lid', [0.68, 0.14, 0.68], () =>
-      painted([
-        [lathe([[0, 0], [0.34, 0], [0.34, 0.05], [0, 0.09]], 10), 0x778296],
-        [at(new THREE.BoxGeometry(0.2, 0.05, 0.05), 0, 0.115, 0), 0x2f3542],
-      ]),
-    ),
+  visual: () => look(env, 'lid', [0.68, 0.14, 0.68], art.lidShape),
 });
 
 const JELLO_COLORS = [0xff3b5c, 0x3ddc84, 0xffb703, 0xb06cff];
-const jelloSpec = (env: GadgetEnv, color: number): PropSpec => ({
+const jelloSpec = (env: GadgetEnv, color: number, filling: number | null): PropSpec => ({
   kind: 'jello',
   material: 'soft',
   points: PTS.jello,
@@ -187,17 +178,16 @@ const jelloSpec = (env: GadgetEnv, color: number): PropSpec => ({
   restitution: 0.6,
   wobble: true,
   colliders: () => [RAPIER.ColliderDesc.roundCuboid(0.2, 0.2, 0.2, 0.06).setTranslation(0, 0.26, 0)],
-  visual: () =>
-    look(
-      env,
-      'jello',
-      [0.52, 0.52, 0.52],
-      () => at(new THREE.BoxGeometry(0.52, 0.52, 0.52), 0, 0.26, 0),
-      env.props.material(`jello-${color}`, () => new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.8, flatShading: true, roughness: 0.2, emissive: color, emissiveIntensity: 0.15 })),
-    ),
+  visual: () => {
+    const P = env.props;
+    const material = P.material(`jello-${color}`, () => new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.8, roughness: 0.12, emissive: color, emissiveIntensity: 0.22 }));
+    const cube = look(env, 'jello', [0.52, 0.52, 0.52], art.jelloShape, { material });
+    if (filling !== null) cube.add(P.mesh(P.geometry(`jello-filling-${filling}`, art.JELLO_FILLINGS[filling]!), finish(env, 'gloss')));
+    return cube;
+  },
 });
 
-const boxSpec = (env: GadgetEnv): PropSpec => ({
+const boxSpec = (env: GadgetEnv, kind: number): PropSpec => ({
   kind: 'box',
   material: 'cardboard',
   points: PTS.box,
@@ -209,16 +199,10 @@ const boxSpec = (env: GadgetEnv): PropSpec => ({
   friction: 0.7,
   restitution: 0.1,
   colliders: () => [RAPIER.ColliderDesc.cuboid(0.29, 0.29, 0.29).setTranslation(0, 0.3, 0)],
-  visual: () =>
-    look(env, 'box', [0.59, 0.59, 0.59], () =>
-      painted([
-        [at(new THREE.BoxGeometry(0.58, 0.58, 0.58), 0, 0.3, 0), 0xc9a26b],
-        [at(new THREE.BoxGeometry(0.1, 0.59, 0.59), 0, 0.3, 0), 0xa9824f],
-      ]),
-    ),
+  visual: () => look(env, 'box', [0.59, 0.59, 0.59], () => art.boxShape(kind), { variant: kind }),
 });
 
-const gnomeSpec = (env: GadgetEnv): PropSpec => ({
+const gnomeSpec = (env: GadgetEnv, kind: number): PropSpec => ({
   kind: 'gnome',
   material: 'ceramic',
   points: PTS.gnome,
@@ -231,20 +215,10 @@ const gnomeSpec = (env: GadgetEnv): PropSpec => ({
   shatterAt: OBSTACLE_TUNING.gnomeBreaks,
   colliders: () => [RAPIER.ColliderDesc.cylinder(0.3, 0.17).setTranslation(0, 0.3, 0), RAPIER.ColliderDesc.cone(0.16, 0.13).setTranslation(0, 0.76, 0)],
   // He faces back up the track, towards whatever is coming.
-  visual: () =>
-    look(env, 'gnome', [0.36, 0.95, 0.36], () =>
-      painted([
-        [lathe([[0, 0], [0.17, 0], [0.15, 0.4], [0, 0.42]], 7), 0x2a6fdb],
-        [lathe([[0.172, 0.14], [0.168, 0.2]], 7), 0x3d2b1f],
-        [at(new THREE.IcosahedronGeometry(0.15, 0), 0, 0.52, 0), 0xf2c09a],
-        [at(new THREE.ConeGeometry(0.13, 0.32, 5).rotateX(Math.PI), 0, 0.36, -0.13), 0xf7f3e8],
-        [at(new THREE.IcosahedronGeometry(0.04, 0), 0, 0.54, -0.16), 0xe8957a],
-        [at(new THREE.ConeGeometry(0.15, 0.36, 7), 0, 0.82, 0), 0xd62828],
-      ]),
-    ),
+  visual: () => look(env, 'gnome', [0.36, 0.95, 0.36], () => art.gnomeShape(kind), { variant: kind, gloss: true }),
 });
 
-const dominoSpec = (env: GadgetEnv): PropSpec => ({
+const dominoSpec = (env: GadgetEnv, top: number, bottom: number): PropSpec => ({
   kind: 'domino',
   material: 'plastic',
   points: PTS.domino,
@@ -255,25 +229,10 @@ const dominoSpec = (env: GadgetEnv): PropSpec => ({
   friction: 0.6,
   restitution: 0.05,
   colliders: () => [RAPIER.ColliderDesc.cuboid(0.3, 0.6, 0.07).setTranslation(0, 0.6, 0)],
-  visual: () =>
-    look(env, 'domino', [0.6, 1.2, 0.16], () => {
-      const dot = (x: number, y: number): [THREE.BufferGeometry, number] => [at(new THREE.BoxGeometry(0.1, 0.1, 0.16), x, y, 0), 0xf7f3e8];
-      return painted([
-        [at(new THREE.BoxGeometry(0.6, 1.2, 0.14), 0, 0.6, 0), 0x22252e],
-        [at(new THREE.BoxGeometry(0.5, 0.035, 0.16), 0, 0.6, 0), 0xf7f3e8],
-        dot(-0.16, 1.02),
-        dot(0, 0.88),
-        dot(0.16, 0.74),
-        dot(-0.16, 0.44),
-        dot(0.16, 0.44),
-        dot(-0.16, 0.18),
-        dot(0.16, 0.18),
-      ]);
-    }),
+  visual: () => look(env, 'domino', [0.6, 1.2, 0.16], () => art.dominoShape(top, bottom), { variant: `${top}${bottom}`, gloss: true }),
 });
 
-const BALL_COLORS = [0xff3b5c, 0xf7f3e8, 0x2a9df4, 0xf7f3e8, 0xffd23f, 0xf7f3e8];
-const ballSpec = (env: GadgetEnv): PropSpec => ({
+const ballSpec = (env: GadgetEnv, kind: number): PropSpec => ({
   kind: 'ball',
   material: 'rubber',
   points: PTS.ball,
@@ -288,15 +247,18 @@ const ballSpec = (env: GadgetEnv): PropSpec => ({
   linearDamping: 0.5,
   angularDamping: 0.4,
   colliders: () => [RAPIER.ColliderDesc.ball(0.42).setTranslation(0, 0.42, 0)],
-  visual: () =>
-    look(env, 'ball', [0.84, 0.84, 0.84], () =>
-      // Six segments, like the slices of an orange, each its own colour.
-      painted(BALL_COLORS.map((color, i): [THREE.BufferGeometry, number] => [at(new THREE.SphereGeometry(0.42, 2, 5, (i * Math.PI) / 3, Math.PI / 3), 0, 0.42, 0), color])),
-    ),
+  visual: () => look(env, 'ball', [0.84, 0.84, 0.84], () => art.ballShape(kind), { variant: kind, gloss: true }),
 });
 
+/** How a loose bit is drawn, centred on the origin: a shape and what it is made of, shared under `key`. */
+export interface BitLook {
+  key: string;
+  shape: () => THREE.BufferGeometry;
+  material?: THREE.Material;
+}
+
 /** A small loose bit: rubbish out of a can, a piece of gnome, a shard of glass. It scores nothing and shrinks away. */
-export const bitSpec = (env: GadgetEnv, kind: PropSpec['kind'], material: string, color: number, half: [number, number, number], look3d?: THREE.Material): PropSpec => ({
+export const bitSpec = (env: GadgetEnv, kind: PropSpec['kind'], material: string, half: [number, number, number], drawn: BitLook): PropSpec => ({
   kind,
   material,
   points: 0,
@@ -308,11 +270,7 @@ export const bitSpec = (env: GadgetEnv, kind: PropSpec['kind'], material: string
   restitution: 0.3,
   life: 5,
   colliders: () => [RAPIER.ColliderDesc.cuboid(...half)],
-  visual: () => {
-    const P = env.props;
-    const key = `bit-${half.join('x')}`;
-    return P.mesh(P.geometry(key, () => new THREE.BoxGeometry(half[0] * 2, half[1] * 2, half[2] * 2)), look3d ?? env.mat(color));
-  },
+  visual: () => env.props.mesh(env.props.geometry(`bit-${drawn.key}`, () => kept(`bit-${drawn.key}`, drawn.shape)), drawn.material ?? finish(env)),
 });
 
 // ---------------------------------------------------------------- placing
@@ -370,7 +328,6 @@ export function scatter(b: Base, spec: PropSpec, count: number, from: THREE.Vect
 /** A rack of ten pins (sometimes two), point towards the vehicle. All ten down is a strike. */
 const pins: Builder = (b) => {
   const s = stage(b);
-  const spec = pinSpec(b.env);
   const gap = 0.62;
   const racks = b.rng.chance(0.3) ? 2 : 1;
   const first = racks === 2 ? b.rng.range(-3.2, -1.4) : s.across(b.rng, 1);
@@ -381,8 +338,15 @@ const pins: Builder = (b) => {
     const fallen = (prop: Prop): void => {
       if (++down === 10) b.env.props.score('pin', OBSTACLE_TUNING.strike, prop.body.translation(), 'wood', 'STRIKE!');
     };
+    let index = 0;
     for (let row = 0; row < 4; row++) {
-      for (let i = 0; i <= row; i++) s.put(spec, x + (i - row / 2) * gap, z + row * gap * 0.87, b.rng.range(0, 6), 0, fallen);
+      for (let i = 0; i <= row; i++) {
+        // The king stands at the point.
+        const face = index === 0 ? 0 : 1 + lookOf(b, rack * 10 + index, art.PIN_FACES - 1);
+        index++;
+        const yaw = b.rng.range(0, 6);
+        faceUphill(s.put(pinSpec(b.env, face), x + (i - row / 2) * gap, z + row * gap * 0.87, yaw, 0, fallen), yaw);
+      }
     }
   }
 };
@@ -390,7 +354,6 @@ const pins: Builder = (b) => {
 /** Traffic cones in one of a few roadworks patterns. */
 const cones: Builder = (b) => {
   const s = stage(b);
-  const spec = coneSpec(b.env);
   const z0 = b.placement.z + 0.5;
   const pattern = b.rng.pick(['row', 'chevron', 'slalom', 'lane'] as const);
   const spots: Array<[number, number]> = [];
@@ -408,25 +371,29 @@ const cones: Builder = (b) => {
     const x = s.across(b.rng, 1.6);
     for (let i = 0; i < 5; i++) for (const side of [-1, 1]) spots.push([x + side * (1.5 - i * 0.28), z0 + i * 1.9]);
   }
-  for (const [x, z] of spots) s.put(spec, x, z, b.rng.range(0, 6));
+  spots.forEach(([x, z], i) => {
+    const yaw = b.rng.range(0, 6);
+    faceUphill(s.put(coneSpec(b.env, lookOf(b, i, art.CONE_LOOKS)), x, z, yaw), yaw);
+  });
 };
 
 /** Metal trash cans with their lids on. A can that goes over spills its rubbish. */
 const cans: Builder = (b) => {
   const s = stage(b);
-  const can = canSpec(b.env);
   const lid = lidSpec(b.env);
-  const rubbish = [0xffd23f, 0x7a5230, 0xf7f3e8, 0x3ddc84, 0xd62828].map((color) => bitSpec(b.env, 'can', 'soft', color, [0.09, 0.05, 0.12]));
+  const rubbish = art.RUBBISH.map((shape, i) => bitSpec(b.env, 'can', 'soft', [0.09, 0.05, 0.12], { key: `rubbish-${i}`, shape }));
   const count = b.rng.int(3, 5);
   const x = s.across(b.rng, (count * 0.9) / 2);
   for (let i = 0; i < count; i++) {
     const cx = x + (i - (count - 1) / 2) * 0.9 + b.rng.range(-0.08, 0.08);
     const cz = b.placement.z + 1.2 + (i % 2) * 0.8 + b.rng.range(-0.15, 0.15);
-    s.put(can, cx, cz, b.rng.range(0, 6), 0, (prop) => {
+    const yaw = b.rng.range(0, 6);
+    const can = s.put(canSpec(b.env, (lookOf(b, 0, art.CAN_LOOKS) + i) % art.CAN_LOOKS), cx, cz, yaw, 0, (prop) => {
       const from = prop.body.translation();
       const v = prop.body.linvel();
       for (let k = 0; k < 4; k++) scatter(b, b.rng.pick(rubbish), 1, { x: from.x, y: from.y + 0.5, z: from.z }, { x: v.x, y: v.y + 2, z: v.z }, 2.5);
     });
+    faceUphill(can, yaw);
     s.put(lid, cx, cz, b.rng.range(0, 6), 0.885);
   }
 };
@@ -440,14 +407,10 @@ const jello: Builder = (b) => {
   const zc = b.placement.z + b.placement.length / 2;
   const centre = b.local({ x, y: b.env.profile.heightAt(zc), z: zc }, new THREE.Vector3());
   // The pool: looks only.
-  const pool = new THREE.Group();
-  pool.position.copy(centre);
-  b.group.add(pool);
-  b.mesh(new THREE.CylinderGeometry(R + 0.12, R + 0.05, 0.42, 18, 1, true), b.own(new THREE.MeshStandardMaterial({ color: 0x2a9df4, flatShading: true, side: THREE.DoubleSide })), 0, 0.21, 0, pool);
-  b.mesh(new THREE.TorusGeometry(R + 0.1, 0.09, 5, 18).rotateX(Math.PI / 2), b.env.mat(0xf7f3e8), 0, 0.42, 0, pool);
-  b.mesh(new THREE.CircleGeometry(R + 0.05, 18).rotateX(-Math.PI / 2), b.env.mat(0x8fd3ff), 0, 0.03, 0, pool);
+  b.mesh(art.poolShape(R), finish(b.env, 'gloss'), centre.x, centre.y, centre.z);
 
-  const specs = JELLO_COLORS.map((color) => jelloSpec(b.env, color));
+  const plain = JELLO_COLORS.map((color) => jelloSpec(b.env, color, null));
+  let cubes = 0;
   const step = 0.72;
   for (let layer = 0; layer < 2; layer++) {
     const reach = R - 0.45 - layer * 0.5;
@@ -457,7 +420,11 @@ const jello: Builder = (b) => {
         const dx = gx * step + shift;
         const dz = gz * step + shift;
         if (Math.hypot(dx, dz) > reach || (layer === 1 && !b.rng.chance(0.6))) continue;
-        s.put(b.rng.pick(specs), x + dx, zc + dz, b.rng.pick([0, Math.PI / 2]), 0.04 + layer * 0.54);
+        // One cube in six has something set in it.
+        const index = cubes++;
+        const color = b.rng.pick(JELLO_COLORS);
+        const spec = lookOf(b, index, 6) === 0 ? jelloSpec(b.env, color, lookOf(b, index + 100, art.JELLO_FILLINGS.length)) : plain[JELLO_COLORS.indexOf(color)]!;
+        s.put(spec, x + dx, zc + dz, b.rng.pick([0, Math.PI / 2]), 0.04 + layer * 0.54);
       }
     }
   }
@@ -492,7 +459,6 @@ const jello: Builder = (b) => {
 /** A stunt-show wall of empty cardboard boxes. */
 const boxes: Builder = (b) => {
   const s = stage(b);
-  const spec = boxSpec(b.env);
   const wide = b.rng.int(4, 6);
   const high = b.rng.int(3, 4);
   const x = s.across(b.rng, (wide * 0.6) / 2);
@@ -500,21 +466,21 @@ const boxes: Builder = (b) => {
   for (let row = 0; row < high; row++) {
     const count = wide - row;
     if (count < 1) break;
-    for (let i = 0; i < count; i++) s.put(spec, x + (i - (count - 1) / 2) * 0.6, z, b.rng.range(-0.05, 0.05), row * 0.6);
+    for (let i = 0; i < count; i++) s.put(boxSpec(b.env, lookOf(b, row * 10 + i, art.BOX_LOOKS)), x + (i - (count - 1) / 2) * 0.6, z, b.rng.range(-0.05, 0.05), row * 0.6);
   }
 };
 
 /** A neat row of garden gnomes. Hit hard, they shatter. */
 const gnomes: Builder = (b) => {
   const s = stage(b);
-  const spec = gnomeSpec(b.env);
-  const shards = [0x2a6fdb, 0xd62828, 0xf7f3e8, 0xf2c09a].map((color) => bitSpec(b.env, 'gnome', 'ceramic', color, [0.07, 0.05, 0.09]));
+  const shards = art.GNOME_BITS.map((shape, i) => bitSpec(b.env, 'gnome', 'ceramic', [0.07, 0.05, 0.09], { key: `gnome-${i}`, shape, material: finish(b.env, 'gloss') }));
+  const first = lookOf(b, 0, art.GNOME_LOOKS);
   const count = b.rng.int(4, 7);
   const x = s.across(b.rng, (count * 0.75) / 2);
   const bow = b.rng.range(-0.25, 0.25);
   for (let i = 0; i < count; i++) {
     const offset = i - (count - 1) / 2;
-    s.put(spec, x + offset * 0.75, b.placement.z + 1.5 + offset * offset * bow * 0.3, b.rng.range(-0.3, 0.3), 0, undefined, (prop, velocity) => {
+    s.put(gnomeSpec(b.env, (first + i) % art.GNOME_LOOKS), x + offset * 0.75, b.placement.z + 1.5 + offset * offset * bow * 0.3, b.rng.range(-0.3, 0.3), 0, undefined, (prop, velocity) => {
       const from = prop.body.translation();
       const where = new THREE.Vector3(from.x, from.y + 0.45, from.z);
       b.env.fx.burst(where, { color: 0xf7f3e8, count: 5, speed: 5, size: 0.25, life: 0.5 });
@@ -526,7 +492,6 @@ const gnomes: Builder = (b) => {
 /** A long snake of giant dominoes across the track: tip one and the rest follow, both ways. */
 const dominoes: Builder = (b) => {
   const s = stage(b);
-  const spec = dominoSpec(b.env);
   const side = b.rng.chance() ? 1 : -1;
   const reach = Math.min(3.4, b.env.halfWidth - 1.4);
   const z0 = b.placement.z + 0.8;
@@ -535,12 +500,17 @@ const dominoes: Builder = (b) => {
   const spacing = 0.52;
   let [px, pz] = path(0);
   let since = spacing;
+  let tile = 0;
+  let pips = lookOf(b, 999, 7);
   for (let i = 1; i <= 400; i++) {
     const [x, z] = path(i / 400);
     since += Math.hypot(x - px, z - pz);
     if (since >= spacing) {
       since = 0;
-      s.put(spec, x, z, Math.atan2(x - px, z - pz));
+      // Laid as the rules say: each one starts with the number the last one ended on.
+      const next = lookOf(b, tile++, 7);
+      s.put(dominoSpec(b.env, pips, next), x, z, Math.atan2(x - px, z - pz));
+      pips = next;
     }
     px = x;
     pz = z;
@@ -550,16 +520,17 @@ const dominoes: Builder = (b) => {
 /** A heap of beach balls: almost no weight, they bounce off down the hill. */
 const balls: Builder = (b) => {
   const s = stage(b);
-  const spec = ballSpec(b.env);
+  let count = 0;
+  const spec = (): PropSpec => ballSpec(b.env, lookOf(b, count++, art.BALL_LOOKS));
   const x = s.across(b.rng, 1.6);
   const z = b.placement.z + 2;
   const gap = 0.88;
   const yaw = (): number => b.rng.range(0, 6);
   // A hexagon of seven with a ring of extras, and three more sitting in the dips on top.
-  s.put(spec, x, z, yaw());
-  for (let i = 0; i < 6; i++) s.put(spec, x + Math.cos((i * Math.PI) / 3) * gap, z + Math.sin((i * Math.PI) / 3) * gap, yaw());
-  for (let i = 0; i < 6; i++) if (b.rng.chance(0.6)) s.put(spec, x + Math.cos((i * Math.PI) / 3 + Math.PI / 6) * gap * 1.74, z + Math.sin((i * Math.PI) / 3 + Math.PI / 6) * gap * 1.74, yaw());
-  for (let i = 0; i < 3; i++) s.put(spec, x + Math.cos((i * 2 * Math.PI) / 3 + Math.PI / 6) * gap * 0.58, z + Math.sin((i * 2 * Math.PI) / 3 + Math.PI / 6) * gap * 0.58, yaw(), 0.7);
+  s.put(spec(), x, z, yaw());
+  for (let i = 0; i < 6; i++) s.put(spec(), x + Math.cos((i * Math.PI) / 3) * gap, z + Math.sin((i * Math.PI) / 3) * gap, yaw());
+  for (let i = 0; i < 6; i++) if (b.rng.chance(0.6)) s.put(spec(), x + Math.cos((i * Math.PI) / 3 + Math.PI / 6) * gap * 1.74, z + Math.sin((i * Math.PI) / 3 + Math.PI / 6) * gap * 1.74, yaw());
+  for (let i = 0; i < 3; i++) s.put(spec(), x + Math.cos((i * 2 * Math.PI) / 3 + Math.PI / 6) * gap * 0.58, z + Math.sin((i * 2 * Math.PI) / 3 + Math.PI / 6) * gap * 0.58, yaw(), 0.7);
 };
 
 /** A big pane of glass stood across one lane. It does not survive. */
@@ -570,19 +541,18 @@ const glass: Builder = (b) => {
   const height = 1.8;
   const x = s.across(b.rng, width / 2);
   const z = 1.5;
-  const material = b.env.props.material('glass', () => new THREE.MeshStandardMaterial({ color: 0xbfe9ff, transparent: true, opacity: 0.45, flatShading: true, roughness: 0.05, side: THREE.DoubleSide }));
+  const material = b.env.props.material('glass', () => new THREE.MeshStandardMaterial({ color: 0xbfe9ff, transparent: true, opacity: 0.38, roughness: 0.05, side: THREE.DoubleSide }));
   const stand = new THREE.Group();
   stand.position.set(x, 0, z);
   b.group.add(stand);
-  const pane = b.mesh(new THREE.BoxGeometry(width, height, 0.05), material, 0, 0.3 + height / 2, 0, stand);
-  // A glint across it, so it can be seen coming.
-  const glint = b.mesh(new THREE.BoxGeometry(0.12, height * 0.8, 0.06), b.env.mat(0xffffff), -width * 0.2, 0.3 + height / 2, 0, stand);
-  glint.rotation.z = -0.5;
-  for (const side of [-1, 1]) {
-    b.box(0.16, 0.34, 0.9, 0xff6b1a, side * (width / 2 - 0.25), 0.17, 0, stand);
-    b.box(0.08, 0.5, 0.08, 0x2f3542, side * (width / 2 - 0.25), 0.5, 0, stand);
-  }
-  const shard = bitSpec(b.env, 'glass', 'glass', 0xbfe9ff, [0.2, 0.17, 0.02], material);
+  b.mesh(art.glassStand(width), finish(b.env), 0, 0, 0, stand);
+  const pane = new THREE.Group();
+  pane.position.y = 0.3 + height / 2;
+  stand.add(pane);
+  b.mesh(new THREE.BoxGeometry(width, height, 0.05), material, 0, 0, 0, pane);
+  b.mesh(art.glassTrim(width, height), finish(b.env, 'gloss'), 0, 0, 0, pane);
+  const half: [number, number, number] = [0.2, 0.17, 0.02];
+  const shard = bitSpec(b.env, 'glass', 'glass', half, { key: 'shard', shape: () => art.shardShape(half), material });
   let broken = false;
   void s;
   return {
@@ -593,7 +563,6 @@ const glass: Builder = (b) => {
         if (Math.abs(p.x - x) > width / 2 + 0.9 || Math.abs(p.z - z) > 1.1 || p.y > height + 1.2 || p.y < -1) continue;
         broken = true;
         pane.visible = false;
-        glint.visible = false;
         const v = vehicle.velocity();
         const along = b.along(vehicle);
         for (const body of vehicle.bodies) {
