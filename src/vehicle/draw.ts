@@ -102,7 +102,7 @@ const YELLOW = 0xffd23f;
 const GREEN = 0x39d98a;
 const CARDBOARD = 0xc9a06a;
 
-// ---------------------------------------------------------------- frames, junk
+// ---------------------------------------------------------------- frames, wings
 // Drawn inside a box running from -1 to 1 on every axis, then stretched to
 // the part's real half extents. +Y is up and +Z is the front.
 
@@ -269,168 +269,6 @@ const BOXED: Record<PartId, () => Prim[]> = {
     box(RED, [2.04, 2.04, 0.05], [0, 0, -0.45]),
   ],
 
-  // junk that used to be seats
-  'lawn-chair': () => [
-    box(BLUE, [1.8, 0.12, 1.3], [0, -0.1, 0.3]),
-    box(BLUE, [1.8, 1.1, 0.12], [0, 0.45, -0.45], [-0.2, 0, 0]),
-    ...[-0.9, 0.9].flatMap((x) => [box(WHITE, [0.12, 1.0, 0.12], [x, -0.5, 0.85]), box(WHITE, [0.12, 1.0, 0.12], [x, -0.5, -0.4]), box(WHITE, [0.12, 0.1, 1.5], [x, 0.25, 0.2])]),
-  ],
-  bucket: () => [cyl(RED, 0.72, 1, 2, 8), cyl(0xb8401f, 1.02, 1.02, 0.14, 8, [0, -0.9, 0])],
-  toilet: () => [
-    box(WHITE, [0.9, 0.7, 1.1], [0, -0.65, 0.1]),
-    cyl(WHITE, 0.85, 0.5, 0.7, 8, [0, -0.1, 0.25], undefined),
-    cyl(0xdcd8cc, 0.7, 0.7, 0.08, 8, [0, 0.27, 0.25]),
-    box(WHITE, [1.7, 1.1, 0.55], [0, 0.42, -0.72]),
-    box(STEEL, [0.25, 0.08, 0.12], [-0.6, 0.75, -0.42]),
-  ],
-  'bean-bag': () => [blob(0x9b5de5, 1, [0, -0.2, 0], [1, 0.8, 1]), blob(0xb07cf0, 0.55, [0, 0.45, -0.2], [1.2, 0.9, 1])],
-  'bar-stool': () => [
-    cyl(RED, 1, 1, 0.22, 8, [0, 0.89, 0]),
-    cyl(STEEL, 0.14, 0.14, 1.7, 6, [0, 0, 0]),
-    cyl(STEEL, 0.7, 0.7, 0.06, 8, [0, -0.3, 0]),
-    cyl(STEEL, 0.9, 1, 0.14, 8, [0, -0.93, 0]),
-  ],
-
-  // junk
-  anvil: () => [
-    box(IRON, [1.3, 0.45, 1.1], [0, -0.78, 0]),
-    box(IRON, [0.7, 0.75, 0.6], [0, -0.2, 0]),
-    box(0x5a5f69, [1.8, 0.7, 1.4], [0, 0.6, -0.25]),
-    cyl(0x5a5f69, 0, 0.32, 0.6, 5, [0, 0.65, 0.72], [HALF_PI, 0, 0]),
-  ],
-  'bowling-ball': () => [blob(0x6a2c91, 1), blob(BLACK, 0.12, [0.2, 0.75, 0.55]), blob(BLACK, 0.12, [-0.2, 0.75, 0.55]), blob(BLACK, 0.12, [0, 0.52, 0.8])],
-  'cinder-block': () => [box(0x9a9a94, [2, 1.96, 2], [0, -0.02, 0]), box(0x55554f, [1.2, 0.06, 0.7], [0, 0.98, 0.47]), box(0x55554f, [1.2, 0.06, 0.7], [0, 0.98, -0.47])],
-  'traffic-cone': () => [box(0xff7a1a, [2, 0.14, 2], [0, -0.93, 0]), cyl(0xff7a1a, 0.14, 0.7, 1.86, 8, [0, 0.07, 0]), cyl(WHITE, 0.4, 0.52, 0.32, 8, [0, 0.1, 0])],
-  microwave: () => [
-    box(0xdadde2, [2, 2, 1.96], [0, 0, -0.02]),
-    box(BLACK, [1.2, 1.4, 0.06], [-0.28, 0, 0.98]),
-    box(0x6d7480, [0.42, 1.6, 0.06], [0.72, 0, 0.98]),
-    box(GREEN, [0.3, 0.16, 0.08], [0.72, 0.55, 0.99]),
-  ],
-  watermelon: () => [blob(0x2f8f3f, 1, [0, 0, 0], [0.9, 0.9, 1]), blob(0x1f6a2d, 0.6, [0, 0, 0], [1.2, 1.45, 0.5]), cyl(WOOD_DARK, 0.05, 0.05, 0.2, 5, [0, 0, 1], [HALF_PI, 0, 0])],
-  'garden-gnome': () => [
-    cyl(BLUE, 0.6, 0.9, 0.9, 6, [0, -0.55, 0]),
-    blob(0xf0c8a0, 0.5, [0, 0.12, 0]),
-    cyl(WHITE, 0.45, 0, 0.5, 5, [0, -0.2, 0.35]),
-    cyl(RED, 0, 0.55, 0.75, 6, [0, 0.62, 0]),
-  ],
-  'car-battery': () => [
-    box(BLACK, [2, 1.6, 2], [0, -0.2, 0]),
-    box(0x6d7480, [2, 0.3, 2], [0, 0.72, 0]),
-    cyl(RED, 0.16, 0.16, 0.3, 6, [-0.6, 0.95, 0], undefined),
-    cyl(BLUE, 0.16, 0.16, 0.3, 6, [0.6, 0.95, 0], undefined),
-  ],
-  'crt-tv': () => [
-    box(0x5b4636, [2, 1.9, 1.5], [0, -0.05, 0.25]),
-    box(0x4a3729, [1.4, 1.4, 0.6], [0, -0.1, -0.7]),
-    box(0x7fd0c8, [1.4, 1.3, 0.06], [-0.2, 0, 1]),
-    box(BLACK, [0.3, 1.2, 0.06], [0.75, 0, 1]),
-    box(STEEL, [0.04, 0.6, 0.04], [-0.3, 1.1, 0], [0, 0, 0.5]),
-    box(STEEL, [0.04, 0.6, 0.04], [0.3, 1.1, 0], [0, 0, -0.5]),
-  ],
-  dumbbell: () => [cylX(STEEL, 0.3, 0.3, 1.4, 6), cylX(IRON, 1, 1, 0.45, 8, [-0.77, 0, 0]), cylX(IRON, 1, 1, 0.45, 8, [0.77, 0, 0])],
-  'rubber-duck': () => [
-    blob(YELLOW, 0.8, [0, -0.3, -0.15], [1, 0.8, 1.1]),
-    blob(YELLOW, 0.5, [0, 0.45, 0.35]),
-    box(0xff7a1a, [0.4, 0.14, 0.35], [0, 0.4, 0.85]),
-    cyl(YELLOW, 0, 0.35, 0.5, 4, [0, -0.05, -0.95], [-1, 0, 0]),
-  ],
-  toaster: () => [
-    box(STEEL, [2, 1.7, 2], [0, -0.15, 0]),
-    box(BLACK, [1.4, 0.06, 0.34], [0, 0.71, 0.42]),
-    box(BLACK, [1.4, 0.06, 0.34], [0, 0.71, -0.42]),
-    box(0xd9a15a, [1.2, 0.55, 0.22], [0, 0.72, 0.42]),
-    box(BLACK, [0.1, 0.3, 0.4], [1.02, 0.2, 0]),
-  ],
-  'patio-umbrella': () => [
-    cyl(STEEL, 0.035, 0.035, 2, 6),
-    cyl(RED, 0, 1, 0.5, 8, [0, 0.72, 0]),
-    cyl(WHITE, 0.5, 0.52, 0.03, 8, [0, 0.76, 0]),
-    cyl(IRON, 0.25, 0.3, 0.2, 8, [0, -0.9, 0]),
-  ],
-
-  // junk that is no use at all
-  'smelly-sock': () => [
-    box(WHITE, [1.5, 1.3, 1.2], [0, -0.3, -0.4]),
-    box(WHITE, [1.5, 1.4, 0.9], [0, 0.2, 0.5], [0.5, 0, 0]),
-    box(RED, [1.56, 0.9, 0.2], [0, -0.3, -0.9]),
-    box(0xb9b39a, [1.56, 0.8, 0.5], [0, 0.45, 0.72], [0.5, 0, 0]),
-    // The smell.
-    ...[-0.5, 0.1, 0.6].map((z, i) => box(0x9acd32, [0.2, 0.7, 0.06], [i - 1, 1.2 + (i % 2) * 0.5, z], [0, 0, 0.4 - i * 0.4])),
-  ],
-  'banana-peel': () => [
-    cyl(YELLOW, 0.2, 0.35, 0.9, 5, [0, 0.3, 0]),
-    cyl(WOOD_DARK, 0.1, 0.12, 0.5, 4, [0, 0.8, 0]),
-    ...[0, 1, 2, 3].map((i) => box(i % 2 ? 0xf5e58a : YELLOW, [0.4, 0.25, 1.0], [Math.sin((i * Math.PI) / 2) * 0.55, -0.6, Math.cos((i * Math.PI) / 2) * 0.55], [0, (i * Math.PI) / 2, 0])),
-  ],
-  'pizza-box': () => [
-    box(0xe8dcc0, [2, 1.9, 2], [0, -0.05, 0]),
-    cyl(RED, 0.62, 0.62, 0.2, 8, [0, 0.9, 0]),
-    cyl(0xf6c945, 0.42, 0.42, 0.24, 8, [0, 0.9, 0]),
-    box(0x8a6a3a, [0.5, 0.2, 0.35], [0.6, 0.92, 0.6], [0, 0.6, 0]),
-  ],
-  'rubber-chicken': () => [
-    blob(0xf5d76e, 0.75, [0, 0, -0.25], [1, 1, 0.75]),
-    cyl(0xf5d76e, 0.35, 0.6, 0.6, 6, [0, 0.1, 0.35], [HALF_PI, 0, 0]),
-    blob(0xf5d76e, 0.42, [0, 0.25, 0.78], [1, 1, 0.3]),
-    box(RED, [0.2, 0.5, 0.12], [0, 0.75, 0.8]),
-    cyl(0xff7a1a, 0, 0.2, 0.16, 4, [0, 0.2, 0.96], [HALF_PI, 0, 0]),
-    box(0xff7a1a, [0.16, 0.16, 0.3], [-0.4, -0.3, -0.85]),
-    box(0xff7a1a, [0.16, 0.16, 0.3], [0.4, -0.3, -0.85]),
-  ],
-  'old-boot': () => [
-    box(0x5a3a22, [1.7, 1.5, 0.95], [0, 0.25, -0.5]),
-    box(0x5a3a22, [1.7, 0.8, 1.2], [0, -0.45, 0.38]),
-    box(BLACK, [1.9, 0.2, 2], [0, -0.9, 0]),
-    box(0x3d2616, [1.8, 0.2, 1.0], [0, 0.95, -0.5]),
-    ...[0.0, 0.3].map((z) => box(YELLOW, [1.0, 0.08, 0.06], [0, 0.0 + z * 0.3, z])),
-    box(0xf0c8a0, [0.5, 0.2, 0.25], [0.3, -0.5, 0.98]),
-  ],
-  'fish-bones': () => [
-    box(WHITE, [0.5, 0.2, 1.3], [0, 0, -0.1]),
-    ...[-0.55, -0.3, -0.05, 0.2].map((z, i) => box(WHITE, [0.4, 1.5 - i * 0.25, 0.06], [0, 0, z])),
-    box(0xdfe6ea, [0.7, 1.1, 0.4], [0, 0, 0.75]),
-    box(BLACK, [0.74, 0.2, 0.08], [0, 0.2, 0.82]),
-    box(WHITE, [0.4, 1.7, 0.06], [0, 0, -0.95], [0.5, 0, 0]),
-    box(WHITE, [0.4, 1.7, 0.06], [0, 0, -0.95], [-0.5, 0, 0]),
-  ],
-  'teddy-bear': () => [
-    blob(0x9c6b3f, 0.75, [0, -0.35, 0], [1, 0.8, 1]),
-    blob(0x9c6b3f, 0.5, [0, 0.5, 0.05], [1.1, 0.75, 1.3]),
-    blob(0x9c6b3f, 0.2, [-0.45, 0.88, 0], [1, 0.7, 1]),
-    blob(0x9c6b3f, 0.2, [0.45, 0.88, 0], [1, 0.7, 1]),
-    blob(0xd9b98a, 0.22, [0, 0.42, 0.72], [1.2, 0.6, 1]),
-    blob(BLACK, 0.07, [-0.2, 0.6, 0.72]),
-    box(0x9c6b3f, [0.4, 0.3, 1.0], [-0.7, -0.75, 0.35]),
-    box(0x9c6b3f, [0.4, 0.3, 1.0], [0.7, -0.75, 0.35]),
-    box(0x9c6b3f, [0.35, 0.6, 0.5], [-0.82, -0.1, 0.2], [0, 0, -0.5]),
-    box(0x4f7fbf, [0.3, 0.3, 0.1], [0.25, -0.3, 0.92], [0, 0, 0.3]),
-  ],
-  'tin-can': () => [
-    cyl(STEEL, 1, 1, 2, 8),
-    cyl(RED, 1.03, 1.03, 1.2, 8, [0, -0.1, 0]),
-    cyl(0x8d929b, 0.9, 0.9, 0.3, 8, [0.25, 1.0, 0], [0, 0, -0.5]),
-  ],
-  plunger: () => [
-    cyl(WOOD, 0.14, 0.14, 1.6, 6, [0, 0.2, 0]),
-    cyl(0xc8102e, 0.3, 1, 0.5, 8, [0, -0.75, 0]),
-    cyl(0xa50d26, 1, 1, 0.08, 8, [0, -0.96, 0]),
-  ],
-  'pool-flamingo': () => [
-    ringX(0xff8fb5, 0.62, 0.3, 10, [0, -0.62, -0.15], [1, 1, 1]),
-    cyl(0xff8fb5, 0.13, 0.17, 1.2, 6, [0, 0.0, 0.62], [0.25, 0, 0]),
-    blob(0xff8fb5, 0.24, [0, 0.72, 0.82], [0.8, 0.6, 0.9]),
-    box(BLACK, [0.14, 0.12, 0.3], [0, 0.62, 1.0], [0.6, 0, 0]),
-    box(WHITE, [0.5, 0.25, 0.4], [0, -0.35, -0.75], [-0.5, 0, 0]),
-  ].map((p, i) => (i === 0 ? { ...p, rotation: [HALF_PI, 0, 0] as V3, scale: [1.3, 1.3, 1] as V3 } : p)),
-  'toilet-roll': () => [cyl(WHITE, 1, 1, 2, 10), cyl(0xb89a6a, 0.42, 0.42, 2.02, 6), box(WHITE, [0.9, 0.04, 0.9], [0.55, -0.98, 0.9])],
-  lampshade: () => [
-    cyl(0xe9d8a6, 0.55, 1, 1.5, 8, [0, 0.25, 0]),
-    cyl(0xb08a3c, 0.57, 0.57, 0.08, 8, [0, 1.0, 0]),
-    cyl(0xb08a3c, 1.02, 1.02, 0.08, 8, [0, -0.5, 0]),
-    ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => box(RED, [0.06, 0.5, 0.06], [Math.sin((i * Math.PI) / 4) * 0.95, -0.75, Math.cos((i * Math.PI) / 4) * 0.95])),
-  ],
-
   // wings: lying flat, the root at -X and the tip at +X
   'wood-plank': () => [box(WOOD, [2, 2, 2]), box(WOOD_DARK, [0.06, 2.02, 2.02], [-0.5, 0, 0]), box(WOOD_DARK, [0.04, 2.04, 0.3], [0.45, 0, 0.3]), blob(IRON, 0.05, [-0.9, 1, 0.5], [1, 2, 3])],
   'scaffold-board': () => [
@@ -481,7 +319,7 @@ const BOXED: Record<PartId, () => Prim[]> = {
   ],
 };
 
-/** A frame, piece of junk or wing, drawn to fill its half extents. Unknown ids get a plain box. */
+/** A frame or wing, drawn to fill its half extents. Unknown ids get a plain box. */
 export function drawBoxed(id: PartId, half: readonly [number, number, number]): THREE.Mesh {
   const prims = BOXED[id]?.() ?? [box(0xff00ff, [2, 2, 2])];
   return build(prims, [half[0], half[1], half[2]]);
@@ -526,19 +364,9 @@ export function drawWheel(id: PartId, wheel: WheelStats): THREE.Mesh {
 
 // ---------------------------------------------------------------- axles
 // Drawn at real size: lying along X, `length` long, centred.
-
-const AXLE: Record<PartId, (length: number, r: number) => Prim[]> = {
-  'rolling-pin': (length, r) => [cylX(0xd9b382, r, r, length * 0.6, 8), cylX(WOOD, r * 0.5, r * 0.5, length, 6)],
-  broom: (length, r) => [cylX(0xc2a15a, r, r, length, 6), box(RED, [0.05, 0.06, 0.26], [length / 2 - 0.03, 0, 0]), box(YELLOW, [0.05, 0.16, 0.28], [length / 2 - 0.03, -0.1, 0])],
-  'hockey-stick': (length, r) => [box(0x2e4057, [length, r * 1.6, r * 1.2]), box(WHITE, [length * 0.12, r * 1.7, r * 1.3], [-length * 0.42, 0, 0]), box(BLACK, [0.03, 0.07, 0.26], [length / 2 - 0.015, -0.02, 0.12])],
-  'baseball-bat': (length, r) => [cylX(0xb5651d, r * 0.55, r * 1.1, length, 8), cylX(0x8a4a12, r * 0.9, r * 0.9, 0.03, 8, [-length / 2, 0, 0])],
-  'pool-noodle': (length, r) => [cylX(GREEN, r, r, length, 8), cylX(0x1f9d63, r * 0.4, r * 0.4, length * 1.005, 6)],
-  crowbar: (length, r) => [cylX(0x9b2226, r, r, length, 6), box(0x9b2226, [0.03, 0.03, 0.1], [length / 2 - 0.015, 0, 0.04]), box(0x9b2226, [0.03, 0.03, 0.08], [-length / 2 + 0.015, 0, -0.03])],
-};
-
-export function drawAxle(id: PartId, axle: Pick<AxleStats, 'radius'>, length: number): THREE.Mesh {
-  const prims = AXLE[id]?.(length, axle.radius) ?? [cylX(STEEL, axle.radius, axle.radius, length, 6)];
-  return build(prims);
+/** A plain steel stub. The old axles that were household sticks are drawn in junk-art.ts. */
+export function drawAxle(axle: Pick<AxleStats, 'radius'>, length: number): THREE.Mesh {
+  return build([cylX(STEEL, axle.radius, axle.radius, length, 6)]);
 }
 
 /**

@@ -35,7 +35,8 @@ export interface Assets {
   visual(model: string | null, fallback: () => THREE.Object3D, options?: VisualOptions): THREE.Group;
 }
 
-const SHARED = 'sharedAsset';
+/** Mark on `userData` of meshes whose geometry and material are shared, so `disposeObject` leaves them be. */
+export const SHARED = 'sharedAsset';
 
 /**
  * Frees an object's geometries and materials. Meshes that came from the

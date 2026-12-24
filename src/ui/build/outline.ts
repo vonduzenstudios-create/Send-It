@@ -8,7 +8,9 @@
  * anywhere; they never catch a raycast.
  */
 import * as THREE from 'three';
+
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { SHARED } from '../../core/assets';
 
 const VERTEX = /* glsl */ `
   attribute vec3 smoothNormal;
@@ -48,6 +50,9 @@ function withSmoothNormals(geometry: THREE.BufferGeometry): THREE.BufferGeometry
   return welded;
 }
 
+/** Hulls of geometries that are shared between items and never freed: worked out once, kept with them. */
+const hulls = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+
 const noRaycast = (): void => {};
 
 export function addOutline(target: THREE.Object3D, color: number): Outline {
@@ -75,8 +80,12 @@ export function addOutline(target: THREE.Object3D, color: number): Outline {
     if (child instanceof THREE.Mesh && !child.userData.outline && child.geometry?.getAttribute('position')) meshes.push(child);
   });
   for (const mesh of meshes) {
-    const geometry = withSmoothNormals(mesh.geometry);
-    geometries.push(geometry);
+    let geometry = hulls.get(mesh.geometry);
+    if (!geometry) {
+      geometry = withSmoothNormals(mesh.geometry);
+      if (mesh.userData[SHARED]) hulls.set(mesh.geometry, geometry);
+      else geometries.push(geometry);
+    }
     for (const [material, order] of [
       [ghostMaterial, 8],
       [hullMaterial, 1],

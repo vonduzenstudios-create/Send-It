@@ -10,6 +10,7 @@ import type { Attachment, PartId } from '../core/contracts';
 import { frameStats, junkStats, wheelStats, wingStats } from './catalogue';
 import type { AxleStats, JunkStats, PartModel, WheelStats, WingStats } from './catalogue';
 import { drawAxle, drawBoxed, drawSpring, drawWheel } from './draw';
+import { drawJunk, drawStickAxle, drawStickJunk } from './junk-art';
 import type { Layout } from './layout';
 
 type Half = readonly [number, number, number];
@@ -28,20 +29,10 @@ export function wheelVisual(assets: Assets, id: PartId, wheel: WheelStats): THRE
   });
 }
 
-/** A piece of junk, centred on its box. The old axles are drawn as the sticks they are. */
+/** A piece of junk, centred on its box and filling it. The old axles are drawn as the sticks they are. */
 export function junkVisual(assets: Assets, id: PartId, junk: JunkStats): THREE.Group {
-  const radius = junk.rod;
-  if (radius === undefined) return boxedVisual(assets, id, junk.half, junk.model);
-  const draw = (): THREE.Object3D => {
-    const mesh = drawAxle(id, { radius }, junk.half[0] * 2);
-    // Some sticks hang off-centre (a broom's head): centre the drawing on the box the piece fills.
-    mesh.geometry.computeBoundingBox();
-    const middle = mesh.geometry.boundingBox!.getCenter(new THREE.Vector3());
-    mesh.position.sub(middle);
-    const holder = new THREE.Group();
-    holder.add(mesh);
-    return holder;
-  };
+  const draw = (): THREE.Object3D =>
+    (junk.rod === undefined ? drawJunk(id, junk.half) : drawStickJunk(id, junk.half, junk.rod)) ?? drawBoxed(id, junk.half);
   return assets.visual(junk.model?.name ?? null, draw, {
     size: [junk.half[0] * 2, junk.half[1] * 2, junk.half[2] * 2],
     rotation: junk.model?.rotation,
@@ -49,16 +40,19 @@ export function junkVisual(assets: Assets, id: PartId, junk: JunkStats): THREE.G
   });
 }
 
+/** An old build's axle: the household stick it was, or a plain steel bar. */
+const drawOldAxle = (id: PartId, axle: AxleStats, length: number): THREE.Mesh => drawStickAxle(id, length, axle.radius) ?? drawAxle(axle, length);
+
 export function axleVisual(assets: Assets, id: PartId, axle: AxleStats, length: number): THREE.Group {
   const model = axle.model;
   // `contain` models keep their shape (a hockey stick keeps its blade), sized by their length alone.
   const size: [number, number, number] = model?.fit === 'contain' ? [length, length, length] : [length, axle.radius * 2, axle.radius * 2];
   const options = { size, rotation: model?.rotation, fit: model?.fit };
   const shift = model?.shift;
-  if (!model || !shift) return assets.visual(model?.name ?? null, () => drawAxle(id, axle, length), options);
+  if (!model || !shift) return assets.visual(model?.name ?? null, () => drawOldAxle(id, axle, length), options);
   // Same swap as `assets.visual`, plus the shift, which must apply to the model and not to the drawn shape.
   const group = new THREE.Group();
-  const drawn = drawAxle(id, axle, length);
+  const drawn = drawOldAxle(id, axle, length);
   group.add(drawn);
   assets.loadModel(model.name).then(
     (loaded) => {
@@ -170,7 +164,7 @@ export function addRunningGear(assets: Assets, group: THREE.Group, layout: Layou
     if (mount.axleIndex < 0 || !layout.axleId) {
       const inner = Math.max(0, layout.frame.half[0] - 0.15);
       const outer = Math.abs(mount.x) + mount.wheel.width / 2 + 0.02;
-      stub = layout.axleId ? axleVisual(assets, layout.axleId, layout.axle, outer - inner) : new THREE.Group().add(drawAxle('stub', layout.axle, outer - inner));
+      stub = layout.axleId ? axleVisual(assets, layout.axleId, layout.axle, outer - inner) : new THREE.Group().add(drawAxle(layout.axle, outer - inner));
       stub.name = 'axle';
       stub.position.set((mount.side * (inner + outer)) / 2, mount.y, mount.z);
       if (mount.side < 0) stub.rotation.y = Math.PI;
