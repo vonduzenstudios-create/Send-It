@@ -11,7 +11,7 @@
  * off the track. Nobody gets hurt; the vehicle loses the momentum it handed
  * over, which for a tortoise is quite a lot.
  *
- * The look of each animal goes through `ctx.assets.visual`: name a model in
+ * The look of each animal (pet-art.ts) goes through `ctx.assets.visual`: name a model in
  * `PET_MODELS` to replace the code-drawn one (the legs then stop swinging,
  * the walk still bobs).
  */
@@ -21,6 +21,7 @@ import type { BodyTag, Vehicle } from '../core/contracts';
 import { PROP_GROUPS } from '../core/physics';
 import type { Rng } from '../core/rng';
 import type { Base, Builder, GadgetEnv } from './gadgets';
+import { drawCat, drawDog, drawDuck, drawTortoise, type Rig } from './pet-art';
 
 export type PetKind = 'dog' | 'cat' | 'duck' | 'duckling' | 'tortoise';
 
@@ -85,157 +86,27 @@ const _q2 = new THREE.Quaternion();
 
 // ---------------------------------------------------------------- drawing
 
-interface Rig {
-  root: THREE.Object3D;
-  legs: THREE.Object3D[];
-  head: THREE.Object3D | null;
-  tail: THREE.Object3D | null;
-  stars: THREE.Object3D;
-}
-
-/** Paint shop: shared flat-shaded materials and box/shape geometries, freed with the track. */
-function shop(env: GadgetEnv) {
-  const P = env.props;
-  const mat = (color: number): THREE.Material => P.material(`pet-${color}`, () => new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.85 }));
-  const geo = (key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry => P.geometry(`pet-${key}`, make);
-  const piece = (parent: THREE.Object3D, key: string, make: () => THREE.BufferGeometry, color: number, x = 0, y = 0, z = 0): THREE.Mesh => {
-    const mesh = P.mesh(geo(key, make), mat(color), x, y, z);
-    parent.add(mesh);
-    return mesh;
-  };
-  const box = (parent: THREE.Object3D, w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0): THREE.Mesh =>
-    piece(parent, `box-${w}-${h}-${d}`, () => new THREE.BoxGeometry(w, h, d), color, x, y, z);
-  /** A joint to swing a limb from. */
-  const pivot = (parent: THREE.Object3D, x: number, y: number, z: number): THREE.Group => {
-    const g = new THREE.Group();
-    g.position.set(x, y, z);
-    parent.add(g);
-    return g;
-  };
-  return { mat, geo, piece, box, pivot };
-}
-
-function starRing(env: GadgetEnv, parent: THREE.Object3D, y: number, radius: number): THREE.Object3D {
-  const { piece, pivot } = shop(env);
-  const ring = pivot(parent, 0, y, 0);
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2;
-    const star = piece(ring, 'star', () => new THREE.OctahedronGeometry(0.06, 0), 0xffe14d, Math.cos(a) * radius, 0, Math.sin(a) * radius);
-    star.userData.noShadow = true;
+/**
+ * An animal's look. Its colours come from `rng`, which also times its first
+ * steps, so keep the number of draws here as it is; anything new about its
+ * looks comes from the fork.
+ */
+function draw(env: GadgetEnv, kind: PetKind, rng: Rng): Rig {
+  const looks = rng.fork('looks');
+  switch (kind) {
+    case 'dog': {
+      const fur = rng.pick([0xd0914f, 0x8f5c2e, 0xecd9b2, 0x3a3432]);
+      return drawDog(env, fur, rng.pick([0xfbf6ea, 0x5a3a1e, 0x1f1b1a]), looks);
+    }
+    case 'cat': {
+      const fur = rng.pick([0x43434f, 0xf59a42, 0xdcdcd4, 0x94887a]);
+      return drawCat(env, fur, fur === 0xdcdcd4 ? 0xfbf6ea : rng.pick([0xfbf6ea, fur]), looks);
+    }
+    case 'tortoise':
+      return drawTortoise(env, rng.pick([0x6f9a3c, 0x8a6432, 0x9aa53e]));
+    default:
+      return drawDuck(env, kind === 'duckling', looks);
   }
-  ring.visible = false;
-  return ring;
-}
-
-function drawDog(env: GadgetEnv, rng: Rng): Rig {
-  const { box, piece, pivot } = shop(env);
-  const fur = rng.pick([0xc98b4a, 0x8a5a2b, 0xe8d6b0, 0x2f2a28]);
-  const patch = rng.pick([0xf7f3e8, 0x5a3a1e, 0x1f1b1a]);
-  const root = new THREE.Group();
-  const legs: THREE.Object3D[] = [];
-  for (const [x, z] of [[-0.1, 0.27], [0.1, 0.27], [-0.1, -0.27], [0.1, -0.27]] as const) {
-    const hip = pivot(root, x, 0.4, z);
-    box(hip, 0.09, 0.38, 0.09, fur, 0, -0.2, 0);
-    box(hip, 0.1, 0.05, 0.13, patch, 0, -0.38, 0.02);
-    legs.push(hip);
-  }
-  box(root, 0.3, 0.28, 0.72, fur, 0, 0.5, 0);
-  box(root, 0.31, 0.12, 0.3, patch, 0, 0.6, -0.12);
-  box(root, 0.24, 0.06, 0.2, 0xd62828, 0, 0.66, 0.3); // collar
-  const head = pivot(root, 0, 0.7, 0.38);
-  box(head, 0.26, 0.24, 0.26, fur, 0, 0.04, 0.06);
-  box(head, 0.16, 0.12, 0.16, patch, 0, -0.03, 0.24);
-  box(head, 0.07, 0.05, 0.04, 0x1f1b1a, 0, 0.02, 0.33); // nose
-  for (const side of [-1, 1]) {
-    box(head, 0.05, 0.05, 0.02, 0x1f1b1a, side * 0.07, 0.09, 0.19);
-    const ear = box(head, 0.06, 0.18, 0.12, patch, side * 0.15, 0.04, 0.02);
-    ear.rotation.z = side * 0.35;
-  }
-  const tongue = box(head, 0.06, 0.02, 0.08, 0xff7a9c, 0.03, -0.1, 0.27);
-  tongue.rotation.x = 0.4;
-  const tail = pivot(root, 0, 0.6, -0.36);
-  const t = box(tail, 0.06, 0.06, 0.26, fur, 0, 0.06, -0.11);
-  t.rotation.x = 0.7;
-  void piece;
-  return { root, legs, head, tail, stars: starRing(env, root, 1.0, 0.2) };
-}
-
-function drawCat(env: GadgetEnv, rng: Rng): Rig {
-  const { box, piece, pivot } = shop(env);
-  const fur = rng.pick([0x3b3b46, 0xf29e4c, 0xd8d8d0, 0x8a7f72]);
-  const belly = fur === 0xd8d8d0 ? 0xf7f3e8 : rng.pick([0xf7f3e8, fur]);
-  const root = new THREE.Group();
-  const legs: THREE.Object3D[] = [];
-  for (const [x, z] of [[-0.06, 0.15], [0.06, 0.15], [-0.06, -0.15], [0.06, -0.15]] as const) {
-    const hip = pivot(root, x, 0.24, z);
-    box(hip, 0.06, 0.24, 0.06, fur, 0, -0.12, 0);
-    box(hip, 0.065, 0.04, 0.08, belly, 0, -0.22, 0.01);
-    legs.push(hip);
-  }
-  box(root, 0.18, 0.16, 0.44, fur, 0, 0.3, 0);
-  box(root, 0.16, 0.05, 0.36, belly, 0, 0.22, 0.02);
-  const head = pivot(root, 0, 0.4, 0.24);
-  box(head, 0.18, 0.15, 0.15, fur, 0, 0.03, 0.04);
-  box(head, 0.09, 0.06, 0.04, belly, 0, -0.01, 0.12);
-  box(head, 0.03, 0.02, 0.02, 0xff7a9c, 0, 0.01, 0.14);
-  for (const side of [-1, 1]) {
-    piece(head, 'cat-ear', () => new THREE.ConeGeometry(0.045, 0.09, 4), fur, side * 0.06, 0.14, 0.03);
-    box(head, 0.04, 0.03, 0.02, 0x9be564, side * 0.045, 0.05, 0.12);
-    box(head, 0.012, 0.03, 0.022, 0x111111, side * 0.045, 0.05, 0.123);
-  }
-  const tail = pivot(root, 0, 0.36, -0.21);
-  const base = box(tail, 0.045, 0.045, 0.24, fur, 0, 0.08, -0.08);
-  base.rotation.x = -1.1;
-  const tip = box(tail, 0.045, 0.045, 0.14, fur, 0, 0.26, -0.06);
-  tip.rotation.x = 0.4;
-  return { root, legs, head, tail, stars: starRing(env, root, 0.62, 0.14) };
-}
-
-function drawDuck(env: GadgetEnv, baby: boolean): Rig {
-  const { box, pivot } = shop(env);
-  const body = baby ? 0xffd23f : 0xf7f3e8;
-  const root = new THREE.Group();
-  const s = baby ? 0.45 : 1;
-  const inner = pivot(root, 0, 0, 0);
-  inner.scale.setScalar(s);
-  const legs: THREE.Object3D[] = [];
-  for (const x of [-0.06, 0.06]) {
-    const hip = pivot(inner, x, 0.12, 0);
-    box(hip, 0.03, 0.12, 0.03, 0xff9f1c, 0, -0.06, 0);
-    box(hip, 0.08, 0.02, 0.1, 0xff9f1c, 0, -0.115, 0.03);
-    legs.push(hip);
-  }
-  box(inner, 0.24, 0.18, 0.34, body, 0, 0.22, 0);
-  box(inner, 0.16, 0.08, 0.1, body, 0, 0.27, -0.2); // tail feathers
-  for (const side of [-1, 1]) box(inner, 0.04, 0.12, 0.22, baby ? 0xf5c400 : 0xe6e1d3, side * 0.13, 0.23, -0.02);
-  const head = pivot(inner, 0, 0.36, 0.14);
-  box(head, 0.14, 0.14, 0.14, body, 0, 0.04, 0);
-  box(head, 0.09, 0.03, 0.1, 0xff9f1c, 0, 0.01, 0.1);
-  for (const side of [-1, 1]) box(head, 0.02, 0.03, 0.03, 0x111111, side * 0.07, 0.07, 0.03);
-  return { root, legs, head, tail: null, stars: starRing(env, root, 0.6 * s, 0.12 * s) };
-}
-
-function drawTortoise(env: GadgetEnv, rng: Rng): Rig {
-  const { box, piece, pivot } = shop(env);
-  const shell = rng.pick([0x6b8f3a, 0x7a5a2e, 0x8f9a3a]);
-  const skin = 0x9aa86a;
-  const root = new THREE.Group();
-  const legs: THREE.Object3D[] = [];
-  for (const [x, z] of [[-0.24, 0.24], [0.24, 0.24], [-0.24, -0.22], [0.24, -0.22]] as const) {
-    const hip = pivot(root, x, 0.12, z);
-    box(hip, 0.12, 0.14, 0.12, skin, 0, -0.05, 0);
-    legs.push(hip);
-  }
-  const dome = piece(root, 'tortoise-shell', () => new THREE.SphereGeometry(0.4, 7, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.85, 0.75, 1.05), shell, 0, 0.08, 0);
-  dome.rotation.y = Math.PI / 7;
-  piece(root, 'tortoise-rim', () => new THREE.CylinderGeometry(0.36, 0.36, 0.06, 7).scale(0.95, 1, 1.18), 0xd9c27a, 0, 0.09, 0);
-  for (const [x, z] of [[0, 0.06], [-0.14, -0.1], [0.14, -0.1], [0, -0.26]] as const) box(root, 0.12, 0.02, 0.12, 0xd9c27a, x, 0.39 - Math.abs(z) * 0.3, z);
-  const head = pivot(root, 0, 0.2, 0.42);
-  box(head, 0.14, 0.12, 0.18, skin, 0, 0, 0.05);
-  for (const side of [-1, 1]) box(head, 0.02, 0.03, 0.03, 0x111111, side * 0.07, 0.03, 0.1);
-  const tail = pivot(root, 0, 0.12, -0.42);
-  box(tail, 0.05, 0.04, 0.1, skin, 0, 0, -0.04);
-  return { root, legs, head, tail, stars: starRing(env, root, 0.62, 0.2) };
 }
 
 // ---------------------------------------------------------------- one animal
@@ -269,6 +140,7 @@ interface Pet {
   /** Seconds it has been walking into something without getting anywhere. */
   stuck: number;
   fade: number;
+  blink: number;
   rise: THREE.Quaternion;
 }
 
@@ -309,7 +181,7 @@ function makePet(b: Base, kind: PetKind, x: number, z: number, yaw: number, grou
   );
   body.lockRotations(true, true);
   const rng = b.rng.fork(`pet-${kind}-${x.toFixed(2)}`);
-  const rig = kind === 'dog' ? drawDog(b.env, rng) : kind === 'cat' ? drawCat(b.env, rng) : kind === 'tortoise' ? drawTortoise(b.env, rng) : drawDuck(b.env, kind === 'duckling');
+  const rig = draw(b.env, kind, rng);
   const box = new THREE.Box3().setFromObject(rig.root);
   const size = box.getSize(new THREE.Vector3());
   const visual = b.env.ctx.assets.visual(PET_MODELS[kind], () => rig.root, { size: [size.x, size.y, size.z], anchor: 'bottom' });
@@ -336,6 +208,7 @@ function makePet(b: Base, kind: PetKind, x: number, z: number, yaw: number, grou
     decided: new Set(),
     stuck: 0,
     fade: 1,
+    blink: Math.abs(x * 7.3) % 3,
     rise: new THREE.Quaternion(),
   };
   return pet;
@@ -669,6 +542,9 @@ export const pets: Builder = (b) => {
           if (pet.kind === 'tortoise') rig.head.scale.setScalar(pet.mood === 'tumble' || pet.mood === 'getup' || pet.mood === 'dazed' ? 0.25 : 1);
         }
         if (pet.kind === 'tortoise') for (const leg of rig.legs) leg.scale.setScalar(pet.mood === 'tumble' || pet.mood === 'getup' || pet.mood === 'dazed' ? 0.2 : 1);
+        // A blink now and then; eyes screwed shut in a tumble.
+        pet.blink = (pet.blink + dt) % 3.4;
+        if (rig.eyes) rig.eyes.scale.y = pet.mood === 'tumble' || (pet.blink < 0.12 && pet.mood !== 'stare') ? 0.12 : pet.mood === 'stare' ? 1.25 : 1;
         // Cartoon squash on a hit, and stars once it is up again.
         rig.stars.visible = pet.mood === 'dazed' && pet.kind !== 'cat';
         if (rig.stars.visible) rig.stars.rotation.y += dt * 5;

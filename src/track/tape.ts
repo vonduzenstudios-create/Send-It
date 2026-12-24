@@ -166,8 +166,17 @@ function tapeMaterial(): THREE.MeshStandardMaterial {
   pen.fillRect(0, 29, 256, 3);
   pen.font = 'bold 22px Arial, sans-serif';
   pen.textBaseline = 'middle';
-  pen.fillText('CAUTION', 14, 17);
-  pen.fillText('CAUTION', 142, 17);
+  pen.fillText('CAUTION', 10, 17, 104);
+  pen.fillText('OOPSIE', 144, 17, 92);
+  // Slanting bars between the words.
+  for (const x of [118, 246]) {
+    pen.beginPath();
+    pen.moveTo(x - 4, 32);
+    pen.lineTo(x + 6, 0);
+    pen.lineTo(x + 14, 0);
+    pen.lineTo(x + 4, 32);
+    pen.fill();
+  }
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.colorSpace = THREE.SRGBColorSpace;
