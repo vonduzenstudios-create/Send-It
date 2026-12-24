@@ -71,6 +71,8 @@ A dump truck backs up to the pile bay and tips the round's parts into one heap. 
 
 The build HUD is one row at the top plus the small undo button: the countdown, four category chips (frames, wheels, planks, junk) and the extra-truckload button. A chip lights its kind up in the pile with a glowing cel outline (`build/outline.ts`: an inverted hull, plus a faint silhouette wherever the item is buried); a second tap puts it out, and three quick taps fling every item of that kind out of the yard (deliberately not explained anywhere in the game). The build goes when the timer runs out, filling any bare corner from the pile; tapping the countdown (labelled "Send it" in tiny type) skips ahead and sends it now (`skipTimer`). The camera follows the work (`FOCUS_SPAN`): the vehicle and the pile equally at first, the pile while digging, the vehicle once a held item is carried up past the back of the bay, straight back to the pile once it is placed, and back to both after a couple of seconds untouched.
 
+**Yard looks.** The truck is `build/truck.ts` and the turntable, ground, pile bay and scrapyard are `build/props.ts`; junk is `src/vehicle/junk-art.ts`. All of it is drawn in code with the modelling kit in `src/core/sculpt.ts`: bevelled blocks, lathed profiles, tubes and slabs, each with its own colour, shine, metalness and glow, merged into one mesh and one draw call. Junk is drawn in centimetres and then fitted to its box in the catalogue, so a drawing can never disagree with the physics (`tests/junk-art.test.ts` checks every one). Each drawing is made once and shared by every copy. Keep anything that stands up in the yard clear of the bay and the turntable, because items get dropped there, and remember nothing in the scenery is solid.
+
 The yard measures parts from `createPartPreview` and finds glue spots by raycasting `createBuildPreview`, so it never needs a part's stats. Until all four wheels are on it shows the wheels from the loose part previews at estimated positions; after that `createBuildPreview` draws the real thing. Each camera framing is fitted (`build/framing.ts`) to the band below the top row; nothing in the pile can end up under a button.
 
 ## Events
@@ -230,7 +232,7 @@ A `model` in the catalogue replaces the drawing. The models that used to stand i
 2. Put it in `public/models/<group>/<name>.glb`, lowercase with dashes, for example `public/models/frames/shopping-cart.glb`. Its model name is then `frames/shopping-cart`.
 3. Scale and origin do not matter. The game centres the model and fits it to the box the part occupies. What does matter is that the model fills its own bounding box sensibly, with no stray far-away pieces.
 4. Orientation: the game's axes are `+Y` up and `+Z` forward (down the track). Wheels spin around `X`. If a model stands the wrong way, give a `rotation` where it is used instead of re-exporting.
-5. Point a part at it: in the vehicle catalogue (`src/vehicle/catalogue.ts`) add `model: { name: 'frames/shopping-cart' }`. Remove that line and the part is code-drawn again.
+5. Point a part at it: in the vehicle catalogue (`src/vehicle/catalogue.ts`) add `model: { name: 'frames/shopping-cart' }`. Remove that line and the part is code-drawn again (junk in `src/vehicle/junk-art.ts`, everything else in `src/vehicle/art/`).
 6. Add a line to `public/models/CREDITS.md` if someone else made it. Only CC0 or your own work.
 
 The whole Kenney Toy Car Kit is not in the repository, only the pieces listed in `public/models/CREDITS.md`.

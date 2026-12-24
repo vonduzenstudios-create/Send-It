@@ -12,7 +12,7 @@
 import type { VisualOptions } from '../core/assets';
 import type { JunkDump, PartCatalogue, PartId, PartInfo, PartKind } from '../core/contracts';
 
-/** Optional model for a part's looks. Leave it out and the part is drawn by code (src/vehicle/draw.ts). Physics ignores it. */
+/** Optional model for a part's looks. Leave it out and the part is drawn by code (src/vehicle/art, junk-art.ts). Physics ignores it. */
 export interface PartModel {
   name: string;
   rotation?: VisualOptions['rotation'];
@@ -364,10 +364,7 @@ export const JUNK: ReadonlyArray<Part<'junk', JunkStats>> = [
   junk('anvil', 'Anvil', { material: 'metal', breakAt: 18, half: [0.12, 0.11, 0.24], mass: 45, friction: 0.5, restitution: 0.05 }),
   junk('bowling-ball', 'Bowling Ball', { material: 'plastic', half: [0.11, 0.11, 0.11], shape: 'ball', mass: 7, friction: 0.3, restitution: 0.3 }),
   junk('cinder-block', 'Cinder Block', { material: 'ceramic', half: [0.1, 0.1, 0.2], mass: 14, friction: 0.9, restitution: 0.05 }),
-  junk('traffic-cone', 'Traffic Cone', { material: 'plastic',
-    model: { name: 'kenney-toy-car-kit/item-cone' },
-    half: [0.14, 0.25, 0.14], mass: 2, friction: 0.7, restitution: 0.5,
-  }),
+  junk('traffic-cone', 'Traffic Cone', { material: 'plastic', half: [0.14, 0.25, 0.14], mass: 2, friction: 0.7, restitution: 0.5 }),
   junk('microwave', 'Microwave', { material: 'metal', half: [0.24, 0.15, 0.18], mass: 13, friction: 0.5, restitution: 0.15 }),
   junk('watermelon', 'Watermelon', { material: 'soft', breakAt: 16, half: [0.14, 0.14, 0.14], shape: 'ball', mass: 8, friction: 0.5, restitution: 0.2 }),
   junk('garden-gnome', 'Garden Gnome', { material: 'ceramic', half: [0.1, 0.2, 0.1], mass: 4, friction: 0.6, restitution: 0.2 }),

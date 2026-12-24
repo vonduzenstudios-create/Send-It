@@ -1,22 +1,26 @@
 /**
  * Looks for parts and whole vehicles. Every part goes through
  * `ctx.assets.visual`, so it is the catalogue's model when there is one and
- * the code-drawn shape from draw.ts otherwise. Physics never reads any of this.
+ * the code-drawn shape (art/ and junk-art.ts) otherwise. Physics never reads any of this.
  */
 import * as THREE from 'three';
 import { disposeObject, fitModel } from '../core/assets';
 import type { Assets } from '../core/assets';
 import type { Attachment, PartId } from '../core/contracts';
+import { block, rod, sculpt } from '../core/sculpt';
 import { frameStats, junkStats, wheelStats, wingStats } from './catalogue';
 import type { AxleStats, JunkStats, PartModel, WheelStats, WingStats } from './catalogue';
 import { drawBeam, drawBody, drawSpring, drawStub, drawWheel } from './art';
-import { drawAxle, drawBoxed } from './draw';
+import { drawJunk, drawStickAxle, drawStickJunk } from './junk-art';
 import type { Layout } from './layout';
 
 type Half = readonly [number, number, number];
 
+/** What a part nobody has drawn yet looks like: a loud box, so it gets noticed. */
+const drawBoxed = (half: Half): THREE.Mesh => sculpt([block(half[0] * 2, half[1] * 2, half[2] * 2, 0xff00ff)]);
+
 function boxedVisual(assets: Assets, id: PartId, half: Half, model?: PartModel): THREE.Group {
-  return assets.visual(model?.name ?? null, () => drawBody(id, half) ?? drawBoxed(id, half), {
+  return assets.visual(model?.name ?? null, () => drawBody(id, half) ?? drawBoxed(half), {
     size: [half[0] * 2, half[1] * 2, half[2] * 2],
     rotation: model?.rotation,
   });
@@ -29,26 +33,20 @@ export function wheelVisual(assets: Assets, id: PartId, wheel: WheelStats): THRE
   });
 }
 
-/** A piece of junk, centred on its box. The old axles are drawn as the sticks they are. */
+/** A piece of junk, centred on its box and filling it. The old axles are drawn as the sticks they are. */
 export function junkVisual(assets: Assets, id: PartId, junk: JunkStats): THREE.Group {
-  const radius = junk.rod;
-  if (radius === undefined) return boxedVisual(assets, id, junk.half, junk.model);
-  const draw = (): THREE.Object3D => {
-    const mesh = drawAxle(id, { radius }, junk.half[0] * 2);
-    // Some sticks hang off-centre (a broom's head): centre the drawing on the box the piece fills.
-    mesh.geometry.computeBoundingBox();
-    const middle = mesh.geometry.boundingBox!.getCenter(new THREE.Vector3());
-    mesh.position.sub(middle);
-    const holder = new THREE.Group();
-    holder.add(mesh);
-    return holder;
-  };
+  const draw = (): THREE.Mesh =>
+    (junk.rod === undefined ? drawJunk(id, junk.half) : drawStickJunk(id, junk.half, junk.rod)) ?? drawBoxed(junk.half);
   return assets.visual(junk.model?.name ?? null, draw, {
     size: [junk.half[0] * 2, junk.half[1] * 2, junk.half[2] * 2],
     rotation: junk.model?.rotation,
     fit: junk.model?.fit,
   });
 }
+
+/** An old build's axle: the household stick it was, or a plain steel bar. */
+const drawAxle = (id: PartId, axle: AxleStats, length: number): THREE.Mesh =>
+  drawStickAxle(id, length, axle.radius) ?? sculpt([rod(axle.radius, axle.radius, length, 0x9aa3af).turn(0, 0, Math.PI / 2)]);
 
 export function axleVisual(assets: Assets, id: PartId, axle: AxleStats, length: number): THREE.Group {
   const model = axle.model;

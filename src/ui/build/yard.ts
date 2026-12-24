@@ -39,7 +39,8 @@ import type { Rng } from '../../core/rng';
 import { fitOverview } from './framing';
 import { addOutline } from './outline';
 import type { Outline } from './outline';
-import { createDumpTruck, createGround, createTurntable, TRUCK_BED_HEIGHT, TURNTABLE_HEIGHT, TURNTABLE_RADIUS } from './props';
+import { createGround, createTurntable, TURNTABLE_HEIGHT, TURNTABLE_RADIUS } from './props';
+import { createDumpTruck, TRUCK_BED_HEIGHT } from './truck';
 import { Tweens, easeInQuad, easeOutBack, easeOutQuad, easeInOutQuad } from '../tween';
 
 /** Where the yard sits in the world: far from any track, hidden in the fog. */
