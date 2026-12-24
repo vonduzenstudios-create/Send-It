@@ -15,6 +15,7 @@
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mixSeed, type Rng } from '../core/rng';
 import { finish, kept } from './craft';
 import type { Base, Builder, GadgetEnv } from './gadgets';
@@ -55,6 +56,27 @@ const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const scratch = new THREE.Vector3();
 
 // ---------------------------------------------------------------- drawing
+
+/** Several shapes as one geometry, each in its own flat colour, so it is a single draw. Used by the gadgets; the obstacles use craft.ts. */
+export function painted(parts: Array<[THREE.BufferGeometry, number]>): THREE.BufferGeometry {
+  const tint = new THREE.Color();
+  const pieces = parts.map(([geometry, color]) => {
+    const piece = geometry.index ? geometry.toNonIndexed() : geometry;
+    if (piece !== geometry) geometry.dispose();
+    tint.set(color);
+    const count = piece.getAttribute('position').count;
+    const colors = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) colors.set([tint.r, tint.g, tint.b], i * 3);
+    piece.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return piece;
+  });
+  const merged = mergeGeometries(pieces)!;
+  for (const piece of pieces) piece.dispose();
+  return merged;
+}
+
+export const lathe = (points: Array<[number, number]>, segments = 8): THREE.BufferGeometry =>
+  new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), segments);
 
 export interface LookOptions {
   /** Which of the prop's looks this is, when it has several. */
