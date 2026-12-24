@@ -14,6 +14,8 @@ export interface RiderSize {
   leg: number;
   /** Half the shoulder width. */
   shoulder: number;
+  /** Half the body's depth, belly to back: a big belly lies higher on a deck. */
+  depth?: number;
 }
 
 /** Everything is in the vehicle's own space: origin at the frame's centre, +Y up, +Z forward. */
@@ -96,7 +98,7 @@ export function findMount(vehicle: THREE.Object3D, rider: RiderSize): Mount {
   const frame = vehicle.getObjectByName('frame') ?? vehicle;
   const space = frame.parent ?? vehicle;
   const { height, torso, arm, leg, shoulder } = rider;
-  const pelvis = 0.065 * height;
+  const pelvis = Math.max(0.065 * height, 0.6 * (rider.depth ?? 0));
   const ankle = 0.05 * height;
   /** No further out than the arms can comfortably go. */
   const armsWide = shoulder + 0.55 * arm;
@@ -136,12 +138,12 @@ export function findMount(vehicle: THREE.Object3D, rider: RiderSize): Mount {
   const hold = narrow ? top - 0.03 : (surfaceAt(frame, space, cx, handZ - 0.03, top, 0.05) ?? top) + 0.02;
   return {
     kind: 'deck',
-    hips: new THREE.Vector3(cx, under + 0.085 * height, hipZ),
+    hips: new THREE.Vector3(cx, under + Math.max(0.085 * height, 0.85 * (rider.depth ?? 0)), hipZ),
     pitch: 1.43,
     grips: [new THREE.Vector3(cx - gx, Math.max(hold, under - 0.1), handZ), new THREE.Vector3(cx + gx, Math.max(hold, under - 0.1), handZ)],
     feet: null,
     elbow: new THREE.Vector3(1, 0.5, -0.3),
-    curl: -0.1,
-    headUp: 0.95,
+    curl: -0.28,
+    headUp: 1.25,
   };
 }

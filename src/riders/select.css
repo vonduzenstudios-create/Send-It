@@ -8,15 +8,12 @@
   padding: calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 14px)
     calc(env(safe-area-inset-left) + 12px);
   background:
-    radial-gradient(ellipse 80% 45% at 50% 46%, rgba(255, 210, 63, 0.55), transparent 70%),
-    repeating-conic-gradient(from 0deg at 50% 46%, #3fa7d6 0deg 10deg, #3699c6 10deg 20deg);
+    radial-gradient(ellipse 75% 42% at 50% 44%, rgba(255, 246, 214, 0.75), transparent 72%),
+    linear-gradient(transparent 55%, rgba(27, 32, 48, 0.35)),
+    repeating-conic-gradient(from 0deg at 50% 44%, rgba(255, 255, 255, 0.16) 0deg 10deg, transparent 10deg 20deg),
+    var(--theme, #3fa7d6);
   user-select: none;
   -webkit-user-select: none;
-}
-.ui.pick.is-random {
-  background:
-    radial-gradient(ellipse 80% 45% at 50% 46%, rgba(242, 95, 156, 0.5), transparent 70%),
-    repeating-conic-gradient(from 0deg at 50% 46%, #8b6cf0 0deg 10deg, #7d5ee2 10deg 20deg);
 }
 .ui.pick.is-on {
   display: flex;
@@ -159,7 +156,8 @@
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  padding: 4px 2px 10px;
+  flex: none;
+  padding: 8px 2px 10px;
   scrollbar-width: none;
   scroll-snap-type: x proximity;
 }
@@ -168,37 +166,45 @@
 }
 .pick-chip {
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 40px;
-  padding: 0 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 68px;
+  height: 84px;
+  padding: 0;
+  overflow: hidden;
   border: 3px solid var(--ink);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--paper);
   box-shadow: 0 4px 0 var(--ink);
-  font-size: 14px;
+  font-size: 12px;
   cursor: pointer;
   touch-action: manipulation;
   scroll-snap-align: center;
 }
-.pick-chip i {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 2px solid var(--ink);
+.pick-chip canvas {
+  width: 62px;
+  height: 58px;
+  object-fit: cover;
+  border-bottom: 3px solid var(--ink);
+}
+.pick-chip span {
+  flex: 1;
+  display: grid;
+  place-items: center;
+}
+.pick-chip-random span {
+  font-size: 40px;
 }
 .pick-chip-random {
   background: var(--purple);
   color: var(--paper);
-  font-size: 20px;
-  padding: 0 14px;
 }
 .pick-chip[aria-pressed='true'] {
   background: var(--yellow);
   color: var(--ink);
-  transform: translateY(-3px);
-  box-shadow: 0 7px 0 var(--ink);
+  transform: translateY(-5px);
+  box-shadow: 0 9px 0 var(--ink);
 }
 .ui.pick .pick-go {
   flex: none;
