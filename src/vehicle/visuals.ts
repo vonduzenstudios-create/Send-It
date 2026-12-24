@@ -9,13 +9,14 @@ import type { Assets } from '../core/assets';
 import type { Attachment, PartId } from '../core/contracts';
 import { frameStats, junkStats, wheelStats, wingStats } from './catalogue';
 import type { AxleStats, JunkStats, PartModel, WheelStats, WingStats } from './catalogue';
-import { drawAxle, drawBoxed, drawSpring, drawWheel } from './draw';
+import { drawBeam, drawBody, drawSpring, drawStub, drawWheel } from './art';
+import { drawAxle, drawBoxed } from './draw';
 import type { Layout } from './layout';
 
 type Half = readonly [number, number, number];
 
 function boxedVisual(assets: Assets, id: PartId, half: Half, model?: PartModel): THREE.Group {
-  return assets.visual(model?.name ?? null, () => drawBoxed(id, half), {
+  return assets.visual(model?.name ?? null, () => drawBody(id, half) ?? drawBoxed(id, half), {
     size: [half[0] * 2, half[1] * 2, half[2] * 2],
     rotation: model?.rotation,
   });
@@ -164,13 +165,20 @@ export function addRunningGear(assets: Assets, group: THREE.Group, layout: Layou
     group.add(spring);
     gear.springs.push(spring);
 
+    // What the spring is bolted to: half a steel cross-member, meeting the other side's in the middle.
+    const beam = drawBeam(Math.abs(spring.position.x));
+    beam.name = 'beam';
+    beam.position.set(spring.position.x / 2, -layout.frame.half[1] + 0.004, mount.z);
+    if (mount.side < 0) beam.rotation.y = Math.PI;
+    group.add(beam);
+
     // Each wheel has its own short stub, from under the frame out to the wheel: a piece of an
     // old build's axle for its extra wheels, plain steel on every new vehicle.
     let stub: THREE.Object3D | null = null;
     if (mount.axleIndex < 0 || !layout.axleId) {
       const inner = Math.max(0, layout.frame.half[0] - 0.15);
       const outer = Math.abs(mount.x) + mount.wheel.width / 2 + 0.02;
-      stub = layout.axleId ? axleVisual(assets, layout.axleId, layout.axle, outer - inner) : new THREE.Group().add(drawAxle('stub', layout.axle, outer - inner));
+      stub = layout.axleId ? axleVisual(assets, layout.axleId, layout.axle, outer - inner) : new THREE.Group().add(drawStub(outer - inner, layout.axle.radius));
       stub.name = 'axle';
       stub.position.set((mount.side * (inner + outer)) / 2, mount.y, mount.z);
       if (mount.side < 0) stub.rotation.y = Math.PI;
