@@ -12,7 +12,7 @@
 import type { VisualOptions } from '../core/assets';
 import type { JunkDump, PartCatalogue, PartId, PartInfo, PartKind } from '../core/contracts';
 
-/** Optional model for a part's looks. Leave it out and the part is drawn by code (src/vehicle/draw.ts). Physics ignores it. */
+/** Optional model for a part's looks. Leave it out and the part is drawn by code (src/vehicle/art, junk-art.ts). Physics ignores it. */
 export interface PartModel {
   name: string;
   rotation?: VisualOptions['rotation'];
