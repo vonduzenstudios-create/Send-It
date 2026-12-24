@@ -54,7 +54,7 @@ export class Rider {
 
   constructor(readonly rig: Rig, height: number) {
     this.scale = height / rig.height;
-    this.size = { height, torso: rig.torso * this.scale, arm: rig.arm * this.scale, leg: rig.leg * this.scale, shoulder: rig.shoulder * this.scale };
+    this.size = { height, torso: rig.torso * this.scale, arm: rig.arm * this.scale, leg: rig.leg * this.scale, shoulder: rig.shoulder * this.scale, depth: rig.girth[1] * this.scale };
     this.group.name = 'rider';
     // Posed in the vehicle's space, then moved to the chassis by hand.
     this.group.matrixAutoUpdate = false;
@@ -100,6 +100,7 @@ export class Rider {
 
     // ---- the trunk: hips where the springs put them, shoulders kept within reach of the hands
     rig.reset();
+    rig.face.update(dt, motion);
     _hips.copy(mount.hips).add(motion.offset);
     _q0.setFromAxisAngle(X, mount.pitch);
     _spine0.copy(Y).applyQuaternion(_q0);
@@ -135,7 +136,7 @@ export class Rider {
     twistBone(rig.bones.chest, _side, curl);
 
     // ---- the head: thrown back to see where this is going, shaking when it is going badly
-    const nod = -(mount.headUp + 0.3 * panic + 0.5 * lift * (mount.kind === 'deck' ? -0.6 : 1)) / 2 + 0.35 * motion.jolt;
+    const nod = -(mount.headUp + 0.3 * panic + 0.5 * lift * (mount.kind === 'deck' ? 0.7 : 1)) / 2 + 0.35 * motion.jolt;
     twistBone(rig.bones.neck, _side, nod);
     twistBone(rig.bones.head, _side, nod);
     const look = Math.sin(motion.phase * 0.23) * 0.55 * (1 - panic) + Math.sin(motion.phase * 1.9) * 0.22 * panic;

@@ -4,6 +4,9 @@
  * and a tagline. Swipe, the arrows or the name chips change who is up; LET'S
  * ROLL saves the pick (`settings.rider`) and starts the build.
  *
+ * The chips are little portraits, photographed on the turntable's own renderer
+ * a frame at a time once the screen is up. Poke the rider and they scream.
+ *
  * It has its own little renderer, alive only while the screen is open, so it
  * never touches the game's scene or camera.
  */
@@ -21,7 +24,12 @@ const SPIN = 0.55;
 const SHUFFLE_EVERY = 0.7;
 /** Pixels of sideways swipe that change the character. */
 const SWIPE = 40;
-const TABLE_TOP = 0.14;
+/** How long a new rider faces front before the table starts turning, and how long a poke scares them, in seconds. */
+const FACE_FRONT = 2.2;
+const YELP = 0.9;
+const TABLE_TOP = 0.2;
+/** Portrait size in canvas pixels. */
+const PORTRAIT = 128;
 
 interface Performer {
   rider: Rider;
@@ -29,7 +37,7 @@ interface Performer {
 }
 
 const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const hex = (n: number): string => `#${n.toString(16).padStart(6, '0')}`;
+const cssHex = (n: number): string => `#${n.toString(16).padStart(6, '0')}`;
 
 export function createCharacterSelect(ctx: GameContext, characters: readonly string[]): { dispose(): void } {
   const { bus, game } = ctx;
@@ -58,11 +66,10 @@ export function createCharacterSelect(ctx: GameContext, characters: readonly str
     <div class="pick-chips" data-chips>${choices
       .map((id, i) => {
         const character = characterById(id);
-        const swatch = character ? hex(character.paint.Suit ?? character.paint.Red ?? (character.model === 'punk' ? 0xb0202c : 0x1d2433)) : '';
         const label = character ? (character.name.split(' ')[0] ?? character.name) : '?';
         return `<button class="pick-chip${character ? '' : ' pick-chip-random'}" data-pick="chip" data-index="${i}" aria-label="${escapeHtml(character?.name ?? RANDOM_CARD.name)}">${
-          character ? `<i style="background:${swatch}"></i>` : ''
-        }${escapeHtml(label)}</button>`;
+          character ? `<canvas width="${PORTRAIT}" height="${PORTRAIT}" style="background:${cssHex(character.theme)}"></canvas>` : ''
+        }<span>${escapeHtml(label)}</span></button>`;
       })
       .join('')}</div>
     <button class="btn btn-go btn-huge pick-go" data-pick="go">LET'S ROLL!</button>`;
@@ -89,24 +96,33 @@ export function createCharacterSelect(ctx: GameContext, characters: readonly str
 
   const table = new THREE.Group();
   const flat = (color: number): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness: 0.85, flatShading: true });
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.82, TABLE_TOP, 28), flat(0x1b2030));
-  base.position.y = TABLE_TOP / 2;
-  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, 0.02, 28), flat(0xffd23f));
-  top.position.y = TABLE_TOP;
-  // Stripes on the top so it reads as turning.
-  for (let i = 0; i < 4; i++) {
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.012, 1.4), flat(0xff7a1a));
-    stripe.position.y = TABLE_TOP + 0.012;
-    stripe.rotation.y = (i / 4) * Math.PI;
-    table.add(stripe);
+  const add = (geometry: THREE.BufferGeometry, material: THREE.Material, y: number): THREE.Mesh => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.y = y;
+    table.add(mesh);
+    return mesh;
+  };
+  // A show podium: a dark drum with a ring of bulbs, a rim in the rider's colour, a striped top.
+  add(new THREE.CylinderGeometry(0.66, 0.72, 0.13, 28), flat(0x1b2030), 0.065);
+  const rim3d = flat(0xffffff);
+  add(new THREE.CylinderGeometry(0.62, 0.65, 0.06, 28), rim3d, 0.155);
+  for (let i = 0; i < 12; i++) {
+    add(new THREE.CylinderGeometry(0.58, 0.58, 0.02, 3, 1, false, (i / 12) * Math.PI * 2, Math.PI / 6), flat(i % 2 ? 0xff8a2a : 0xffd23f), TABLE_TOP - 0.008);
+  }
+  const bulbs = [0, 1].map(() => new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  for (let i = 0; i < 18; i++) {
+    const angle = (i / 18) * Math.PI * 2;
+    const bulb = add(new THREE.IcosahedronGeometry(0.028, 1), bulbs[i % 2]!, 0.065);
+    bulb.position.x = Math.sin(angle) * 0.7;
+    bulb.position.z = Math.cos(angle) * 0.7;
   }
   const shadow = new THREE.Mesh(
     new THREE.CircleGeometry(0.36, 24),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }),
   );
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = TABLE_TOP + 0.02;
-  table.add(base, top, shadow);
+  shadow.position.y = TABLE_TOP + 0.006;
+  table.add(shadow);
   scene.add(table);
 
   const silhouette = new THREE.MeshBasicMaterial({ color: 0x2a2140 });
@@ -144,6 +160,9 @@ export function createCharacterSelect(ctx: GameContext, characters: readonly str
   let yaw = 0.5;
   let clock = 0;
   let waveFor = 0;
+  /** Seconds since the rider on the table changed, and of scream left after a poke. */
+  let since = 0;
+  let yelp = 0;
 
   const stand = (id: string, wave: boolean): void => {
     showingId = id;
@@ -151,6 +170,8 @@ export function createCharacterSelect(ctx: GameContext, characters: readonly str
       if (showingId !== id || !next) return;
       if (showing) scene.remove(showing.rider.group);
       showing = next;
+      since = 0;
+      yelp = 0;
       scene.add(next.rider.group);
       if (next.actor) {
         next.actor.reset();
@@ -172,6 +193,9 @@ export function createCharacterSelect(ctx: GameContext, characters: readonly str
     nameEl.classList.add('is-new');
     mystery.classList.toggle('is-on', !character);
     root.classList.toggle('is-random', !character);
+    const theme = character?.theme ?? RANDOM_CARD.theme;
+    root.style.setProperty('--theme', cssHex(theme));
+    rim3d.color.setHex(theme);
     count.textContent = `${index + 1}/${choices.length}`;
     chips.forEach((chip, i) => chip.setAttribute('aria-pressed', String(i === index)));
     chips[index]?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
@@ -195,12 +219,56 @@ export function createCharacterSelect(ctx: GameContext, characters: readonly str
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
-    // Fit 2 m tall and 1.8 m wide (the table), whichever is tighter.
+    // Fit a tall hat and the podium, whichever is tighter.
     const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    const distance = Math.max(2 / 2 / tan, 1.8 / 2 / (tan * camera.aspect));
-    camera.position.set(0, 1.05 + distance * 0.12, distance);
-    camera.lookAt(0, 0.78, 0);
+    const distance = Math.max(2.65 / 2 / tan, 1.68 / 2 / (tan * camera.aspect));
+    camera.position.set(0, 0.95 + distance * 0.12, distance);
+    camera.lookAt(0, 0.73, 0);
     camera.updateProjectionMatrix();
+  };
+
+  // ------------------------------------------------------------ portraits for the chips
+  const waiting = [...cast];
+  let posing = false;
+  const lens = new THREE.PerspectiveCamera(24, 1, 0.1, 20);
+  /** Photographs one rider's face in a corner of the canvas; the frame proper is drawn over it straight after. */
+  const takePortrait = (): void => {
+    const character = waiting[0];
+    if (!character || posing || !renderer) return;
+    posing = true;
+    void performer(character.id).then((sitter) => {
+      posing = false;
+      if (!renderer || waiting[0] !== character) return;
+      waiting.shift();
+      const chip = chips[choices.indexOf(character.id)]?.querySelector('canvas')?.getContext('2d');
+      if (!sitter || !chip) return;
+      const { rider, actor } = sitter;
+      actor?.reset();
+      rider.rig.reset();
+      rider.rig.face.update(0, { panic: 0 });
+      rider.group.matrix.identity();
+      rider.body.position.set(0, 0, 0);
+      rider.body.rotation.set(0, 0.35, 0);
+      rider.group.updateMatrixWorld(true);
+      const others = scene.children.filter((child) => child !== rider.group && child.visible && !(child as THREE.Light).isLight);
+      for (const other of others) other.visible = false;
+      scene.add(rider.group);
+      const { height } = rider.size;
+      lens.position.set(0, height * 0.9, 2.05);
+      lens.lookAt(0, height * 0.87, 0);
+      const side = PORTRAIT / renderer.getPixelRatio();
+      renderer.setViewport(0, 0, side, side);
+      renderer.setScissor(0, 0, side, side);
+      renderer.setScissorTest(true);
+      renderer.render(scene, lens);
+      chip.drawImage(canvas, 0, canvas.height - PORTRAIT, PORTRAIT, PORTRAIT, 0, 0, PORTRAIT, PORTRAIT);
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, canvas.clientWidth, canvas.clientHeight);
+      for (const other of others) other.visible = true;
+      if (showing !== sitter) scene.remove(rider.group);
+      else actor?.play('Idle', { fade: 0 });
+      draw();
+    });
   };
 
   const _feet = new THREE.Vector3(0, TABLE_TOP + 0.01, 0);
@@ -210,7 +278,13 @@ export function createCharacterSelect(ctx: GameContext, characters: readonly str
     const dt = Math.min(0.05, last ? (now - last) / 1000 : 0);
     last = now;
     clock += dt;
-    yaw += SPIN * dt;
+    since += dt;
+    yelp = Math.max(0, yelp - dt);
+    // Face front to say hello, then start turning.
+    if (since < FACE_FRONT) yaw += Math.atan2(Math.sin(0.3 - yaw), Math.cos(0.3 - yaw)) * (1 - Math.exp(-dt * 12));
+    else yaw += SPIN * dt;
+    bulbs.forEach((bulb, i) => bulb.color.setHex(Math.floor(clock * 2.5) % 2 === i ? 0xfff3b0 : 0xc07a20));
+    takePortrait();
     table.rotation.y = yaw;
 
     if (choices[index] === RANDOM_RIDER && cast.length > 1) {
@@ -229,7 +303,7 @@ export function createCharacterSelect(ctx: GameContext, characters: readonly str
           waveFor -= dt;
           if (waveFor <= 0) actor.play('Idle', { fade: 0.4 });
         }
-        actor.pose(dt, _feet, yaw, { pride: waveFor > 0 ? 0 : 1, look: camera.position }, clock);
+        actor.pose(dt, _feet, yaw, { pride: waveFor > 0 || yelp > 0 ? 0 : 1, look: camera.position, panic: yelp > 0 ? 1 : 0 }, clock);
       } else {
         rider.group.matrix.identity();
         rider.body.position.copy(_feet);
@@ -237,6 +311,11 @@ export function createCharacterSelect(ctx: GameContext, characters: readonly str
         rider.group.updateMatrixWorld(true);
       }
     }
+    draw();
+  };
+
+  const draw = (): void => {
+    if (!renderer) return;
     if (choices[index] === RANDOM_RIDER && showing) {
       // Pot Luck shows only a shadowy shape, shuffling: the table as usual, then the rider in one flat colour.
       const body = showing.rider.group;
@@ -338,7 +417,7 @@ export function createCharacterSelect(ctx: GameContext, characters: readonly str
     if (Math.abs(dx) >= SWIPE) {
       bus.emit('ui:click', {});
       choose(index + (dx < 0 ? 1 : -1));
-    }
+    } else if (choices[index] !== RANDOM_RIDER) yelp = YELP;
   });
   canvas.addEventListener('pointercancel', () => {
     downX = null;

@@ -5,6 +5,7 @@
  * those bones cannot be posed and rides along stiff.
  */
 import * as THREE from 'three';
+import { Face } from './face';
 
 const REQUIRED = [
   'hips', 'abdomen', 'torso', 'chest', 'neck', 'head',
@@ -49,6 +50,10 @@ export interface Rig {
   leg: number;
   /** Half the distance between the shoulders. */
   shoulder: number;
+  /** Half-size of the body at its widest, across and front to back, or 0 when the model does not say. */
+  girth: readonly [across: number, deep: number];
+  /** Eyes, mouth and loose bits, on models that have bones for them. */
+  face: Face;
   /** Puts every bone back in the bind pose. Call before posing a frame. */
   reset(): void;
 }
@@ -155,6 +160,8 @@ export function createRig(model: THREE.Object3D): Rig | string {
     arm: shoulderL.distanceTo(elbowL) + elbowL.distanceTo(position(bones.wristL)),
     leg: position(legs[0].upper).distanceTo(kneeL) + legs[0].shin,
     shoulder: shoulderL.distanceTo(shoulderR) / 2,
+    girth: Array.isArray(model.userData.girth) ? (model.userData.girth as [number, number]) : [0, 0],
+    face: new Face(model),
     reset() {
       for (const [bone, p, q] of saved) {
         bone.position.copy(p);
