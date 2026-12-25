@@ -107,6 +107,8 @@ export interface GameEvents {
 
   /** ui: any button press, for click sounds. */
   'ui:click': Record<string, never>;
+  /** ui: the dump truck is bringing the next kind of part into the build yard (after the first load). */
+  'ui:dump': { kind: PartKind };
 
   /** core: settings were changed and saved. */
   'settings:change': { settings: Settings };

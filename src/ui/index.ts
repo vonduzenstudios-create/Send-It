@@ -229,7 +229,7 @@ export function createUi(ctx: GameContext): UiModule {
   function renderSlots(): void {
     const selection = game.build?.selection;
     if (!selection) return;
-    const current: PartKind = progress.step === 'wheels' ? 'wheel' : progress.step;
+    const current: PartKind = progress.step === 'wheels' ? 'wheel' : progress.step === 'wings' ? 'wing' : progress.step;
     const values: Record<PartKind, { text: string; done: boolean }> = {
       frame: { text: selection.frame ? '✓' : '–', done: !!selection.frame },
       wheel: {
