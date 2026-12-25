@@ -1,9 +1,10 @@
 /**
  * The build yard: the 3D half of the build screen.
  *
- * A dump truck backs up to the pile bay and tips the round's junk into one
- * big heap. The heap is real physics: things land on top of each other, so
- * the player digs. Every item is one real thing: it is used once, and comes
+ * A dump truck backs up to the pile bay and tips the round's parts out, one
+ * kind at a time: first the frames, then (once a frame is chosen) the wheels,
+ * then (once the four corners are on) the planks, then the junk. The heap is
+ * real physics: things land on top of each other, so the player digs. Every item is one real thing: it is used once, and comes
  * back to the pile only when it is taken off the vehicle again. There are
  * often several of the same wheel in a pile, but the others have to be found.
  * Any item is picked up with a plain drag:
@@ -73,8 +74,20 @@ const WHEEL_COUNT = 4;
 
 /** The dump show, in seconds from the start of the build. */
 const SHOW = { arrive: 1.5, tip: 1.35, tipTime: 0.7, pour: 1.85, pourTime: 1.9, glide: 2.9 };
+/** When the truck is out of sight again and the next dump may start. */
+const SHOW_END = SHOW.pour + SHOW.pourTime + 1.95;
+/** Later dumps play faster than the first, so the player is not kept waiting. */
+const LATER_PACE = 1.5;
+/**
+ * The dumps of a build, in order. Each kind comes in its own truckload once
+ * the one before is dealt with (the person's call: good wheels were too hard
+ * to find in one big heap).
+ */
+const STAGES: readonly PartKind[] = ['frame', 'wheel', 'wing', 'junk'];
+/** Seconds after the planks land before the junk comes anyway, if no plank went on. */
+const JUNK_AFTER_WINGS = 4;
 
-export type BuildStep = 'frame' | 'wheels' | 'junk';
+export type BuildStep = 'frame' | 'wheels' | 'wings' | 'junk';
 export interface BuildProgress {
   step: BuildStep;
   /** Wheels on, the four corners and any extras together. */
@@ -107,6 +120,8 @@ export interface Yard {
   blast(kind: PartKind): void;
   /** The second truckload is on its way (after `GameApi.extraTruckload`). */
   readonly dumping: boolean;
+  /** Which kinds the truck has brought (or is bringing) so far this build. */
+  readonly dumped: readonly PartKind[];
   update(dt: number): void;
 }
 
@@ -293,7 +308,13 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   let gesture: Gesture = { type: 'none' };
   const pointers = new Map<number, { x: number; y: number }>();
   /** The dump in progress: seconds since it began, and what is still in the truck. */
-  let show: { time: number; queue: Item[]; poured: number; glided: boolean; braked: boolean } | null = null;
+  let show: { time: number; queue: Item[]; poured: number; glided: boolean; braked: boolean; pace: number } | null = null;
+  /** Loads waiting for the truck to come back. */
+  let pending: Item[][] = [];
+  /** How far through STAGES the dumps have got (index of the last kind called in). */
+  let stage = 0;
+  /** Counts down once the planks are in; the junk comes at zero. */
+  let junkIn: number | null = null;
   let lastHint = '';
   /** What was put on, oldest first, for undo. */
   let placed: Placement[] = [];
@@ -385,7 +406,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     const s = selection();
     if (!s?.frame) return 'frame';
     if (cornersOn() < WHEEL_COUNT) return 'wheels';
-    return 'junk';
+    return stage < STAGES.indexOf('junk') ? 'wings' : 'junk';
   }
 
   function announce(): void {
@@ -414,9 +435,11 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
           ? left === WHEEL_COUNT
             ? 'Drag on WHEELS, one at a time'
             : `${left} more wheel${left === 1 ? '' : 's'} to go`
-          : stuckOn + extraWheelCount()
-            ? 'Keep going! It sends when the time runs out'
-            : 'Glue on junk, planks, sticks, even more wheels',
+          : now === 'wings'
+            ? 'Stick PLANKS on the sides for balance'
+            : stuckOn + extraWheelCount()
+              ? 'Keep going! It sends when the time runs out'
+              : 'Glue on junk for weight, sticks, even more wheels',
     );
   }
 
@@ -498,6 +521,9 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     }
     items = [];
     show = null;
+    pending = [];
+    stage = 0;
+    junkIn = null;
   }
 
   function wakePile(): void {
@@ -602,8 +628,8 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   }
 
   /** The truck backs up and tips `queue` out, first to last. `watch`: the camera films it from the side. */
-  function startShow(queue: Item[], watch: boolean): void {
-    show = { time: 0, queue, poured: 0, glided: !watch, braked: false };
+  function startShow(queue: Item[], watch: boolean, pace = 1): void {
+    show = { time: 0, queue, poured: 0, glided: !watch, braked: false, pace };
     truck.object.visible = true;
     truck.object.rotation.y = 0;
     truck.setTip(0);
@@ -617,11 +643,40 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
     if (!build) return;
     clearPile();
     rng = createRng(build.seed).fork('yard');
+    // Everything is made now, but only the frames come out of the first truck;
+    // the rest waits for its own dump (`callIn`).
     const made = load(build.dump);
-    // Mix the load, but let a couple of frames come out last so the first thing wanted is near the top.
-    const frames = rng.shuffle(made.filter((item) => item.kind === 'frame'));
-    const late = frames.slice(0, 2);
-    startShow([...rng.shuffle(made.filter((item) => !late.includes(item))), ...late], true);
+    startShow(rng.shuffle(made.filter((item) => item.kind === 'frame')), true);
+  }
+
+  const waiting = (item: Item): boolean => item.state === 'truck' && !show?.queue.includes(item) && !pending.some((queue) => queue.includes(item));
+
+  /** Send the truck in with whatever of these kinds is still waiting for it; after the one in progress, if any. */
+  function sendTruck(kinds: readonly PartKind[]): boolean {
+    const queue = rng.shuffle(items.filter((item) => kinds.includes(item.kind) && waiting(item)));
+    if (!queue.length) return false;
+    if (show) pending.push(queue);
+    else startShow(queue, false, LATER_PACE);
+    return true;
+  }
+
+  /** Call in the dumps up to stage `next` (the frames are the first truck, at the start). */
+  function callIn(next: number): void {
+    while (stage < Math.min(next, STAGES.length - 1)) {
+      stage++;
+      junkIn = null;
+      const kind = STAGES[stage] as PartKind;
+      if (sendTruck([kind])) bus.emit('ui:dump', { kind });
+    }
+  }
+
+  /** Move the dumps along once the step before is done. */
+  function advance(): void {
+    if (!game.build) return;
+    if (selection()?.frame) callIn(Math.max(stage, 1));
+    if (cornersOn() >= WHEEL_COUNT) callIn(Math.max(stage, 2));
+    // A plank on, or none left to put on: the junk comes now.
+    if (stage === 2 && (wingCount() > 0 || !items.some((item) => item.kind === 'wing' && item.state !== 'tossed'))) callIn(3);
   }
 
   /** The frame is chosen and locked: every other frame is flung out, and any still in the truck never comes out. */
@@ -646,13 +701,9 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
 
   /** The second truckload: it tips onto the pile as it is, the camera stays put. */
   function refill(added: { frames: readonly PartId[]; wheels: readonly PartId[]; wings: readonly PartId[]; junk: readonly PartId[] }): void {
-    const made = load(added);
-    if (show) {
-      // The first load is still pouring: this goes in after it.
-      show.queue.push(...rng.shuffle(made));
-      return;
-    }
-    startShow(rng.shuffle(made), false);
+    load(added);
+    // Only the kinds already dumped come now; the rest ride along with their own dump later.
+    sendTruck(STAGES.slice(0, stage + 1));
   }
 
   /** Where the truck's tail is at a moment of the show, and how its bed stands. */
@@ -686,8 +737,12 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   }
 
   function runShow(dt: number): void {
+    if (junkIn !== null && !show && !pending.length) {
+      junkIn -= dt;
+      if (junkIn <= 0) callIn(3);
+    }
     if (!show) return;
-    show.time += dt;
+    show.time += dt * show.pace;
     moveTruck(show.time);
     if (!show.braked && show.time >= SHOW.arrive) {
       show.braked = true;
@@ -706,9 +761,13 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       show.glided = true;
       applyShot();
     }
-    if (show.time > SHOW.pour + SHOW.pourTime + 2.1 && !show.queue.length) {
+    if (show.time > SHOW_END && !show.queue.length) {
       show = null;
       truck.object.visible = false;
+      const next = pending.shift();
+      if (next) startShow(next, false, LATER_PACE);
+      // The planks are in: the junk follows shortly, plank or no plank.
+      else if (stage === 2 && junkIn === null) junkIn = JUNK_AFTER_WINGS;
     }
   }
 
@@ -1256,6 +1315,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
   function afterChange(pop: boolean): void {
     syncPile();
     refreshPreview(pop);
+    advance();
     announce();
   }
 
@@ -1451,6 +1511,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
         piece: (x: number, y: number) => pieceAt(x, y)?.piece ?? null,
         stand: () => toScreen(STAND.clone().add(ORIGIN)),
         focus: () => focus,
+        dumped: () => STAGES.slice(0, stage + 1),
         corners: () => [...(selection()?.wheelSet ?? [])],
         fillCorners: () =>
           selection()?.wheelSet.forEach((id, corner) => {
@@ -1515,7 +1576,10 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
       if (gone.length) game.camera.shake?.(0.3);
     },
     get dumping() {
-      return !!show;
+      return !!show || pending.length > 0;
+    },
+    get dumped() {
+      return STAGES.slice(0, stage + 1);
     },
     update(dt) {
       if (scene === 'hidden') return;

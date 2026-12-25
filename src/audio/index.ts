@@ -160,6 +160,10 @@ export function createAudio(ctx: GameContext): AudioModule {
     bus.on('build:refill', () => {
       setTimeout(() => fx((s) => s.dump()), 900);
     }),
+    // Each later dump (wheels, planks, junk) pours once its truck has backed up.
+    bus.on('ui:dump', () => {
+      setTimeout(() => fx((s) => s.dump()), 1000);
+    }),
     bus.on('build:pick', ({ kind }) => fx((s) => s.pick(kind))),
     bus.on('build:attach', ({ count }) => fx((s) => s.attach(count))),
     bus.on('build:detach', () => fx((s) => s.detach())),
