@@ -438,7 +438,7 @@ export function createYard(ctx: GameContext, callbacks: YardCallbacks): Yard {
           : now === 'wings'
             ? 'Stick PLANKS on the sides for balance'
             : stuckOn + extraWheelCount()
-              ? 'Keep going! It sends when the time runs out'
+              ? 'Happy with it? Hit SEND IT!'
               : 'Glue on junk for weight, sticks, even more wheels',
     );
   }
