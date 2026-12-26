@@ -273,6 +273,39 @@ export const FRAMES: ReadonlyArray<Part<'frame', FrameStats>> = [
   frame('hay-bale', 'Hay Bale', { material: 'soft',
     half: [0.55, 0.25, 0.4], mass: 26, friction: 0.95, restitution: 0.05, cd: 1.0, axleAt: 0.8,
   }),
+  // ---- second batch (December 2026)
+  // On its back: a big wooden box, heavy and steady, and it catches the wind.
+  frame('wardrobe', 'Wardrobe', { material: 'wood',
+    half: [0.5, 0.3, 0.95], mass: 70, friction: 0.6, restitution: 0.15, cd: 0.95,
+  }),
+  // The desktop is the heavy part and it is up high: roomy, but it wants to tip.
+  frame('office-desk', 'Office Desk', { material: 'wood',
+    half: [0.4, 0.37, 0.75], mass: 42, friction: 0.55, restitution: 0.2, cd: 0.8, comY: -0.25, axleAt: 0.85,
+  }),
+  // Light, tall and boxy, with a roof the wind gets under.
+  frame('dog-kennel', 'Dog Kennel', { material: 'wood',
+    half: [0.4, 0.4, 0.55], mass: 26, friction: 0.7, restitution: 0.2, cd: 1.1, comY: -0.5,
+  }),
+  // On its back. Short and dense: a stubby wheelbase that pitches over bumps.
+  frame('washing-machine', 'Washing Machine', { material: 'metal',
+    half: [0.32, 0.32, 0.42], mass: 72, friction: 0.35, restitution: 0.1, cd: 1.0, comY: -0.6, axleAt: 0.85,
+  }),
+  // Long and narrow with a tall back: quick through the air, and it leans.
+  frame('church-pew', 'Church Pew', { material: 'wood',
+    half: [0.28, 0.42, 1.15], mass: 55, friction: 0.6, restitution: 0.15, cd: 0.6, comY: -0.4, axleAt: 0.85,
+  }),
+  // On its back: light hollow plastic, the cardboard box's tougher cousin.
+  frame('wheelie-bin', 'Wheelie Bin', { material: 'plastic',
+    half: [0.3, 0.3, 0.52], mass: 14, friction: 0.5, restitution: 0.3, cd: 0.9, axleAt: 0.8,
+  }),
+  // On its back: long, slim and heavy for its size, a proper racer.
+  frame('grandfather-clock', 'Grandfather Clock', { material: 'wood',
+    half: [0.25, 0.15, 1.0], mass: 60, friction: 0.5, restitution: 0.15, cd: 0.45, comY: -0.5, axleAt: 0.8,
+  }),
+  // Big, light and bouncy, and it lands soft.
+  frame('mattress', 'Mattress', { material: 'soft',
+    half: [0.5, 0.12, 0.98], mass: 24, friction: 0.9, restitution: 0.5, cd: 0.9,
+  }),
 ];
 
 // ---------------------------------------------------------------- suspension
@@ -353,6 +386,47 @@ export const WHEELS: ReadonlyArray<Part<'wheel', WheelStats>> = [
   }),
   wheel('cheese-wheel', 'Wheel of Cheese', { material: 'soft', breakAt: 17,
     radius: 0.21, width: 0.12, mass: 14, grip: 0.8, bounce: 0.15, roll: 0.045, squish: 0.01, firmness: 40000, hoop: 0.5,
+  }),
+  // ---- second batch (December 2026)
+  // Knobbly and pumped up hard: grippy, a bit bouncy, a good all-rounder if you find four.
+  wheel('wheelbarrow-tyre', 'Wheelbarrow Tyre', { material: 'rubber',
+    radius: 0.2, width: 0.09, mass: 3, grip: 1.0, bounce: 0.4, roll: 0.026, squish: 0.03, pressure: 200, firmness: 6000, popsAt: 350, hoop: 0.8,
+  }),
+  // Enormous, heavy and grabby. Carries anything; takes a while to get rolling.
+  wheel('tractor-tyre', 'Tractor Tyre', { material: 'rubber', breakAt: 30,
+    radius: 0.45, width: 0.22, mass: 28, grip: 1.15, bounce: 0.35, roll: 0.03, squish: 0.05, pressure: 120, firmness: 15000, popsAt: 3000, hoop: 0.85,
+  }),
+  // A real car wheel: low rolling resistance, takes a heavy load, weighs a lot.
+  wheel('spare-tyre', 'Spare Tyre', { material: 'rubber',
+    radius: 0.32, width: 0.16, mass: 15, grip: 1.05, bounce: 0.3, roll: 0.013, squish: 0.03, pressure: 250, firmness: 12000, popsAt: 1500, hoop: 0.7,
+  }),
+  // Solid cast iron: dead, slippery and very heavy. Momentum for days.
+  wheel('manhole-cover', 'Manhole Cover', { material: 'metal', breakAt: 35,
+    radius: 0.3, width: 0.05, mass: 40, grip: 0.5, bounce: 0.02, roll: 0.02, squish: 0, hoop: 0.5,
+  }),
+  // Weighs nothing, grips nothing, flies off at the first bump.
+  wheel('frisbee', 'Frisbee', { material: 'plastic', breakAt: 12,
+    radius: 0.135, width: 0.03, mass: 0.2, grip: 0.4, bounce: 0.3, roll: 0.03, squish: 0, hoop: 0.8,
+  }),
+  // A plastic reel with the hose still on: wide, hard and draggy.
+  wheel('hose-reel', 'Hose Reel', { material: 'plastic',
+    radius: 0.24, width: 0.2, mass: 4, grip: 0.7, bounce: 0.2, roll: 0.03, squish: 0.005, firmness: 70000, hoop: 0.7,
+  }),
+  // Off a car, horn and all. Thin rim on the road: tippy, but it rolls.
+  wheel('steering-wheel', 'Steering Wheel', { material: 'rubber', breakAt: 18,
+    radius: 0.19, width: 0.04, mass: 2, grip: 0.75, bounce: 0.15, roll: 0.022, squish: 0, hoop: 0.9,
+  }),
+  // Small and hard. Low to the ground: some frames will scrape.
+  wheel('wheelie-bin-wheel', 'Wheelie Bin Wheel', { material: 'plastic',
+    radius: 0.11, width: 0.05, mass: 0.8, grip: 0.6, bounce: 0.15, roll: 0.022, squish: 0, hoop: 0.6,
+  }),
+  // A wooden cable spool: big, heavy, wide and steady.
+  wheel('cable-drum', 'Cable Drum', { material: 'wood', breakAt: 30,
+    radius: 0.35, width: 0.25, mass: 18, grip: 0.7, bounce: 0.08, roll: 0.03, squish: 0, hoop: 0.6,
+  }),
+  // Huge and featherlight. It wobbles, it bends, and it is great fun until it isn't.
+  wheel('hula-hoop', 'Hula Hoop', { material: 'plastic', breakAt: 10,
+    radius: 0.4, width: 0.025, mass: 0.4, grip: 0.45, bounce: 0.5, roll: 0.03, squish: 0, hoop: 1,
   }),
 ];
 
@@ -460,10 +534,14 @@ export const kindOf = (id: PartId): PartKind | undefined => BY_ID.get(id)?.kind;
  * and planks come as more things than kinds: some turn up two or three times.
  */
 const DUMP_SIZE = {
-  frames: 6,
+  frames: 7,
   /** The old axles: a couple of sticks in every pile, mixed in with the junk. */
   sticks: { kinds: 3, count: 3 },
-  wheels: { kinds: 5, count: 11 },
+  /**
+   * Lots of wheels, of lots of kinds, and only one kind with a full matching set of four
+   * (`set`), buried somewhere in the heap. Every other kind turns up one to three times.
+   */
+  wheels: { kinds: 10, count: 24, set: 4, most: 3 },
   junk: { kinds: 7, count: 10 },
   silly: { kinds: 5, count: 7 },
   wings: { kinds: 2, count: 4 },
@@ -499,13 +577,30 @@ export const catalogue: PartCatalogue = {
       while (kinds.length && out.length < size.count) out.push(more.pick(kinds));
       return more.shuffle(out);
     };
+    /** Many kinds of wheel; one kind comes as a full set, the rest as odd ones, pairs and threes. */
+    const wheelHeap = (): PartId[] => {
+      const size = DUMP_SIZE.wheels;
+      const [matched, ...odd] = takeFrom(WHEELS, size.kinds, 'wheels');
+      if (!matched) return [];
+      const more = rng.fork('wheels-copies');
+      const out = [...Array<PartId>(size.set).fill(matched), ...odd];
+      const counts = new Map(odd.map((id) => [id, 1]));
+      while (out.length < size.count) {
+        const open = odd.filter((id) => counts.get(id)! < size.most);
+        if (!open.length) break;
+        const id = more.pick(open);
+        counts.set(id, counts.get(id)! + 1);
+        out.push(id);
+      }
+      return more.shuffle(out);
+    };
     // Useful ballast and plain rubbish are drawn separately, so every pile has both, then mixed up.
     const ballast = copies(JUNK.filter((part) => !part.stats.silly), DUMP_SIZE.junk, 'junk');
     const rubbish = copies(JUNK.filter((part) => part.stats.silly), DUMP_SIZE.silly, 'silly');
     const sticks = copies(STICKS, DUMP_SIZE.sticks, 'sticks');
     return {
       frames: take('frame', DUMP_SIZE.frames, 'frames'),
-      wheels: copies(ALL.filter((part) => part.kind === 'wheel'), DUMP_SIZE.wheels, 'wheels'),
+      wheels: wheelHeap(),
       junk: rng.fork('junk-mix').shuffle([...ballast, ...rubbish, ...sticks]),
       wings: copies(ALL.filter((part) => part.kind === 'wing'), DUMP_SIZE.wings, 'wings'),
     };

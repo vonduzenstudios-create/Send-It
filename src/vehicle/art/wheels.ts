@@ -6,6 +6,7 @@
 import type { PartId } from '../../core/contracts';
 import { HALF_PI, TAU, Sketch, brass, cloth, glaze, matte, metal, paint, plastic, rubber, shade, steel, wood } from './sketch';
 import type { Look, V2, V3 } from './sketch';
+import { MORE_WHEEL_ART } from './more-wheels';
 
 const CREAM = 0xfff3da;
 
@@ -240,6 +241,7 @@ export const WHEEL_ART: Record<PartId, Draw> = {
   'pool-donut': poolDonut,
   'vinyl-record': vinylRecord,
   'cheese-wheel': cheeseWheel,
+  ...MORE_WHEEL_ART,
 };
 
 /** For a wheel nobody has drawn yet. */

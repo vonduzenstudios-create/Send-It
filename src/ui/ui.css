@@ -538,6 +538,66 @@
   opacity: 0.35;
   cursor: default;
 }
+.send-btn {
+  position: absolute;
+  right: calc(env(safe-area-inset-right) + 12px);
+  bottom: calc(env(safe-area-inset-bottom) + 12px);
+  height: 58px;
+  padding: 0 18px 0 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  border: 3px solid var(--ink);
+  border-radius: 18px;
+  background: var(--green);
+  box-shadow: 0 5px 0 var(--ink);
+  opacity: 0;
+  transform: translateY(90px) scale(0.7);
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s, box-shadow 0.06s;
+}
+.send-btn b {
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: #fff;
+  -webkit-text-stroke: 5px var(--ink);
+  paint-order: stroke fill;
+}
+.send-btn i {
+  font-style: normal;
+  font-size: 18px;
+  color: var(--ink);
+}
+.send-btn.is-on {
+  pointer-events: auto;
+  opacity: 1;
+  transform: none;
+}
+/* Something is glued on: it is a vehicle now. Pulse until they go. */
+.send-btn.is-on.hot {
+  animation: send-pulse 1.1s ease-in-out 0.4s infinite;
+}
+.send-btn.is-on:active {
+  animation: none;
+  transform: translateY(4px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+@keyframes send-pulse {
+  0%,
+  100% {
+    transform: none;
+    box-shadow: 0 5px 0 var(--ink);
+  }
+  50% {
+    transform: translateY(-3px) scale(1.06);
+    box-shadow:
+      0 8px 0 var(--ink),
+      0 0 22px 6px color-mix(in srgb, var(--green) 70%, transparent);
+  }
+}
 .tag {
   position: absolute;
   transform: translate(-50%, -100%);

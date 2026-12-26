@@ -155,7 +155,8 @@ export function createUi(ctx: GameContext): UiModule {
   // ================================================================ build
   // Kept tight so the yard gets the screen: one row at the top (the countdown,
   // the category chips, the extra truckload) and a hint that comes and goes.
-  // No send button: the build goes when the time is up.
+  // The build goes when the time is up; once the junk is in, a big SEND IT
+  // button comes up in the bottom right so nobody waits out the clock.
   const CHIPS: { kind: PartKind; label: string }[] = [
     { kind: 'frame', label: 'Frame' },
     { kind: 'wheel', label: 'Wheels' },
@@ -175,7 +176,8 @@ export function createUi(ctx: GameContext): UiModule {
      </div>
      <div class="hint" data-hint></div>
      <div class="tag" data-tag></div>
-     <button class="undo-btn" data-action="undo" aria-label="Undo the last thing you put on" disabled>${ICONS.undo}</button>`,
+     <button class="undo-btn" data-action="undo" aria-label="Undo the last thing you put on" disabled>${ICONS.undo}</button>
+     <button class="send-btn" data-action="send" aria-label="Send it now" tabindex="-1"><b>SEND IT!</b><i aria-hidden="true">▶</i></button>`,
   );
   const hintBox = $(build, '[data-hint]');
   const tag = $(build, '[data-tag]');
@@ -187,6 +189,7 @@ export function createUi(ctx: GameContext): UiModule {
   let lit: PartKind | null = null;
   let progress: BuildProgress = { step: 'frame', wheelsOn: 0, junkCount: 0, wingCount: 0, canUndo: false };
   const undoButton = $(build, '[data-action="undo"]');
+  const sendButton = $(build, '.send-btn');
 
   const yard = createYard(ctx, {
     hint(text, tone) {
@@ -254,6 +257,11 @@ export function createUi(ctx: GameContext): UiModule {
       chip.setAttribute('aria-pressed', String(kind === lit));
     }
     undoButton.toggleAttribute('disabled', !progress.canUndo);
+    // The last phase: junk for weight. Ready whenever they are, so say so loudly.
+    const ready = progress.step === 'junk';
+    sendButton.classList.toggle('is-on', ready);
+    sendButton.classList.toggle('hot', ready && progress.junkCount > 0);
+    sendButton.tabIndex = ready ? 0 : -1;
     const left = game.build?.truckloadsLeft ?? 0;
     truckButton.toggleAttribute('disabled', left <= 0);
     truckButton.classList.toggle('used', left <= 0);

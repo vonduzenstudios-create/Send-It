@@ -8,6 +8,7 @@ import {
   FACE_UP, HALF_PI, TAU, Sketch, brass, card, cloth, glaze, matte, metal, paint, plastic, polished, roundedRect, rubber, shade, steel, straw, wood,
 } from './sketch';
 import type { Look, V2, V3 } from './sketch';
+import { MORE_FRAME_ART } from './more-frames';
 
 type Draw = (k: Sketch, hx: number, hy: number, hz: number) => void;
 
@@ -665,4 +666,5 @@ export const FRAME_ART: Record<PartId, Draw> = {
   coffin,
   canoe,
   'hay-bale': hayBale,
+  ...MORE_FRAME_ART,
 };

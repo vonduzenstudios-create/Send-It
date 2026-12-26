@@ -13,7 +13,7 @@ import { DEFAULT_SETTINGS } from '../src/core/settings';
 import { createLocalLeaderboard } from '../src/leaderboard/local';
 import { createTrackModule } from '../src/track';
 import { createVehicleModule } from '../src/vehicle';
-import { FRAMES, JUNK, WINGS, catalogue } from '../src/vehicle/catalogue';
+import { FRAMES, WHEELS, JUNK, WINGS, catalogue } from '../src/vehicle/catalogue';
 import { layoutFor } from '../src/vehicle/layout';
 
 async function onSlope(build: VehicleBuild, slope: number) {
@@ -145,7 +145,8 @@ describe('the catalogue', () => {
       expect(catalogue.get(id), id).toBeDefined();
     }
     expect(catalogue.parts('wing').length).toBe(WINGS.length);
-    expect(FRAMES.length).toBeGreaterThanOrEqual(17);
+    expect(FRAMES.length).toBeGreaterThanOrEqual(25);
+    expect(WHEELS.length).toBeGreaterThanOrEqual(21);
   });
 
   it('puts both useful ballast and useless rubbish in every pile', () => {
@@ -155,9 +156,11 @@ describe('the catalogue', () => {
       expect(silly).toBe(7);
       expect(dump.junk.length - silly).toBe(13); // 10 ballast and 3 sticks, the old axles
       expect(dump.wings).toHaveLength(4);
-      // Enough wheels for a vehicle and spares, with at least one kind turning up more than once.
-      expect(dump.wheels).toHaveLength(11);
-      expect(new Set(dump.wheels).size).toBeLessThan(dump.wheels.length);
+      // A big heap of many kinds, with exactly one full set of four to dig out.
+      expect(dump.wheels).toHaveLength(24);
+      expect(new Set(dump.wheels).size).toBe(10);
+      const counts = [...new Set(dump.wheels)].map((id) => dump.wheels.filter((w) => w === id).length);
+      expect(counts.filter((n) => n >= 4)).toEqual([4]);
       expect(new Set(dump.frames).size).toBe(dump.frames.length);
     }
   });
@@ -191,7 +194,8 @@ describe('layout', () => {
 
 describe('physics', () => {
   it('every new frame rolls and stays upright', async () => {
-    for (const id of ['picnic-table', 'ping-pong-table', 'vending-machine', 'upright-piano', 'porta-potty', 'filing-cabinet', 'hay-bale', 'coffin', 'canoe']) {
+    for (const id of ['picnic-table', 'ping-pong-table', 'vending-machine', 'upright-piano', 'porta-potty', 'filing-cabinet', 'hay-bale', 'coffin', 'canoe',
+      'wardrobe', 'office-desk', 'dog-kennel', 'washing-machine', 'church-pew', 'wheelie-bin', 'grandfather-clock', 'mattress']) {
       const sim = await onSlope(makeBuild(id, 'toy-wheel-large', 7), 0.2);
       sim.run(6);
       expect(sim.travelled(), id).toBeGreaterThan(15);
