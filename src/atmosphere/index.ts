@@ -51,9 +51,13 @@ const ORDER: Tier[] = ['low', 'medium', 'high'];
 
 /** Auto quality: below this many frames a second for two checks running, step down a level. */
 const AUTO_MIN_FPS = 42;
-const AUTO_WINDOW = 2.5;
+/** Far below this, one check is enough: the phone is clearly struggling. */
+const AUTO_CRAWL_FPS = 28;
+const AUTO_WINDOW = 1.5;
 /** Leave new shaders and a freshly built track time to settle before judging. */
-const AUTO_GRACE = 4;
+const AUTO_GRACE = 2.5;
+/** The level auto quality settled on, kept per device so a slow phone starts there next time. */
+const AUTO_KEY = 'send-it:auto-tier';
 
 const DEG = Math.PI / 180;
 const SKY_RADIUS = 480;
@@ -67,9 +71,40 @@ export interface Atmosphere {
   readonly tier: Tier;
 }
 
+function rememberedTier(): Tier | null {
+  try {
+    const saved = localStorage.getItem(AUTO_KEY);
+    return saved === 'low' || saved === 'medium' || saved === 'high' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberTier(tier: Tier | null): void {
+  try {
+    if (tier) localStorage.setItem(AUTO_KEY, tier);
+    else localStorage.removeItem(AUTO_KEY);
+  } catch {
+    // Private mode: auto just finds its level again next visit.
+  }
+}
+
+/**
+ * A phone that is likely to struggle, where the browser says how much memory
+ * it has (Android Chrome). Safari doesn't say, and its core count is rounded
+ * for privacy, so iPhones rely on the frame-rate check instead.
+ */
+function weakPhone(): boolean {
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  return memory !== undefined && memory <= 3;
+}
+
 function startingTier(): Tier {
+  const remembered = rememberedTier();
+  if (remembered) return remembered;
   const phone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-  return phone ? 'medium' : 'high';
+  if (!phone) return 'high';
+  return weakPhone() ? 'low' : 'medium';
 }
 
 /** `?weather=storm` in the address forces a weather everywhere, for looking at one. */
@@ -254,9 +289,10 @@ export function createAtmosphere(ctx: GameContext): Atmosphere {
     const fps = windowFrames / windowTime;
     windowTime = 0;
     windowFrames = 0;
-    slowWindows = fps < AUTO_MIN_FPS ? slowWindows + 1 : 0;
+    slowWindows = fps < AUTO_CRAWL_FPS ? 2 : fps < AUTO_MIN_FPS ? slowWindows + 1 : 0;
     if (slowWindows >= 2) {
       tier = ORDER[ORDER.indexOf(tier) - 1]!;
+      rememberTier(tier);
       applyTier();
     }
   }
@@ -265,6 +301,8 @@ export function createAtmosphere(ctx: GameContext): Atmosphere {
     const wanted = settings.quality;
     if (wanted === 'auto' ? auto : !auto && wanted === tier) return;
     auto = wanted === 'auto';
+    // Choosing Auto again means "try again": forget what it settled on before.
+    if (auto) rememberTier(null);
     tier = wanted === 'auto' ? startingTier() : wanted;
     applyTier();
   });
@@ -290,6 +328,35 @@ export function createAtmosphere(ctx: GameContext): Atmosphere {
       mesh.receiveShadow = true;
     });
   }
+
+  // ---------------------------------------------------------------- shader warm-up
+  // A phone compiles each new shader the first time it is drawn, which can
+  // freeze a frame for a good part of a second. Compile everything now, while
+  // the intro or the build yard is on screen, so the run itself never waits.
+  let warmTimer = 0;
+  function warmUp(): void {
+    window.clearTimeout(warmTimer);
+    // Let the other modules add their meshes (riders, the dump) first.
+    warmTimer = window.setTimeout(() => {
+      markShadows();
+      applyShadows();
+      scene.updateMatrixWorld();
+      const done = (): void => {
+        // Precompiling with shadows on also needs the shadow map's own programs: draw one frame now.
+        renderer.render(scene, camera);
+        grace = Math.max(grace, 1);
+      };
+      try {
+        void renderer.compileAsync(scene, camera).then(done, done);
+      } catch {
+        done();
+      }
+    }, 60);
+  }
+  bus.on('run:ready', warmUp);
+  bus.on('state:change', ({ to }) => {
+    if (to === 'build' || to === 'menu') warmUp();
+  });
 
   // ---------------------------------------------------------------- per frame
   const forward = new THREE.Vector3();
